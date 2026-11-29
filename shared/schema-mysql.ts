@@ -12,7 +12,7 @@ export const users = mysqlTable("users", {
   name: varchar("name", { length: 255 }).notNull(),
   slug: varchar("slug", { length: 255 }).notNull().unique(),
   bio: text("bio").default(""),
-  photoUrl: text("photo_url"),
+  photoUrl: longtext("photo_url"), // photo en base64 : text (64 Ko) refusait les grandes photos
   phone: varchar("phone", { length: 50 }),
   specialties: text("specialties").default("[]"), // JSON array
   address: text("address"),
