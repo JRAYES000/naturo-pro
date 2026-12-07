@@ -1,0 +1,57 @@
+/**
+ * Rend chaque template e-mail par défaut de Naturo Pro et signale tout `{{…}}` resté
+ * dans le sujet ou le HTML (variable mal orthographiée, absente de TemplateVars, bloc
+ * `{{#if}}` mal fermé). Lecture seule : ni base de données, ni envoi.
+ *
+ * Usage, depuis la racine du dépôt naturo-pro :
+ *   npx tsx .claude/skills/email-templates/scripts/verifier-defauts.ts
+ * Code de sortie : 0 si tout est propre, 1 sinon.
+ */
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const load = (file: string) =>
+  import(pathToFileURL(resolve(process.cwd(), "server/email-templates", file)).href);
+
+// Une valeur par clé de TemplateVars (render.ts). Nouvelle variable = une ligne ici.
+const FULL: Record<string, string> = {
+  "client.name": "Marie Dupont",
+  "client.email": "marie@exemple.fr",
+  "appointment.date": "samedi 9 mai 2026",
+  "appointment.time": "14h00",
+  "appointment.duration": "60 min",
+  "appointment.category": "Consultation",
+  "appointment.address": "1 rue de l'Exemple, Paris",
+  "appointment.meetLink": "https://meet.google.com/abc-defg-hij",
+  "practitioner.name": "Claire Martin",
+  "practitioner.email": "claire@exemple.fr",
+  "cancelLink": "https://exemple.fr/annuler/XXXXX",
+  "bookingLink": "https://exemple.fr/p/claire",
+};
+// Même jeu, valeurs vides : les blocs {{#if}} doivent disparaître sans laisser de trace.
+const EMPTY = Object.fromEntries(Object.keys(FULL).map((k) => [k, ""]));
+
+const LEFTOVER = /\{\{[^}]*\}\}/g;
+
+async function main(): Promise<void> {
+  const { DEFAULT_TEMPLATES } = await load("defaults.ts");
+  const { renderTemplate } = await load("render.ts");
+
+  let failures = 0;
+  for (const kind of Object.keys(DEFAULT_TEMPLATES)) {
+    for (const [label, vars] of [["variables remplies", FULL], ["variables vides", EMPTY]] as const) {
+      const { subject, html } = renderTemplate(DEFAULT_TEMPLATES[kind], vars);
+      const left = [...new Set(`${subject}\n${html}`.match(LEFTOVER) ?? [])];
+      if (left.length > 0) {
+        failures++;
+        console.log(`ECHEC  ${kind} (${label}) : ${left.join(" ")}`);
+      } else {
+        console.log(`ok     ${kind} (${label})`);
+      }
+    }
+  }
+  console.log(failures === 0 ? "Aucun {{…}} restant." : `${failures} rendu(s) avec des {{…}} restants.`);
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+main();
