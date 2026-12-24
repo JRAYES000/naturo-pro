@@ -183,6 +183,9 @@ app.use((req, res, next) => {
     },
   );
 
+  // Une promesse oubliée arrêtait tout le serveur, réservations comprises. Elle est notée au journal.
+  process.on("unhandledRejection", (e) => console.error("[promesse rejetée]", errorSummary(e)));
+
   // En développement, Ctrl+C coupe tout de suite.
   if (!isDev) {
     process.once("SIGTERM", stop);

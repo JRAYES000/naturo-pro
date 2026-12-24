@@ -20,13 +20,13 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
       <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-xl text-heading">
+          <DialogTitle>
             Comment créer votre compte Resend (5 minutes)
           </DialogTitle>
           <DialogDescription>
-            Resend est le service qui envoie automatiquement les emails de rappels à vos clientes.
-            C'est <strong>100&nbsp;% gratuit</strong> jusqu'à 3&nbsp;000 emails par mois (largement
-            suffisant pour la plupart des cabinets).
+            Resend est le service qui envoie les e-mails de rappel à vos clientes.
+            Sa formule gratuite suffit à la plupart des cabinets. Elle est limitée par mois et par jour :
+            vérifiez les deux sur resend.com avant un message groupé à toutes vos clientes.
           </DialogDescription>
         </DialogHeader>
 
@@ -47,11 +47,11 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
               >
                 resend.com/signup <ExternalLink className="h-3 w-3" />
               </a>{" "}
-              et inscrivez-vous avec votre email professionnel. Vous pouvez aussi
+              et inscrivez-vous avec votre e-mail professionnel. Vous pouvez aussi
               vous connecter avec Google ou GitHub si c'est plus simple.
             </p>
             <p className="text-xs text-muted-foreground">
-              Pas de carte bancaire demandée. Aucun frais caché.
+              La formule gratuite ne demande pas de carte bancaire.
             </p>
           </Step>
 
@@ -68,8 +68,8 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
             </p>
             <p className="text-xs text-muted-foreground">
               Si vous n'avez pas encore de domaine, vous pouvez en acheter un sur OVH, Gandi
-              ou Hostinger (environ 10&nbsp;€/an). Sans domaine, les emails partiront avec
-              une adresse générique peu professionnelle.
+              ou Hostinger (environ 10&nbsp;€/an). Sans domaine à vous, laissez la clé vide : les confirmations partent alors avec
+              l'adresse de Naturo Pro, à votre nom. Les rappels automatiques, eux, demandent une clé.
             </p>
           </Step>
 
@@ -126,8 +126,7 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
               <code className="bg-secondary px-1 rounded-sm text-xs">re_...</code>.
             </p>
             <div
-              className="rounded-md p-3 text-xs"
-              style={{ background: "#fef3c7", border: "1px solid #f59e0b" }}
+              className="rounded-md bg-amber-100 p-3 text-xs text-amber-900 dark:bg-amber-500/15 dark:text-amber-200"
             >
               <AlertTriangle className="inline-block h-4 w-4 align-[-3px] mr-1.5" aria-hidden="true" /><strong>Important</strong> : copiez cette clé immédiatement et collez-la
               dans Naturo Pro. Resend ne vous la remontrera jamais. Si vous la perdez,
@@ -142,22 +141,21 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
             title="Collez la clé dans Naturo Pro"
           >
             <p>
-              Revenez sur cette page (Paramètres &gt; Rappels email) et collez la clé dans le
-              champ <strong>Clé API Resend</strong>. Renseignez aussi votre email
+              Revenez sur cette page (Paramètres, partie Rappels) et collez la clé dans le
+              champ <strong>Clé API Resend</strong>. Renseignez aussi votre e-mail
               expéditeur (ex&nbsp;:{" "}
               <code className="bg-secondary px-1 rounded-sm text-xs">noreply@moncabinet.fr</code>),
-              activez les toggles, et cliquez sur <strong>Enregistrer</strong>. C'est tout&nbsp;!
+              activez les interrupteurs, et cliquez sur <strong>Enregistrer</strong>. C'est tout&nbsp;!
             </p>
             <p className="text-xs text-muted-foreground">
               À partir de maintenant, vos clientes recevront automatiquement leur rappel
-              la veille de chaque RDV, et vous recevrez votre récap quotidien chaque matin.
+              la veille de chaque rendez-vous, et vous recevrez votre récapitulatif chaque matin.
             </p>
           </Step>
 
           {/* Bloc aide */}
           <div
-            className="rounded-md p-4 text-sm"
-            style={{ background: "#f0fdf4", border: "1px solid hsl(var(--heading))" }}
+            className="rounded-md bg-secondary p-4 text-sm"
           >
             <p className="font-semibold mb-1 text-heading">
               Besoin d'aide ?
@@ -189,7 +187,7 @@ function Step({
   return (
     <div className="flex gap-3">
       <div
-        className="flex-shrink-0 w-9 h-9 rounded-full flex items-center justify-center font-bold text-white bg-heading"
+        className="flex-shrink-0 w-9 h-9 rounded-full flex items-center justify-center font-bold bg-primary text-primary-foreground"
       >
         {num}
       </div>

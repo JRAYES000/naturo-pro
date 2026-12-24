@@ -4,12 +4,12 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import type { Invoice, InvoiceItem, User } from "@shared/schema-active";
 import { APP_TZ } from "./timezone";
+import { emailButtons, emailShell } from "./email-templates/defaults";
 import {
   buildInvoiceDocument, facturxXmlFor, FRANCHISE_MENTION,
   type PractitionerSnapshot, type VatRegime,
 } from "./einvoicing/document";
 import { renderInvoicePdf } from "./einvoicing/pdf";
-import { emailShell } from "./email-templates/defaults";
 import { escapeHtml } from "./html-shell";
 
 export type { PractitionerSnapshot } from "./einvoicing/document";
@@ -248,19 +248,19 @@ export function renderInvoiceEmail(opts: {
     }
   }
   const hello = `Bonjour${opts.clientFirstName ? ` ${opts.clientFirstName}` : ""},`;
-  const action = opts.actionUrl ? { url: opts.actionUrl, label: opts.actionLabel || "Voir le document" } : null;
-  const html = emailShell(escapeHtml(subject), `<h1>${escapeHtml(hello)}</h1>
+  const action = opts.actionUrl ? { href: opts.actionUrl, label: opts.actionLabel || "Voir le document" } : null;
+  const html = emailShell(subject, `<h1>${escapeHtml(hello)}</h1>
 <p>Vous trouverez ci-joint ${article} <strong>${escapeHtml(opts.invoiceNumber)}</strong>.</p>
-<p>${amounts.map(([k, v]) => `${k} : <strong>${v}</strong>`).join("<br>")}</p>
-${action ? `<div class="btn-row"><a class="btn btn-primary" href="${escapeHtml(action.url)}">${escapeHtml(action.label)}</a></div>` : ""}
+<div class="info">${amounts.map(([k, v]) => `<p>${k} : <strong>${v}</strong></p>`).join("")}</div>
+${action ? emailButtons(action) : ""}
 ${opts.notes ? `<p>${escapeHtml(opts.notes).replace(/\n/g, "<br>")}</p>` : ""}
-<p>Bien cordialement,<br>${escapeHtml(opts.practitionerName)}</p>`);
+<p>Bien cordialement,<br>${escapeHtml(opts.practitionerName)}</p>`, { brand: opts.practitionerName });
   const text = [
     hello,
     "",
     `Vous trouverez ci-joint ${article} ${opts.invoiceNumber}.`,
     ...amounts.map(([k, v]) => `${k} : ${v}`),
-    ...(action ? ["", `${action.label} : ${action.url}`] : []),
+    ...(action ? ["", `${action.label} : ${action.href}`] : []),
     ...(opts.notes ? ["", opts.notes] : []),
     "",
     "Bien cordialement,",

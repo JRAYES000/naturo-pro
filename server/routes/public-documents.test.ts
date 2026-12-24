@@ -8,12 +8,12 @@ import assert from "node:assert/strict";
 import { storage } from "../storage";
 import {
   renderPublicDocumentPage, quoteState, quoteIsExpired, quoteVersion, invoicePayable, publiclyVisible, renderUnsubscribePage,
-  pageNotice, practitionerDocumentUrl,
+  renderUnavailablePage, pageNotice, practitionerDocumentUrl,
 } from "../public-documents";
 import { reglerFactureDepuisSession, isInvoiceSession } from "./helpers/stripe-invoice";
 import { expireQuotes } from "./cron";
-import { runBroadcast } from "./broadcasts";
-import { broadcastRecipients, personalize, renderBroadcastEmail, textToHtml } from "../broadcast";
+import { remainingRecipients, runBroadcast } from "./broadcasts";
+import { broadcastRecipients, broadcastRefusal, personalize, renderBroadcastEmail, textToHtml } from "../broadcast";
 import { zonedTimeToUtc } from "../timezone";
 
 const JOUR = 86400000;
@@ -247,6 +247,41 @@ test("message groupé — envoi à chaque destinataire, désinscription, compteu
   await storage.updateClient(zoe.id, { archivedAt: Date.now() } as any);
   await storage.updateClient(client.id, { emailOptOutAt: Date.now() } as any);
   assert.equal(broadcastRecipients(await storage.listClients(user.id)).length, 0);
+});
+
+test("message groupé coupé : la reprise n'écrit qu'aux clientes restantes", async () => {
+  const now = Date.now();
+  const u = await storage.updateUser(autre.id, { resendApiKey: "re_test", emailFromAddress: "cabinet@exemple.fr" } as any);
+  for (const n of ["a", "b", "c"]) await storage.createClient(autre.id, { firstName: n, lastName: "R", email: `reprise-${n}-${now}@example.invalid` } as any);
+  const message = { subject: "Atelier", body: "Bonjour" };
+  const b = await storage.createBroadcast({ userId: autre.id, ...message, recipientCount: 3 });
+  const tous = broadcastRecipients(await storage.listClients(autre.id));
+  const envois: string[] = [];
+  const deps = { send: async (_c: any, to: string) => { envois.push(to); return { ok: true as const, id: "x" }; }, pause: async () => undefined };
+  await runBroadcast(b.id, u, tous.slice(0, 1), message, deps);
+  const reste = await remainingRecipients(b);
+  assert.equal(reste.alreadySent, 1);
+  assert.equal(reste.recipients.length, 2);
+  await runBroadcast(b.id, u, reste.recipients, message, { ...deps, alreadySent: reste.alreadySent });
+  assert.equal(new Set(envois).size, 3);
+  assert.equal(envois.length, 3, "personne n'est servie deux fois");
+  assert.equal((await storage.getBroadcast(b.id))?.sentCount, 3);
+});
+
+test("envoi par Naturo Pro : e-mail confirmé et plafond la première semaine", () => {
+  const now = Date.now();
+  const essai = { plan: "trial", emailVerifiedAt: null, createdAt: now - 1000 };
+  assert.match(broadcastRefusal(essai, 1, false, now)!, /Confirmez d'abord/);
+  assert.equal(broadcastRefusal(essai, 500, true, now), null, "sa propre clé");
+  assert.equal(broadcastRefusal({ ...essai, plan: "active" }, 500, false, now), null, "abonnée");
+  assert.match(broadcastRefusal({ ...essai, emailVerifiedAt: now }, 51, false, now)!, /limité à 50/);
+  assert.equal(broadcastRefusal({ ...essai, emailVerifiedAt: now, createdAt: now - 8 * JOUR }, 51, false, now), null);
+});
+
+test("pages sans suite : trois textes, un titre, retour au document quand seul le PDF échoue", () => {
+  assert.match(renderUnavailablePage(), /<h1>Document introuvable<\/h1>/);
+  assert.match(renderUnavailablePage("unsubscribe"), /<h1>Lien de désinscription invalide<\/h1>/);
+  assert.match(renderUnavailablePage("pdf", "/api/public/doc/x"), /href="\/api\/public\/doc\/x">Revenir au document/);
 });
 
 test("suppression d'une cliente : son journal de suivi part avec elle", async () => {

@@ -9,12 +9,17 @@
  * routes/broadcasts.ts.
  */
 
+import { escapeHtml as esc } from "./html-shell";
+import { emailShell } from "./email-templates/defaults";
+
 export const BROADCAST_LIMITS = {
   /** Messages groupés par praticienne sur 24 h glissantes. */
   maxPerDay: 2,
   maxRecipients: 1000,
   subjectMax: 150,
   bodyMax: 10_000,
+  /** Destinataires au plus pendant la première semaine d'un compte non abonné, sur l'envoi de Naturo Pro. */
+  newAccountRecipients: 50,
   /** Pause entre deux envois : Resend limite le débit par compte. */
   pauseMs: 600,
 };
@@ -50,8 +55,23 @@ export function personalize(text: string, c: { firstName?: string | null; lastNa
     .replace(/\{\s*nom\s*\}/gi, (c.lastName || "").trim());
 }
 
-function esc(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+/**
+ * Garde-fous de l'envoi par Naturo Pro, dont toutes les praticiennes partagent l'adresse : un
+ * compte pas encore abonné doit avoir confirmé son e-mail, et reste sous un plafond la première
+ * semaine. Rend le motif du refus, ou null.
+ */
+export function broadcastRefusal(
+  user: { plan?: string | null; emailVerifiedAt?: number | null; createdAt: number },
+  recipients: number,
+  usesOwnKey: boolean,
+  now = Date.now(),
+): string | null {
+  if (usesOwnKey || user.plan === "active") return null;
+  if (!user.emailVerifiedAt) return "Confirmez d'abord votre adresse e-mail : le bandeau en haut de l'application permet de recevoir un nouveau lien.";
+  if (now - user.createdAt < 7 * 86_400_000 && recipients > BROADCAST_LIMITS.newAccountRecipients) {
+    return `Pendant les 7 premiers jours, un message groupé est limité à ${BROADCAST_LIMITS.newAccountRecipients} clientes.`;
+  }
+  return null;
 }
 
 /** Texte brut → HTML : paragraphes, retours à la ligne et liens cliquables. */
@@ -73,14 +93,8 @@ export function renderBroadcastEmail(opts: {
 }): { subject: string; html: string; text: string } {
   const subject = personalize(opts.subject, opts.client).trim();
   const body = personalize(opts.body, opts.client).trim();
-  const pied = `Vous recevez ce message en tant que cliente de ${opts.practitionerName}.`;
-  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${esc(subject)}</title></head>
-<body style="margin:0;background:#f7faf9;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a1a1a">
-<div style="max-width:560px;margin:0 auto;padding:24px 16px">
-<div style="background:#fff;border-radius:12px;padding:28px 24px;border:1px solid #e3ece8">${textToHtml(body)}</div>
-<p style="font-size:12px;color:#6b7a76;text-align:center;margin-top:20px">${esc(pied)}<br>
-<a href="${esc(opts.unsubscribeUrl)}" style="color:#6b7a76">Ne plus recevoir ces messages</a></p>
-</div></body></html>`;
+  const pied = `Vous recevez ce message en tant que cliente de ${opts.practitionerName}. Une question ? Répondez à cet e-mail.`;
+  const html = emailShell(subject, textToHtml(body), { brand: opts.practitionerName, footer: pied, unsubscribeUrl: opts.unsubscribeUrl });
   const text = `${body}\n\n--\n${pied}\nNe plus recevoir ces messages : ${opts.unsubscribeUrl}`;
   return { subject, html, text };
 }

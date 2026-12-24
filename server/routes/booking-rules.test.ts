@@ -7,7 +7,8 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { computeSlotsByDay, isSlotBlocked, bookingRules } from "./public";
 import { renderBookingDecisionEmail } from "./helpers/email-sending";
-import { expirePendingBookings, PENDING_BOOKING_TTL_MS } from "./cron";
+import { expirePendingBookings } from "./cron";
+import { PENDING_BOOKING_TTL_MS } from "@shared/booking";
 import { zonedTimeToUtc, zonedDateKey } from "../timezone";
 import { storage } from "../storage";
 

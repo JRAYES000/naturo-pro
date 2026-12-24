@@ -54,6 +54,10 @@ export const REMINDER_STATUS: Record<string, StatusMeta> = {
   sent: { label: "Envoyé", className: EMERALD },
   pending: { label: "À envoyer", className: AMBER },
   disabled: { label: "Sans e-mail", className: NEUTRAL },
+  // L'heure d'envoi est passée et rien n'est parti.
+  failed: { label: "Échec", className: RED },
+  cancelled: { label: "Annulé", className: NEUTRAL },
+  late: { label: "Pris trop tard", className: NEUTRAL },
   past: { label: "Passé", className: NEUTRAL },
 };
 

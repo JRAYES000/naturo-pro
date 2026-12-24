@@ -1,47 +1,33 @@
-import { useQuery } from "@tanstack/react-query";
+/**
+ * client/src/pages/Reminders.tsx — suivi des rappels envoyés la veille des rendez-vous.
+ */
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { format } from "date-fns";
-import { fr } from "date-fns/locale";
-import {
-  Bell,
-  CheckCircle2,
-  Clock,
-  XCircle,
-  AlertCircle,
-} from "lucide-react";
+import { AlertCircle, Bell, CheckCircle2 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, PARAMETRES_TABS } from "@/components/SubNav";
+import { EmailFailureNotice } from "@/components/EmailFailureNotice";
 import { HelpNote, HelpTip } from "@/components/HelpNote";
+import { LoadError } from "@/components/LoadError";
 import { StatBand, StatCell, StatCellSkeleton } from "@/components/StatBand";
+import { StatusBadge } from "@/components/StatusBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Loading } from "@/components/Loading";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { apiRequest } from "@/lib/queryClient";
-import { useAuth } from "@/lib/auth";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FeatureGate } from "@/components/FeatureGate";
-
-// ── Types ──────────────────────────────────────────────────────────────────────
-
-type ReminderStatus = "sent" | "pending" | "disabled" | "past";
+import { formatDateHeureCabinet, formatHeureCabinet } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
 
 interface ReminderLogEntry {
   id: number;
   clientName: string;
   clientEmail: string | null;
   scheduledAt: number;
-  status: ReminderStatus;
+  status: "sent" | "pending" | "disabled" | "past" | "cancelled" | "failed" | "late";
   reminderSentAt: number | null;
 }
 
@@ -50,297 +36,205 @@ interface ReminderStats {
   sentTotal: number;
   pendingCount: number;
   nextSendAt: number | null;
+  reminderHour: number;
   active: boolean;
   reason: "disabled" | "no-email-config" | null;
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────────
+const PAGE = 20;
+const SETTINGS = "/app/settings?section=rappels";
 
-function fmtDate(tsMs: number): string {
-  return format(new Date(tsMs), "d MMM yyyy, HH:mm", { locale: fr });
+/** « mer. 30 déc. à 14:30 », à l'heure du cabinet. */
+function shortDate(ms: number): string {
+  const day = new Date(ms).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Paris" });
+  return `${day} à ${formatHeureCabinet(ms)}`;
 }
 
-function fmtDateShort(tsMs: number): string {
-  return format(new Date(tsMs), "d MMM yyyy", { locale: fr });
-}
-
-const STATUS_CONFIG: Record<
-  ReminderStatus,
-  { label: string; className: string; icon: React.ElementType }
-> = {
-  sent: {
-    label: "Envoyé",
-    className: "bg-[#dcfce7] text-[#166534] border-0",
-    icon: CheckCircle2,
-  },
-  pending: {
-    label: "En attente",
-    className: "bg-orange-100 text-orange-700 border-0",
-    icon: Clock,
-  },
-  disabled: {
-    label: "Sans email",
-    className: "bg-gray-100 text-gray-500 border-0",
-    icon: XCircle,
-  },
-  past: {
-    label: "Passé",
-    className: "bg-red-100 text-red-600 border-0",
-    icon: AlertCircle,
-  },
-};
-
-
-// ── Status Badge ───────────────────────────────────────────────────────────────
-
-function StatusBadge({ status }: { status: ReminderStatus }) {
-  const cfg = STATUS_CONFIG[status];
-  const Icon = cfg.icon;
+function ReminderTable({ entries, active }: { entries: ReminderLogEntry[]; active: boolean }) {
+  const [shown, setShown] = useState(PAGE);
   return (
-    <Badge className={`${cfg.className} flex items-center gap-1 w-fit text-xs font-semibold`}>
-      <Icon className="h-3 w-3" />
-      {cfg.label}
-    </Badge>
+    <>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className="hidden pl-6 sm:table-cell">Rendez-vous</TableHead>
+            <TableHead className="pl-4 sm:pl-4">Cliente</TableHead>
+            <TableHead className="hidden md:table-cell">E-mail</TableHead>
+            <TableHead className="pr-4 text-right sm:text-left">Rappel</TableHead>
+            <TableHead className="hidden pr-6 lg:table-cell">Envoyé le</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {entries.slice(0, shown).map((e) => (
+            <TableRow key={e.id} data-testid={`row-reminder-${e.id}`}>
+              <TableCell className="hidden whitespace-nowrap pl-6 text-sm font-medium sm:table-cell">
+                <span data-testid={`text-scheduled-${e.id}`}>{shortDate(e.scheduledAt)}</span>
+              </TableCell>
+              <TableCell className="pl-4 text-sm">
+                <span className="font-semibold [overflow-wrap:anywhere] sm:font-normal" data-testid={`text-client-${e.id}`}>{e.clientName}</span>
+                {/* Au téléphone, une fiche sur deux lignes au lieu d'une colonne de date étroite. */}
+                <span className="mt-0.5 block text-muted-foreground sm:hidden">{shortDate(e.scheduledAt)}</span>
+              </TableCell>
+              <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
+                <span className="[overflow-wrap:anywhere]" data-testid={`text-email-${e.id}`}>{e.clientEmail ?? "—"}</span>
+              </TableCell>
+              <TableCell className="pr-4 text-right sm:text-left">
+                {e.status === "pending" && !active
+                  ? <StatusBadge domain="reminder" status="disabled" label="Ne partira pas" />
+                  : <StatusBadge domain="reminder" status={e.status} />}
+              </TableCell>
+              <TableCell className="hidden whitespace-nowrap pr-6 text-sm text-muted-foreground lg:table-cell">
+                <span data-testid={`text-sent-at-${e.id}`}>{e.reminderSentAt ? shortDate(e.reminderSentAt) : "—"}</span>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {entries.length > shown && (
+        <div className="px-6 pt-4 text-center">
+          <Button variant="outline" size="sm" onClick={() => setShown((n) => n + PAGE)} data-testid="button-more-reminders">
+            Afficher plus ({entries.length - shown})
+          </Button>
+        </div>
+      )}
+    </>
   );
 }
 
-// ── Main page ──────────────────────────────────────────────────────────────────
-
 function Reminders() {
-  // Lot 4 (action P6) — filtre « Sans email » sur le tableau des rappels.
   const [noEmailOnly, setNoEmailOnly] = useState(false);
-  const {
-    data: stats,
-    isLoading: statsLoading,
-  } = useQuery<ReminderStats>({
-    queryKey: ["/api/reminders/stats"],
-    queryFn: () => apiRequest("GET", "/api/reminders/stats").then((r) => r.json()),
-  });
+  const { data: stats, ...statsQuery } = useQuery<ReminderStats>({ queryKey: ["/api/reminders/stats"] });
+  const { data: log, ...logQuery } = useQuery<ReminderLogEntry[]>({ queryKey: ["/api/reminders/log"] });
 
-  const {
-    data: log,
-    isLoading: logLoading,
-  } = useQuery<ReminderLogEntry[]>({
-    queryKey: ["/api/reminders/log"],
-    queryFn: () => apiRequest("GET", "/api/reminders/log").then((r) => r.json()),
-  });
-
-  // Calcule le libellé du prochain envoi — n'a de sens que si le système est actif :
-  // sinon aucun de ces RDV en attente ne recevra de rappel automatique.
-  const nextSendLabel: string = (() => {
-    if (!stats?.active || !stats?.nextSendAt) return "—";
-    const d = new Date(stats.nextSendAt);
-    const now = new Date();
-    if (d < now) return "Aujourd'hui";
-    return fmtDateShort(stats.nextSendAt);
-  })();
-
-  const inactiveReasonLabel: string =
-    stats?.reason === "disabled"
-      ? "réglage « Rappels automatiques J-1 » désactivé"
-      : "configuration email manquante (clé Resend + adresse expéditeur)";
-
+  const now = Date.now();
+  const active = stats?.active ?? true;
   const noEmailCount = (log ?? []).filter((e) => e.status === "disabled").length;
-  const visibleLog = noEmailOnly ? (log ?? []).filter((e) => e.status === "disabled") : (log ?? []);
-  const isEmpty = !logLoading && visibleLog.length === 0;
+  const visible = noEmailOnly && noEmailCount ? log!.filter((e) => e.status === "disabled") : log ?? [];
+  const upcoming = visible.filter((e) => e.scheduledAt >= now);
+  const past = visible.filter((e) => e.scheduledAt < now);
+  const failed = (log ?? []).filter((e) => e.status === "failed" && e.scheduledAt >= now).length;
 
   return (
     <AppLayout>
       <SubNav group="parametres" tabs={PARAMETRES_TABS} />
-      {/* ── Header ── */}
       <PageHeader
         title="Rappels"
-        subtitle="Le suivi de vos rappels automatiques J-1."
+        subtitle="Les e-mails envoyés à vos clientes la veille de leur rendez-vous."
         icon={Bell}
         actions={
           <Button asChild variant="outline" size="sm">
-            <Link href="/app/settings?section=rappels" data-testid="button-configure-settings">
-              Configurer les rappels
-            </Link>
+            <Link href={SETTINGS} data-testid="button-configure-settings">Configurer les rappels</Link>
           </Button>
         }
       />
+      <EmailFailureNotice />
 
-      {/* ── Bandeau d'état réel : sans lui, les statistiques ci-dessous restaient
-          identiques que les rappels soient actifs ou explicitement désactivés. ── */}
-      {!statsLoading && stats && (
-        stats.active ? (
-          <div className="mb-4 flex items-center gap-2 text-sm bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-4 py-3" data-testid="banner-reminders-active">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span><strong>Rappels actifs</strong> — les rendez-vous à venir recevront bien un rappel automatique la veille.</span>
-          </div>
-        ) : (
-          <div className="mb-4 flex items-center gap-2 text-sm bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3" data-testid="banner-reminders-inactive">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>
-              <strong>Rappels inactifs</strong> — {inactiveReasonLabel}. Les rendez-vous ci-dessous ne recevront aucun rappel
-              automatique tant que ce n'est pas résolu dans{" "}
-              <Link href="/app/settings?section=rappels" className="underline font-semibold" data-testid="link-banner-settings">Paramètres</Link>.
-            </span>
-          </div>
-        )
+      {stats && (stats.active ? (
+        <div className="mb-4 flex items-start gap-3 rounded-lg bg-emerald-100 px-4 py-3 text-sm text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-200" data-testid="banner-reminders-active">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <p><strong>Rappels actifs.</strong> Chaque cliente est prévenue la veille, à partir de {stats.reminderHour} h.</p>
+        </div>
+      ) : (
+        <div className="mb-4 flex items-start gap-3 rounded-lg bg-red-100 px-4 py-3 text-sm text-red-900 dark:bg-red-500/15 dark:text-red-200" data-testid="banner-reminders-inactive">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <p>
+            <strong>Rappels inactifs.</strong>{" "}
+            {stats.reason === "disabled" ? "Les rappels automatiques sont coupés." : "Votre clé d'envoi Resend n'est pas enregistrée."}{" "}
+            Aucun rappel ne part. <Link href={SETTINGS} className="font-semibold underline" data-testid="link-banner-settings">Ouvrir les paramètres</Link>
+          </p>
+        </div>
+      ))}
+      {failed > 0 && (
+        <p role="status" className="mb-4 text-sm text-destructive" data-testid="text-failed-reminders">
+          {failed > 1 ? `${failed} rappels ne sont pas partis.` : "Un rappel n'est pas parti."} Prévenez {failed > 1 ? "ces clientes" : "cette cliente"} depuis votre <Link href="/app/agenda" className="font-semibold underline">agenda</Link>.
+        </p>
       )}
 
       <HelpNote>
         <p>
-          La veille de chaque rendez-vous, Naturo Pro envoie <strong>automatiquement un email de
-          rappel à vos clientes</strong> — sans aucune action de votre part. C'est ce qui aide à
-          <strong> réduire les oublis et les rendez-vous manqués</strong>.
-        </p>
-        <p>
-          Cette page est un simple <strong>tableau de suivi</strong> : vous y voyez les rappels déjà
-          envoyés, ceux à venir et ceux qui n'ont pas pu partir. <strong>Vous n'avez rien à remplir ici.</strong>
+          La veille de chaque rendez-vous, Naturo Pro envoie un e-mail de rappel à votre cliente. <strong>Vous n'avez rien à remplir ici</strong> : cette page montre ce qui est parti et ce qui va partir.
         </p>
         <div>
-          <p className="font-semibold text-foreground mb-2">Comment lire le tableau ?</p>
+          <p className="mb-2 font-semibold text-foreground">Lire le tableau</p>
           <ul>
-            <li><span className="inline-block h-2 w-2 rounded-full bg-primary align-middle mr-1.5" aria-hidden="true" /><strong>Envoyé</strong> — le rappel est bien parti.</li>
-            <li><span className="inline-block h-2 w-2 rounded-full bg-amber-500 align-middle mr-1.5" aria-hidden="true" /><strong>En attente</strong> — le rappel partira la veille du rendez-vous.</li>
-            <li><span className="inline-block h-2 w-2 rounded-full bg-muted-foreground/40 align-middle mr-1.5" aria-hidden="true" /><strong>Sans email</strong> — la cliente n'a pas d'adresse email renseignée.</li>
+            <li><strong>À envoyer</strong> : le rappel partira la veille du rendez-vous.</li>
+            <li><strong>Envoyé</strong> : le rappel est parti.</li>
+            <li><strong>Échec</strong> : l'heure d'envoi est passée et le rappel n'est pas parti.</li>
+            <li><strong>Sans e-mail</strong> : la fiche de la cliente n'a pas d'adresse.</li>
+            <li><strong>Pris trop tard</strong> : rendez-vous réservé la veille, après l'heure des rappels.</li>
+            <li><strong>Ne partira pas</strong> : les rappels sont inactifs.</li>
           </ul>
         </div>
-        <HelpTip>Pour activer/désactiver les rappels ou changer l'heure d'envoi, utilisez le bouton
-          <strong> « Configurer les rappels »</strong> (page Paramètres).</HelpTip>
+        <HelpTip>L'heure d'envoi et l'arrêt des rappels se règlent dans Paramètres.</HelpTip>
       </HelpNote>
 
-      {/* ── Chiffres-clés ── */}
-      <StatBand className="mb-8">
-        {statsLoading ? (
-          Array.from({ length: 4 }).map((_, i) => <StatCellSkeleton key={i} />)
-        ) : (
-          <>
-            <StatCell label="Envoyés ce mois" value={stats?.sentThisMonth ?? 0} testid="text-stat-sent-month" />
-            <StatCell label="Total envoyés" value={stats?.sentTotal ?? 0} testid="text-stat-sent-total" />
-            <StatCell label="En attente" value={stats?.pendingCount ?? 0} valueClassName="text-amber-700" testid="text-stat-pending" />
-            <StatCell
-              label="Prochain envoi"
-              value={stats?.active === false ? "Inactif" : nextSendLabel}
-              valueClassName={stats?.active === false ? "text-destructive" : "text-heading"}
-              testid="text-stat-next-send"
-            />
-          </>
-        )}
-      </StatBand>
-
-      {/* ── Tableau ── */}
-      <Card className="rounded-lg">
-        <CardHeader className="border-b border-border pb-4 flex flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-base font-bold">
-            Derniers rappels (J-7 → J+30)
-          </CardTitle>
-          {/* Lot 4 (action P6) — badge « Sans email » cliquable : filtre le tableau */}
-          {noEmailCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setNoEmailOnly((v) => !v)}
-              aria-pressed={noEmailOnly}
-              title="Afficher uniquement les rendez-vous dont la cliente n'a pas d'email"
-              data-testid="button-filter-no-email"
-            >
-              <Badge
-                className={`flex items-center gap-1 text-xs font-semibold cursor-pointer transition ${
-                  noEmailOnly ? "bg-gray-700 text-white border-0" : "bg-gray-100 text-gray-600 border-0 hover:bg-gray-200"
-                }`}
-              >
-                <XCircle className="h-3 w-3" />
-                {noEmailCount} sans email {noEmailOnly ? "— filtre actif" : ""}
-              </Badge>
-            </button>
+      {statsQuery.isError && !stats ? (
+        <div className="mb-8"><LoadError what="les chiffres de vos rappels" error={statsQuery.error} onRetry={statsQuery.refetch} /></div>
+      ) : (
+        <StatBand className="mb-8">
+          {!stats ? Array.from({ length: 4 }, (_, i) => <StatCellSkeleton key={i} />) : (
+            <>
+              <StatCell label="Envoyés ce mois" value={stats.sentThisMonth} testid="text-stat-sent-month" />
+              <StatCell label="Total envoyés" value={stats.sentTotal} testid="text-stat-sent-total" />
+              <StatCell label={active ? "À envoyer" : "Rendez-vous sans rappel"} value={stats.pendingCount} testid="text-stat-pending" />
+              <StatCell
+                label="Prochain envoi"
+                value={!active ? "Aucun" : stats.nextSendAt ? <span className="text-lg" title={formatDateHeureCabinet(stats.nextSendAt)}>{shortDate(stats.nextSendAt)}</span> : "—"}
+                testid="text-stat-next-send"
+              />
+            </>
           )}
-        </CardHeader>
-        <CardContent className="pt-4 px-0" aria-busy={logLoading}>
-          {logLoading ? (
-            <div className="px-6">
-              <Loading variant="list" count={5} label="Chargement des rappels…" />
-            </div>
-          ) : isEmpty ? (
-            <EmptyState
-              icon={Bell}
-              title="Aucun rappel programmé"
-              description="Les rappels J-1 s'envoient automatiquement lorsque vous avez des rendez-vous à venir avec des clients ayant une adresse email."
-              card={false}
-              testid="empty-reminders"
-              action={
-                <Button asChild variant="outline" size="sm">
-                  <Link href="/app/settings?section=rappels" data-testid="button-configure-reminders">
-                    Configurer les rappels
-                  </Link>
+        </StatBand>
+      )}
+
+      {logQuery.isError && !log ? (
+        <LoadError what="la liste des rappels" error={logQuery.error} onRetry={logQuery.refetch} />
+      ) : (
+        <div className="space-y-6">
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+              <CardTitle>Rappels des 30 prochains jours</CardTitle>
+              {noEmailCount > 0 && (
+                <Button type="button" size="sm" variant={noEmailOnly ? "secondary" : "outline"} aria-pressed={noEmailOnly} onClick={() => setNoEmailOnly((v) => !v)} data-testid="button-filter-no-email">
+                  {noEmailOnly ? "Tout afficher" : `${noEmailCount} sans e-mail`}
                 </Button>
-              }
-            />
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-6">Date RDV</TableHead>
-                  <TableHead>Client</TableHead>
-                  <TableHead className="hidden sm:table-cell">Email</TableHead>
-                  <TableHead>Statut</TableHead>
-                  <TableHead className="hidden md:table-cell pr-6">
-                    Envoyé le
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visibleLog.slice(0, 20).map((entry) => (
-                  <TableRow key={entry.id} data-testid={`row-reminder-${entry.id}`}>
-                    <TableCell className="pl-6 font-medium text-sm">
-                      <span data-testid={`text-scheduled-${entry.id}`}>
-                        {fmtDate(entry.scheduledAt)}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      <span data-testid={`text-client-${entry.id}`}>
-                        {entry.clientName}
-                      </span>
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell text-sm text-muted-foreground">
-                      <span data-testid={`text-email-${entry.id}`}>
-                        {entry.clientEmail ?? (
-                          <span className="italic text-gray-400">—</span>
-                        )}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={entry.status} />
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell text-sm text-muted-foreground pr-6">
-                      <span data-testid={`text-sent-at-${entry.id}`}>
-                        {entry.reminderSentAt
-                          ? fmtDate(entry.reminderSentAt)
-                          : <span className="text-gray-400">—</span>}
-                      </span>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+              )}
+            </CardHeader>
+            <CardContent className="px-0" aria-busy={!log}>
+              {!log ? (
+                <div className="px-6"><Loading variant="list" count={5} label="Chargement des rappels…" /></div>
+              ) : upcoming.length ? (
+                <ReminderTable entries={upcoming} active={active} />
+              ) : (
+                <EmptyState
+                  icon={Bell}
+                  title={noEmailOnly ? "Toutes vos prochaines clientes ont une adresse" : "Aucun rendez-vous dans les 30 prochains jours"}
+                  description={noEmailOnly ? undefined : "Les rappels apparaissent ici dès qu'un rendez-vous est pris."}
+                  card={false}
+                  testid="empty-reminders"
+                  action={noEmailOnly ? undefined : <Button asChild variant="outline" size="sm"><Link href="/app/agenda" data-testid="button-open-agenda">Ouvrir l'agenda</Link></Button>}
+                />
+              )}
+            </CardContent>
+          </Card>
 
-      {/* ── Lien configurateur en bas ── */}
-      <p className="text-xs text-muted-foreground mt-4 text-center">
-        Pour activer ou désactiver les rappels, rendez-vous dans{" "}
-        <Link
-          href="/app/settings?section=rappels"
-          className="underline text-primary hover:text-heading"
-          data-testid="link-settings-reminders"
-        >
-          Paramètres → E-mails et rappels
-        </Link>
-        .
-      </p>
+          {past.length > 0 && (
+            <Card>
+              <CardHeader><CardTitle>Rendez-vous des 7 derniers jours</CardTitle></CardHeader>
+              <CardContent className="px-0"><ReminderTable entries={past} active /></CardContent>
+            </Card>
+          )}
+        </div>
+      )}
     </AppLayout>
   );
 }
 
-// Lot 1 (action 7) — gating interface : écran payant remplacé par un état bloqué
-// explicite (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
+// Compte gratuit : écran d'abonnement à la place d'une page dont chaque appel serait refusé.
 export default function RemindersGated() {
   const { user } = useAuth();
   if (user && !user.hasFullAccess) {
-    return <FeatureGate feature="Les rappels automatiques" description="Les rappels J-1 automatiques par email (réduction des rendez-vous manqués) sont réservés à l'abonnement Naturo Pro." />;
+    return <FeatureGate feature="Les rappels automatiques" description="L'e-mail envoyé la veille à vos clientes, qui limite les rendez-vous oubliés, fait partie de l'abonnement Naturo Pro." />;
   }
   return <Reminders />;
 }

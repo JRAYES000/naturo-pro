@@ -3,8 +3,10 @@
  * l'e-mail : ni la réponse, ni la remarque, seulement où la lire.
  */
 import { getSystemEmailConfig, sendEmail } from "../../email";
+import { emailButtons, emailShell, FOOTER_SYSTEM } from "../../email-templates/defaults";
 import { errorSummary } from "../../errors";
 import { escapeHtml } from "../../html-shell";
+import { appUrl } from "../../app-url";
 import { storage } from "../../storage";
 
 type NoticeKind = "questionnaire" | "releve";
@@ -18,8 +20,7 @@ export function renderPractitionerNotice(kind: NoticeKind, clientName: string, u
   return {
     subject,
     text: ["Bonjour,", "", intro, outro, "", `Ouvrir Naturo Pro : ${url}`].join("\n"),
-    html: `<p>Bonjour,</p><p>${escapeHtml(intro)}</p><p>${outro}</p>`
-      + `<p style="margin:20px 0"><a href="${escapeHtml(url)}" style="display:inline-block;background:#186749;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px">Ouvrir Naturo Pro</a></p>`,
+    html: emailShell(subject, `<p>Bonjour,</p><p>${escapeHtml(intro)}</p><p>${outro}</p>${emailButtons({ href: url, label: "Ouvrir Naturo Pro" })}`, { footer: FOOTER_SYSTEM }),
   };
 }
 
@@ -28,8 +29,7 @@ export function notifyPractitioner(userId: number, clientId: number | null, kind
   void (async () => {
     const [user, client, cfg] = [await storage.getUserById(userId), clientId ? await storage.getClient(clientId) : null, getSystemEmailConfig()];
     if (!user?.email || !cfg) return;
-    const app = process.env.APP_URL || "https://app.ecole-naturo.fr";
-    const url = `${app}/#${client ? `/app/clients/${client.id}` : "/app/anamnese"}`;
+    const url = `${appUrl()}/#${client ? `/app/clients/${client.id}` : "/app/anamnese"}`;
     const mail = renderPractitionerNotice(kind, client ? `${client.firstName} ${client.lastName}`.trim() : "", url);
     const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
     if (!r.ok) console.error(`[notice] user=${userId} ${kind} : ${r.error}`);

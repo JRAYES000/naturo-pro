@@ -112,6 +112,11 @@ export const users = sqliteTable("users", {
   // masquage de la checklist de démarrage.
   emailReplyTo: text("email_reply_to"),
   dashboardNote: text("dashboard_note"),
+  // Relance à 30 jours : null = compte d'avant l'interrupteur, actif si son modèle est enregistré.
+  followupEnabled: integer("followup_enabled", { mode: "boolean" }),
+  // Dernier échec d'envoi d'un e-mail, effacé au premier envoi réussi.
+  lastEmailError: text("last_email_error"),
+  lastEmailErrorAt: integer("last_email_error_at"),
   onboardingChecklistHiddenAt: integer("onboarding_checklist_hidden_at"),
   // Lot 5 (NaturoBot N10) — bannière d'intro Discussion vs Studio, vue une fois.
   naturobotIntroSeenAt: integer("naturobot_intro_seen_at"),
@@ -323,6 +328,8 @@ export const clients = sqliteTable("clients", {
   archivedAt: integer("archived_at"),
   emailOptOutAt: integer("email_opt_out_at"),
   optOutToken: text("opt_out_token"),
+  // Dernière relance automatique : une seule par rendez-vous, même après un redémarrage.
+  lastFollowupSentAt: integer("last_followup_sent_at"),
   // Lot 3a — dernière visite de la cliente dans son espace.
   portalLastSeenAt: integer("portal_last_seen_at"),
   // Traitements médicamenteux en cours (saisie aidée par la BDPM).
@@ -341,6 +348,8 @@ export const clientFollowups = sqliteTable("client_followups", {
   kind: text("kind").notNull().default("note"), // appel | email | message | rencontre | note
   content: text("content").notNull(),
   occurredAt: integer("occurred_at").notNull(),
+  // Message groupé d'origine : reprendre un envoi interrompu sans réécrire aux mêmes clientes.
+  broadcastId: integer("broadcast_id"),
   createdAt: integer("created_at").notNull(),
 }, (t) => ({
   idx_followups_user: index("idx_followups_user").on(t.userId),

@@ -10,7 +10,7 @@
 import { formatPriceCents } from "./invoices";
 import { zonedDateKey } from "./timezone";
 import { escapeHtml as esc, htmlPage, notice } from "./html-shell";
-import { emailShell } from "./email-templates/defaults";
+import { emailButtons, emailShell, FOOTER_SYSTEM } from "./email-templates/defaults";
 import { formatDateCabinet } from "@shared/format";
 import { dueCents } from "@shared/invoice-amounts";
 import { hasFullAccess, type PlanFields } from "@shared/plan-access";
@@ -270,25 +270,34 @@ ${action}`;
   return page(`${label} ${doc.number} — ${opts.practitionerName}`, body, opts.practitionerName);
 }
 
-export function renderUnavailablePage(): string {
-  return page("Document indisponible", notice("warning", `Ce document n'est pas disponible. Le lien est peut-être incomplet : vérifiez-le ou contactez votre praticienne.`));
+const UNAVAILABLE = {
+  document: ["Document introuvable", "Le lien est peut-être incomplet. Vérifiez-le, ou contactez votre praticienne."],
+  unsubscribe: ["Lien de désinscription invalide", "Le lien est peut-être incomplet. Ouvrez-le depuis le dernier e-mail reçu, ou répondez à cet e-mail pour demander votre désinscription."],
+  pdf: ["Le PDF n'a pas pu être préparé", "Le document existe toujours. Réessayez dans un instant."],
+} as const;
+
+/** Page d'un lien sans suite. `backUrl` : page du document, quand seul son PDF a échoué. */
+export function renderUnavailablePage(kind: keyof typeof UNAVAILABLE = "document", backUrl?: string): string {
+  const [title, message] = UNAVAILABLE[kind];
+  return page(title, `<div class="card"><h1>${title}</h1><p>${message}</p>
+${backUrl ? `<div class="actions"><a class="btn primary" href="${esc(backUrl)}">Revenir au document</a></div>` : ""}</div>`);
 }
 
 /** Page de désinscription des messages groupés (bouton, puis confirmation). */
 export function renderUnsubscribePage(opts: { practitionerName: string; token: string; done: boolean }): string {
   const base = `/api/public/unsubscribe/${encodeURIComponent(opts.token)}`;
   const body = opts.done
-    ? notice("success", `C'est fait : vous ne recevrez plus les messages groupés de ${esc(opts.practitionerName)}. Les e-mails liés à vos rendez-vous (confirmation, rappel) continuent d'arriver.`)
+    ? notice("success", `C'est fait : vous ne recevrez plus les messages groupés ni les relances de ${esc(opts.practitionerName)}. Les e-mails liés à vos rendez-vous (confirmation, rappel) continuent d'arriver.`)
     : `<div class="card"><p class="brand">${esc(opts.practitionerName)}</p><h1>Se désinscrire</h1>
-<p class="muted">Vous ne recevrez plus les messages groupés de ${esc(opts.practitionerName)}. Les e-mails liés à vos rendez-vous continueront d'arriver.</p>
+<p class="muted">Vous ne recevrez plus les messages groupés ni les relances de ${esc(opts.practitionerName)}. Les e-mails liés à vos rendez-vous continueront d'arriver.</p>
 <form method="post" action="${base}"><div class="actions"><button type="submit" class="primary">Me désinscrire</button></div></form></div>`;
   return page("Désinscription", body, opts.practitionerName);
 }
 
 /** Notification à la praticienne (devis accepté ou refusé, facture réglée en ligne). */
 export function renderPractitionerNotice(opts: { subject: string; lines: string[]; linkUrl?: string | null; linkLabel?: string | null }): { subject: string; html: string; text: string } {
-  const html = emailShell(esc(opts.subject), opts.lines.map((l) => `<p>${esc(l)}</p>`).join("")
-    + (opts.linkUrl ? `<div class="btn-row"><a class="btn btn-primary" href="${esc(opts.linkUrl)}">${esc(opts.linkLabel || opts.linkUrl)}</a></div>` : ""));
+  const html = emailShell(opts.subject, opts.lines.map((l) => `<p>${esc(l)}</p>`).join("")
+    + (opts.linkUrl ? emailButtons({ href: opts.linkUrl, label: opts.linkLabel || "Ouvrir" }) : ""), { footer: FOOTER_SYSTEM });
   const text = [...opts.lines, ...(opts.linkUrl ? ["", `${opts.linkLabel || "Lien"} : ${opts.linkUrl}`] : [])].join("\n");
   return { subject: opts.subject, html, text };
 }

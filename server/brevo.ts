@@ -10,6 +10,8 @@
  * API REST via fetch, sans dépendance. Fonctions de rendu pures, testées.
  */
 
+import { zonedParts } from "./timezone";
+
 const BREVO_API = "https://api.brevo.com/v3";
 
 export class BrevoError extends Error {
@@ -64,9 +66,21 @@ export function pickNameAttributes(names: Set<string>): { first: string | null; 
   };
 }
 
-/** Crée ou met à jour un contact (updateEnabled) et l'ajoute à la liste. */
-export async function brevoUpsertContact(apiKey: string, c: { email: string; attributes: Record<string, string>; listId: number }): Promise<void> {
-  await call(apiKey, "POST", "/contacts", { email: c.email, attributes: c.attributes, listIds: [c.listId], updateEnabled: true });
+/** Crée ou met à jour les contacts et les range dans la liste. Brevo traite l'import de son côté, en quelques minutes au plus. */
+export async function brevoImportContacts(apiKey: string, listId: number, contacts: Array<{ email: string; attributes: Record<string, string> }>): Promise<void> {
+  await call(apiKey, "POST", "/contacts/import", { jsonBody: contacts, listIds: [listId], updateExistingContacts: true, disableNotification: true });
+}
+
+/** Retire de la liste des contacts qui n'ont plus à y être. Brevo en accepte 150 par appel. */
+export async function brevoRemoveFromList(apiKey: string, listId: number, emails: string[]): Promise<void> {
+  for (let i = 0; i < emails.length; i += 150) {
+    try {
+      await call(apiKey, "POST", `/contacts/lists/${listId}/contacts/remove`, { emails: emails.slice(i, i + 150) });
+    } catch (e) {
+      // 400 : aucun de ces contacts n'est dans la liste, il n'y a rien à retirer.
+      if (!(e instanceof BrevoError && e.status === 400)) throw e;
+    }
+  }
 }
 
 export async function brevoSendSms(apiKey: string, sms: { sender: string; recipient: string; content: string; tag?: string }): Promise<{ messageId: string | null }> {
@@ -78,19 +92,27 @@ export async function brevoSendSms(apiKey: string, sms: { sender: string; recipi
 
 // ── Fonctions pures ──────────────────────────────────────────────────────────
 
+// Mobiles d'outre-mer : numérotés comme en métropole, mais avec leur propre indicatif.
+const OVERSEAS: Record<string, string> = { "690": "590", "691": "590", "692": "262", "693": "262", "694": "594", "696": "596", "697": "596" };
+
 /**
- * Numéro au format attendu par Brevo (indicatif sans « + ») : 06 12 34 56 78 →
- * 33612345678 ; +32 470 12 34 56 → 32470123456. null si le numéro n'est pas exploitable.
+ * Numéro de mobile au format attendu par Brevo (indicatif sans « + ») : 06 12 34 56 78 →
+ * 33612345678 ; +32 470 12 34 56 → 32470123456. null si aucun SMS ne peut y arriver : un fixe,
+ * ou un numéro étranger saisi sans indicatif, partirait sinon chez quelqu'un d'autre.
  */
 export function normalizePhone(raw: string | null | undefined): string | null {
   let s = String(raw || "").replace(/[\s.\-()/]/g, "");
-  if (!s) return null;
   if (s.startsWith("+")) s = s.slice(1);
   else if (s.startsWith("00")) s = s.slice(2);
-  else if (/^0[1-9]\d{8}$/.test(s)) s = `33${s.slice(1)}`;
-  if (!/^\d{10,15}$/.test(s)) return null;
+  else if (/^0[67]\d{8}$/.test(s)) s = `33${s.slice(1)}`;
+  else if (/^0/.test(s)) return null;
   if (s.startsWith("330")) s = `33${s.slice(3)}`; // +33 0 6… saisi avec le zéro
-  return s;
+  if (/^33/.test(s)) {
+    if (!/^33[67]\d{8}$/.test(s)) return null;
+    const overseas = OVERSEAS[s.slice(2, 5)];
+    return overseas ? overseas + s.slice(2) : s;
+  }
+  return /^\d{10,15}$/.test(s) ? s : null;
 }
 
 /** Expéditeur alphanumérique : 3 à 11 caractères, lettres et chiffres, au moins une lettre. */
@@ -105,7 +127,20 @@ export function toGsm(text: string): string {
     .replace(/[’‘]/g, "'").replace(/«\s*/g, '"').replace(/\s*»/g, '"').replace(/[“”]/g, '"').replace(/[–—]/g, "-");
 }
 
+/** « mer. 30/12 », à l'heure du cabinet. */
+export function smsDay(ms: number): string {
+  const p = zonedParts(ms);
+  const weekday = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."][new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay()];
+  return `${weekday} ${String(p.day).padStart(2, "0")}/${String(p.month).padStart(2, "0")}`;
+}
+
+const SMS_MAX = 160;
+
+/** Un seul SMS (160 caractères), sinon Brevo en décompte deux : un nom trop long est coupé. */
 export function renderSmsReminder(opts: { practitionerName: string; dateText: string; timeText: string; manageUrl?: string | null }): string {
-  const base = `Rappel : RDV avec ${opts.practitionerName} demain ${opts.dateText} a ${opts.timeText}.`;
-  return toGsm(opts.manageUrl ? `${base} Pour deplacer ou annuler : ${opts.manageUrl}` : base);
+  const build = (name: string) => toGsm(`Rappel : RDV avec ${name} demain ${opts.dateText} a ${opts.timeText}.${opts.manageUrl ? ` Modifier : ${opts.manageUrl}` : ""}`);
+  const extra = build(opts.practitionerName).length - SMS_MAX;
+  if (extra <= 0) return build(opts.practitionerName);
+  const name = toGsm(opts.practitionerName);
+  return build(name.slice(0, Math.max(0, name.length - extra)).trim() || "votre cabinet");
 }

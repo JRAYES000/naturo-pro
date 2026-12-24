@@ -15,9 +15,9 @@ import { genToken } from "./helpers/tokens";
 import { SYSTEM_PROMPT, completeText, AI_DAILY_LIMIT } from "../mistral";
 import { programmeFromMarkdown } from "./helpers/programme-bridge";
 import { recordEvent } from "../analytics";
-import { sendEmail, getSystemEmailConfig } from "../email";
-import { emailShell } from "../email-templates/defaults";
-import { getEmailConfigForUser } from "./helpers/email-sending";
+import { sendEmail } from "../email";
+import { emailButtons, emailShell } from "../email-templates/defaults";
+import { getClientEmailConfig } from "./helpers/email-sending";
 import { escapeHtml } from "../html-shell";
 import { appUrl } from "../app-url";
 import { errorSummary } from "../errors";
@@ -337,7 +337,7 @@ export function registerAnamneseRoutes(app: Express): void {
     if (!to) return res.status(400).json({ message: "Cette cliente n'a pas d'adresse e-mail dans sa fiche : ajoutez-la, ou copiez le lien." });
 
     const user = await storage.getUserById(req.userId!);
-    const cfg = getEmailConfigForUser(user) || getSystemEmailConfig();
+    const cfg = getClientEmailConfig(user);
     if (!cfg) return res.status(400).json({ message: "L'envoi d'e-mails n'est pas configuré : copiez le lien et envoyez-le vous-même." });
 
     const tpl = await templateOf(resp);
@@ -347,8 +347,8 @@ export function registerAnamneseRoutes(app: Express): void {
     const html = emailShell("Questionnaire à remplir", `
   <h1>Bonjour${clientFirstName ? ` ${escapeHtml(clientFirstName)}` : ""},</h1>
   <p>${escapeHtml(praticienne)} vous invite à remplir le questionnaire « <strong>${escapeHtml(tpl?.name || "Anamnèse")}</strong> » avant votre consultation.</p>
-  <div class="btn-row"><a class="btn btn-primary" href="${escapeHtml(link)}">Remplir le questionnaire</a></div>
-  <p>Si le bouton ne s'ouvre pas, copiez cette adresse : ${escapeHtml(link)}</p>`);
+  ${emailButtons({ href: link, label: "Remplir le questionnaire" })}
+  <p class="muted">Si le bouton ne s'ouvre pas, copiez cette adresse : ${escapeHtml(link)}</p>`, { brand: praticienne });
     const r = await sendEmail(cfg, to, subject, html, `Bonjour, merci de remplir ce questionnaire avant votre consultation : ${link}`);
     if (!r.ok) return res.status(502).json({ message: r.error || "L'e-mail n'est pas parti, réessayez dans un instant." });
     res.json({ ok: true, to });

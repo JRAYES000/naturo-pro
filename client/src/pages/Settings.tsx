@@ -19,6 +19,7 @@ import { ResendTutorialDialog } from "@/components/ResendTutorialDialog";
 import { EInvoicingStatus, type EInvoicingStatusData } from "@/components/EInvoicingStatus";
 import { TwoFactorSettings } from "@/components/TwoFactorSettings";
 import { BrevoSettings } from "@/components/BrevoSettings";
+import { EmailFailureNotice } from "@/components/EmailFailureNotice";
 import { ReferralCard } from "@/components/ReferralCard";
 import { SettingsCard, SettingSwitch } from "@/components/settings/SettingsCard";
 import { SubscriptionCard } from "@/components/settings/SubscriptionCard";
@@ -214,6 +215,7 @@ export default function Settings() {
           </Section>
 
           <Section id="rappels">
+            <EmailFailureNotice />
             <SettingsCard
               icon={Mail}
               title="Rappels et e-mails"

@@ -19,34 +19,81 @@ import { zonedParts, zonedTimeToUtc } from "../timezone";
 import { sendSmsRemindersForUser } from "./integrations";
 import { refreshBdpmIfStale } from "../bdpm";
 import { errorSummary } from "../errors";
+import { PENDING_BOOKING_TTL_MS } from "@shared/booking";
 import { hasFullAccess } from "@shared/plan-access";
 import {
   sendRemindersForUser, sendDailyRecapForUser, sendReviewRequestsForUser,
-  sendFollowupsForUser, getLocalHour, getLocalDayKey, TZ,
+  sendFollowupsForUser, getLocalHour, getLocalDayKey, CATCH_UP_HOURS, TZ,
 } from "./helpers/reminders";
 
-// État mutable d'idempotence du cron email, PAR PRATICIEN.
-// Historiquement trois chaînes globales recevaient une clé `${jour}:${userId}` :
-// avec 2 comptes, chacun écrasait la clé de l'autre et les deux se réarmaient
-// mutuellement à chaque tick (le récap quotidien, seul sans garde-fou en base,
-// partait donc jusqu'à 4× par jour). Une Map par userId supprime l'interférence.
-//
-// Le marquage reste APRÈS l'envoi, comme avant : le cron tourne 4× dans l'heure
-// cible, donc une exception (hoquet MySQL sur listAppointmentsForReminder, qui n'a
-// pas de try/catch interne) est rattrapée au tick suivant. Marquer avant coûterait
-// une journée entière de rappels J-1 pour un incident DB de quelques secondes.
-//
-// ponytail: état en mémoire, donc un redéploiement pendant l'heure d'envoi peut
-// relancer un récap. Passer à une colonne `recap_sent_at` si ça devient gênant.
-const lastReminderRunDay = new Map<number, string>();
-const lastRecapRunDay = new Map<number, string>();
-const lastReviewRunDay = new Map<number, string>();
-const lastRelanceRunDay = new Map<number, string>();
-const lastSmsRunDay = new Map<number, string>();
+// Ce qui a déjà tourné aujourd'hui, par tâche et par praticienne. En mémoire : c'est le marqueur en
+// base de chaque envoi (reminderSent, recapSentAt…) qui empêche les doublons après un redémarrage.
+const runs = new Map<string, { day: string; tries: number; done: boolean }>();
 
-/** Délai de réponse d'une praticienne à une demande de rendez-vous. */
-import { PENDING_BOOKING_TTL_MS } from "@shared/booking";
-export { PENDING_BOOKING_TTL_MS };
+/** Une adresse invalide échoue à chaque fois : inutile d'insister toute la journée. */
+const MAX_TRIES = 4;
+
+/**
+ * Lance la tâche du jour d'une praticienne si son heure est venue. Un arrêt du serveur ou un envoi
+ * refusé est rattrapé aux passages suivants. Exporté pour les tests.
+ */
+export async function runDaily(
+  label: string,
+  userId: number,
+  dueHour: number,
+  task: () => Promise<{ sent?: number; errors: number }>,
+  { hour = getLocalHour(), day = getLocalDayKey(), lastHour = 23 } = {},
+): Promise<void> {
+  if (hour < dueHour || hour > Math.min(dueHour + CATCH_UP_HOURS, Math.max(lastHour, dueHour))) return;
+  const key = `${label}:${userId}`;
+  const seen = runs.get(key);
+  const run = seen?.day === day ? seen : { day, tries: 0, done: false };
+  if (run.done || run.tries >= MAX_TRIES) return;
+  run.tries++;
+  runs.set(key, run);
+  try {
+    const r = await task();
+    run.done = r.errors === 0;
+    if (r.sent || r.errors) console.log(`[${label}] user=${userId} envois=${r.sent ?? 0} échecs=${r.errors} essai=${run.tries}`);
+  } catch (e) {
+    console.error(`[${label}] user=${userId} :`, errorSummary(e));
+  }
+}
+
+/** Au-delà, un passage est tenu pour bloqué (service externe muet) et le suivant repart. */
+const STUCK_AFTER_MS = 60 * 60 * 1000;
+
+let emailPass: { startedAt: number; done: Promise<void> } | null = null;
+
+/**
+ * Rappels, récapitulatifs, relances, demandes d'avis et SMS du moment. Un second appel pendant un
+ * passage attend celui en cours : deux déclencheurs ne doublent aucun envoi.
+ */
+export function runEmailCrons(): Promise<void> {
+  if (emailPass && Date.now() - emailPass.startedAt < STUCK_AFTER_MS) return emailPass.done;
+  const pass = { startedAt: Date.now(), done: emailCronPass().finally(() => { if (emailPass === pass) emailPass = null; }) };
+  emailPass = pass;
+  return pass.done;
+}
+
+async function emailCronPass(): Promise<void> {
+  for (const u of await storage.listUsersWithEmailConfig()) {
+    const recapHour = u.recapHourLocal ?? 10;
+    await runDaily("reminder-cron", u.id, u.reminderHourLocal ?? 10, () => sendRemindersForUser(u));
+    if (u.dailyRecapEnabled) {
+      await runDaily("recap-cron", u.id, recapHour, async () => {
+        const r = await sendDailyRecapForUser(u);
+        return { sent: r.ok ? 1 : 0, errors: r.ok || r.reason === "already-sent-today" ? 0 : 1 };
+      });
+    }
+    await runDaily("relance-cron", u.id, recapHour, () => sendFollowupsForUser(u));
+    if (u.reviewRequestEnabled) await runDaily("review-cron", u.id, recapHour, () => sendReviewRequestsForUser(u));
+  }
+  // SMS : à l'heure des rappels, indépendants de la configuration e-mail, jamais tard le soir.
+  for (const u of (await storage.listUsersWithSmsReminders()).filter((u) => hasFullAccess(u))) {
+    await runDaily("sms-cron", u.id, u.reminderHourLocal ?? 10, () => sendSmsRemindersForUser(u), { lastHour: 20 });
+  }
+}
 
 /** Expire les demandes trop anciennes (ou dont le créneau est passé). Exporté pour les tests. */
 export async function expirePendingBookings(now = Date.now()): Promise<number> {
@@ -54,7 +101,8 @@ export async function expirePendingBookings(now = Date.now()): Promise<number> {
   try {
     for (const a of await storage.listPendingAppointments()) {
       if (now - a.createdAt < PENDING_BOOKING_TTL_MS && a.startAt > now) continue;
-      await storage.updateAppointment(a.id, { status: "cancelled" } as any);
+      // Acceptée entre la lecture et l'écriture : elle reste acceptée, et la cliente ne reçoit rien.
+      if (!(await storage.expirePendingAppointment(a.id))) continue;
       n++;
       const user = await storage.getUserById(a.userId);
       const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
@@ -82,9 +130,6 @@ export async function expireQuotes(now = Date.now()): Promise<number> {
 const timers: NodeJS.Timeout[] = [];
 const passes = new Set<Promise<void>>();
 
-/** Au-delà, un passage est tenu pour bloqué (service externe muet) et le suivant repart. */
-const STUCK_AFTER_MS = 60 * 60 * 1000;
-
 /** Lance `task` toutes les `ms`, sans superposer deux passages. Exporté pour les tests. */
 export function every(ms: number, label: string, task: () => Promise<unknown>, { atStart = false } = {}): void {
   let startedAt = 0;
@@ -104,7 +149,7 @@ export function every(ms: number, label: string, task: () => Promise<unknown>, {
 /** Arrête les tâches et attend la fin de celles en cours : un rappel parti est un rappel noté. */
 export async function stopCrons(): Promise<void> {
   timers.splice(0).forEach(clearInterval);
-  await Promise.all(passes);
+  await Promise.all([...Array.from(passes), emailPass?.done.catch(() => {})]);
 }
 
 export function startCrons(): void {
@@ -206,82 +251,12 @@ export function startCrons(): void {
     console.log(`[stripe-reconcile] enabled, every ${RECONCILE_MS / 60000} min`);
   }
 
-  // ─── Cron interne horaire : déclenche reminders/recap aux heures locales ────
-  // Tourne toutes les 15min mais les actions sont gardées par lastRunDay (idempotent).
+  // ─── Rappels, récapitulatifs, relances, avis et SMS aux heures choisies ─────
   const EMAIL_CRON_MS = 15 * 60 * 1000;
-  const emailCronEnabled = isProd || process.env.ENABLE_EMAIL_CRON === "1";
-  if (emailCronEnabled) {
-    every(EMAIL_CRON_MS, "email-cron", async () => {
-      const hour = getLocalHour();
-      const dayKey = getLocalDayKey();
-      const users = await storage.listUsersWithEmailConfig();
-
-      // Reminders
-      for (const u of users) {
-        const reminderHour = (u as any).reminderHourLocal ?? 10;
-        if (hour === reminderHour && lastReminderRunDay.get(u.id) !== dayKey) {
-          try {
-            const r = await sendRemindersForUser(u);
-            if (r.sent || r.errors) {
-              console.log(`[reminder-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
-            }
-            lastReminderRunDay.set(u.id, dayKey);
-          } catch (e) {
-            console.error(`[reminder-cron] user=${u.id}:`, errorSummary(e));
-          }
-        }
-        const recapHour = (u as any).recapHourLocal ?? 10;
-        if (hour === recapHour && lastRecapRunDay.get(u.id) !== dayKey && (u as any).dailyRecapEnabled) {
-          try {
-            const r = await sendDailyRecapForUser(u);
-            if (r.ok) console.log(`[recap-cron] user=${u.id} sent (${r.sent} RDV)`);
-            lastRecapRunDay.set(u.id, dayKey);
-          } catch (e) {
-            console.error(`[recap-cron] user=${u.id}:`, errorSummary(e));
-          }
-        }
-        // Relance post-consultation J+30 (Lot 2, action 17) — même heure que le
-        // récap, 1×/jour. Opt-in vérifié DANS sendFollowupsForUser (template
-        // « relance » enregistré) — pas de colonne de réglage dédiée.
-        if (hour === recapHour && lastRelanceRunDay.get(u.id) !== dayKey) {
-          try {
-            const r = await sendFollowupsForUser(u);
-            if (r.sent || r.errors) {
-              console.log(`[relance-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
-            }
-            lastRelanceRunDay.set(u.id, dayKey);
-          } catch (e) {
-            console.error(`[relance-cron] user=${u.id}:`, errorSummary(e));
-          }
-        }
-        // Avis Google — tourne à la même heure que le récap, 1×/jour
-        if (hour === recapHour && lastReviewRunDay.get(u.id) !== dayKey && (u as any).reviewRequestEnabled) {
-          try {
-            const r = await sendReviewRequestsForUser(u);
-            if (r.sent || r.errors) {
-              console.log(`[review-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
-            }
-            lastReviewRunDay.set(u.id, dayKey);
-          } catch (e) {
-            console.error(`[review-cron] user=${u.id}:`, errorSummary(e));
-          }
-        }
-      }
-
-      // Lot 3b — rappels SMS de la veille (compte Brevo de la praticienne), à l'heure
-      // de ses rappels email ; indépendants de la configuration email.
-      for (const u of await storage.listUsersWithSmsReminders()) {
-        const reminderHour = (u as any).reminderHourLocal ?? 10;
-        if (hour !== reminderHour || lastSmsRunDay.get(u.id) === dayKey || !hasFullAccess(u)) continue;
-        try {
-          const r = await sendSmsRemindersForUser(u);
-          if (r.sent || r.errors) console.log(`[sms-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
-          lastSmsRunDay.set(u.id, dayKey);
-        } catch (e) {
-          console.error(`[sms-cron] user=${u.id}:`, errorSummary(e));
-        }
-      }
-    });
+  if (isProd || process.env.ENABLE_EMAIL_CRON === "1") {
+    every(EMAIL_CRON_MS, "email-cron", runEmailCrons);
+    // Une mise en ligne à l'heure des rappels ne les retarde pas d'un quart d'heure.
+    timers.push(setTimeout(() => void runEmailCrons().catch((e) => console.error("[email-cron]", errorSummary(e))), 60_000));
     console.log(`[email-cron] enabled, every ${EMAIL_CRON_MS / 60000} min (TZ=${TZ})`);
   }
 }

@@ -31,14 +31,14 @@
 import { storage, serialiserParUser } from "../../storage";
 import { listRecentPaidSessions } from "../../stripe";
 import { formatRdvDate, sendEmail } from "../../email";
-import { emailShell } from "../../email-templates/defaults";
+import { emailShell, FOOTER_SYSTEM } from "../../email-templates/defaults";
 import { escapeHtml } from "../../html-shell";
 import { formatPrice } from "@shared/format";
 import { BOOKING_LIMITS } from "@shared/booking-form";
 import type { Appointment, AppointmentCategory } from "@shared/schema-active";
 import { ficheConcordante } from "./booking";
 import { syncApptToGoogle } from "./google-sync";
-import { getEmailConfigOrSystem, sendBookingConfirmationEmail, sendNewBookingNotificationEmail } from "./email-sending";
+import { getClientEmailConfig, getEmailConfigOrSystem, sendBookingConfirmationEmail, sendNewBookingNotificationEmail } from "./email-sending";
 import { isInvoiceSession, reglerFactureDepuisSession } from "./stripe-invoice";
 
 export type ResultatSessionPayee =
@@ -66,7 +66,8 @@ const acompteDe = (session: any) => Number(session.metadata?.depositCents) || Nu
  */
 async function signalerAcompteSansRdv(user: any, session: any, statut: "creneau_pris" | "donnees_invalides"): Promise<void> {
   const cfg = getEmailConfigOrSystem(user);
-  if (!cfg) {
+  const clientCfg = getClientEmailConfig(user);
+  if (!cfg || !clientCfg) {
     console.warn(`[stripe-booking] aucune config e-mail — acompte sans rendez-vous non signalé, session=${session.id}`);
     return;
   }
@@ -87,8 +88,8 @@ async function signalerAcompteSansRdv(user: any, session: any, statut: "creneau_
     ];
     const suite = "Aucun rendez-vous n'a été créé et aucun remboursement n'est lancé. Contactez votre cliente pour lui proposer un autre créneau, ou remboursez-la depuis votre tableau de bord Stripe.";
     const r = await sendEmail(cfg, user.email, sujet,
-      emailShell(escapeHtml(sujet), `<h1>Acompte reçu sans rendez-vous</h1><p><strong>${escapeHtml(nom)}</strong> a payé un acompte. ${cause}</p>` +
-        `<div class="info">${lignes.map((l) => `<p>${escapeHtml(l)}</p>`).join("")}</div><p>${suite}</p>`),
+      emailShell(sujet, `<h1>Acompte reçu sans rendez-vous</h1><p><strong>${escapeHtml(nom)}</strong> a payé un acompte. ${cause}</p>` +
+        `<div class="info">${lignes.map((l) => `<p>${escapeHtml(l)}</p>`).join("")}</div><p>${suite}</p>`, { footer: FOOTER_SYSTEM }),
       [`${nom} a payé un acompte. ${cause}`, ...lignes, suite].join("\n"));
     if (!r.ok) console.error(`[stripe-booking] signalement praticienne, session=${session.id} : ${r.error}`);
   }
@@ -100,8 +101,8 @@ async function signalerAcompteSansRdv(user: any, session: any, statut: "creneau_
       `${praticienne} vient d'être prévenue : elle revient vers vous pour un autre horaire ou pour votre acompte. Ne payez pas une seconde fois.`,
     ];
     const bonjour = `Bonjour${m.firstName ? ` ${couper(m.firstName, 100)}` : ""},`;
-    const r = await sendEmail(cfg, m.email, sujet,
-      emailShell(sujet, `<h1>${escapeHtml(bonjour)}</h1>${phrases.map((p) => `<p>${escapeHtml(p)}</p>`).join("")}<p>${escapeHtml(praticienne)}</p>`),
+    const r = await sendEmail(clientCfg, m.email, sujet,
+      emailShell(sujet, `<h1>${escapeHtml(bonjour)}</h1>${phrases.map((p) => `<p>${escapeHtml(p)}</p>`).join("")}<p>${escapeHtml(praticienne)}</p>`, { brand: praticienne }),
       [bonjour, ...phrases, praticienne].join("\n\n"));
     if (!r.ok) console.error(`[stripe-booking] signalement cliente, session=${session.id} : ${r.error}`);
   }

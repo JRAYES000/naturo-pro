@@ -15,12 +15,14 @@ import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { sealToken, openToken } from "../einvoicing/token-crypto";
 import {
-  BrevoError, brevoAccount, brevoLists, brevoNameAttributes, brevoUpsertContact, brevoSendSms,
-  normalizePhone, validSmsSender, toGsm, renderSmsReminder,
+  BrevoError, brevoAccount, brevoLists, brevoNameAttributes, brevoImportContacts, brevoSendSms,
+  brevoRemoveFromList, normalizePhone, validSmsSender, toGsm, renderSmsReminder, smsDay,
 } from "../brevo";
 import { broadcastRecipients } from "../broadcast";
 import { zonedTimeKey } from "../timezone";
 import { getLocalDayBounds } from "./helpers/reminders";
+import { manageLink } from "../email-templates/appointment-vars";
+import { errorSummary } from "../errors";
 
 export const BREVO_PURPOSE = "brevo-api-key";
 
@@ -42,24 +44,24 @@ export async function sendSmsRemindersForUser(user: any, deps: { send?: typeof b
   const key = brevoKeyOf(user);
   if (!key || !user.smsRemindersEnabled || !validSmsSender(user.brevoSmsSender)) return out;
   const send = deps.send ?? brevoSendSms;
-  const appUrl = process.env.APP_URL || "https://app.ecole-naturo.fr";
   const { from, to } = getLocalDayBounds(1);
   for (const a of await storage.listAppointmentsForSmsReminder(user.id, from, to)) {
-    const recipient = normalizePhone(a.clientPhone);
+    // Le numéro corrigé dans la fiche prime sur celui saisi à la réservation.
+    const client = a.clientId ? await storage.getClient(a.clientId) : null;
+    const recipient = normalizePhone(client?.phone || a.clientPhone);
     if (!recipient) { out.skipped++; continue; }
     try {
       const manage = await storage.ensureCancelToken(a.id);
-      const day = new Date(a.startAt).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Paris" });
       const content = renderSmsReminder({
-        practitionerName: user.emailFromName || user.name, dateText: day, timeText: zonedTimeKey(a.startAt).replace(":", "h"),
-        manageUrl: `${appUrl}/#/manage/${manage}`,
+        practitionerName: user.emailFromName || user.name, dateText: smsDay(a.startAt), timeText: zonedTimeKey(a.startAt).replace(":", "h"),
+        manageUrl: manageLink(manage),
       });
       await send(key, { sender: user.brevoSmsSender, recipient, content, tag: "rappel-rdv" });
       await storage.updateAppointment(a.id, { smsReminderSentAt: Date.now() } as any);
       out.sent++;
     } catch (e: any) {
       out.errors++;
-      console.error(`[sms-reminder] user=${user.id} appt=${a.id}:`, e?.message || e);
+      console.error(`[sms-reminder] user=${user.id} rdv=${a.id} :`, errorSummary(e));
     }
   }
   return out;
@@ -132,23 +134,24 @@ export function registerIntegrationRoutes(app: Express): void {
     if (!u.brevoListId) return res.status(400).json({ message: "Choisissez la liste Brevo à alimenter." });
     try {
       const attrs = await brevoNameAttributes(key);
-      // Mêmes règles que le message groupé : email valide, ni archivée ni désinscrite.
-      const recipients = broadcastRecipients(await storage.listClients(req.userId!));
-      let synced = 0, failed = 0;
-      for (const c of recipients) {
-        const attributes: Record<string, string> = {};
-        if (attrs.first && c.firstName) attributes[attrs.first] = c.firstName;
-        if (attrs.last && c.lastName) attributes[attrs.last] = c.lastName;
-        try {
-          await brevoUpsertContact(key, { email: c.email!.trim().toLowerCase(), attributes, listId: u.brevoListId });
-          synced++;
-        } catch (e: any) {
-          failed++;
-          if (e instanceof BrevoError && e.status === 401) throw e;
-        }
+      const clients = await storage.listClients(req.userId!);
+      // Mêmes règles que le message groupé : adresse valide, ni archivée ni désinscrite.
+      const recipients = broadcastRecipients(clients);
+      const kept = new Set(recipients.map((c) => c.email!.trim().toLowerCase()));
+      const gone = clients.filter((c) => c.email && (c.archivedAt || c.emailOptOutAt)).map((c) => c.email!.trim().toLowerCase());
+      await brevoRemoveFromList(key, u.brevoListId, Array.from(new Set(gone)).filter((e) => !kept.has(e)));
+      // Un seul appel pour tout le fichier : une par une, quelques centaines dépassaient le délai de la page.
+      if (recipients.length) {
+        await brevoImportContacts(key, u.brevoListId, recipients.map((c) => ({
+          email: c.email!.trim().toLowerCase(),
+          attributes: {
+            ...(attrs.first && c.firstName ? { [attrs.first]: c.firstName } : {}),
+            ...(attrs.last && c.lastName ? { [attrs.last]: c.lastName } : {}),
+          },
+        })));
       }
-      await storage.updateUser(req.userId!, { brevoLastSyncAt: Date.now(), brevoLastSyncCount: synced } as any);
-      res.json({ ok: true, synced, failed, total: recipients.length });
+      await storage.updateUser(req.userId!, { brevoLastSyncAt: Date.now(), brevoLastSyncCount: recipients.length } as any);
+      res.json({ ok: true, synced: recipients.length, failed: 0, total: recipients.length });
     } catch (e: any) {
       fail(res, e);
     }
@@ -163,8 +166,8 @@ export function registerIntegrationRoutes(app: Express): void {
     if (!recipient) return res.status(400).json({ message: "Numéro de téléphone invalide." });
     try {
       const content = renderSmsReminder({
-        practitionerName: u.emailFromName || u.name, dateText: "mardi 21 octobre", timeText: "14h30",
-        manageUrl: `${process.env.APP_URL || "https://app.ecole-naturo.fr"}/#/manage/exemple`,
+        practitionerName: u.emailFromName || u.name, dateText: "mar. 21/10", timeText: "14h30",
+        manageUrl: manageLink("exemple"),
       });
       await brevoSendSms(key, { sender: u.brevoSmsSender, recipient, content: toGsm(`[Essai] ${content}`), tag: "essai" });
       res.json({ ok: true, recipient });

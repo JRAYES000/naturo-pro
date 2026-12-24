@@ -105,6 +105,11 @@ export const users = mysqlTable("users", {
   // masquage de la checklist de démarrage.
   emailReplyTo: varchar("email_reply_to", { length: 255 }),
   dashboardNote: text("dashboard_note"),
+  // Relance à 30 jours : null = compte d'avant l'interrupteur, actif si son modèle est enregistré.
+  followupEnabled: boolean("followup_enabled"),
+  // Dernier échec d'envoi d'un e-mail, effacé au premier envoi réussi.
+  lastEmailError: varchar("last_email_error", { length: 500 }),
+  lastEmailErrorAt: bigint("last_email_error_at", { mode: "number" }),
   onboardingChecklistHiddenAt: bigint("onboarding_checklist_hidden_at", { mode: "number" }),
   // Lot 5 (NaturoBot N10) — bannière d'intro Discussion vs Studio, vue une fois.
   naturobotIntroSeenAt: bigint("naturobot_intro_seen_at", { mode: "number" }),
@@ -320,6 +325,8 @@ export const clients = mysqlTable("clients", {
   archivedAt: bigint("archived_at", { mode: "number" }),
   emailOptOutAt: bigint("email_opt_out_at", { mode: "number" }),
   optOutToken: varchar("opt_out_token", { length: 64 }),
+  // Dernière relance automatique : une seule par rendez-vous, même après un redémarrage.
+  lastFollowupSentAt: bigint("last_followup_sent_at", { mode: "number" }),
   // Lot 3a — dernière visite de la cliente dans son espace.
   portalLastSeenAt: bigint("portal_last_seen_at", { mode: "number" }),
   // Traitements médicamenteux en cours (saisie aidée par la BDPM).
@@ -338,6 +345,8 @@ export const clientFollowups = mysqlTable("client_followups", {
   kind: varchar("kind", { length: 20 }).notNull().default("note"), // appel | email | message | rencontre | note
   content: text("content").notNull(),
   occurredAt: bigint("occurred_at", { mode: "number" }).notNull(),
+  // Message groupé d'origine : reprendre un envoi interrompu sans réécrire aux mêmes clientes.
+  broadcastId: int("broadcast_id"),
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
 }, (t) => ({
   idx_followups_user: index("idx_followups_user").on(t.userId),

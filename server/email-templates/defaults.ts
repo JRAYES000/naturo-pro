@@ -1,16 +1,14 @@
 /**
- * server/email-templates/defaults.ts — PHASE 3.5-C
+ * server/email-templates/defaults.ts
  *
- * Templates par défaut pour les 3 types d'emails de RDV.
+ * Habillage commun à tous les e-mails, et textes d'origine des quatre e-mails que la
+ * praticienne peut personnaliser.
  *
- * Depuis l'éditeur visuel (option C) : le bodyHtml par défaut est un FRAGMENT
- * (contenu central uniquement, sans <html>/<style>). L'ossature complète (styles,
- * carte, pied de page) est ajoutée à l'envoi par renderTemplate via emailShell().
- * Les anciens templates custom stockés en full HTML restent rendus tels quels
- * (détection dans render.ts) — rétrocompatibilité totale.
- *
- * Les variables {{x.y}} sont interpolées au moment de l'envoi par render.ts.
+ * Un modèle est un fragment (contenu de la carte, sans <html>) : l'habillage est ajouté au
+ * rendu. Les anciens modèles enregistrés en page complète restent rendus tels quels.
+ * Les variables {{x.y}} sont remplacées à l'envoi par render.ts.
  */
+import { escapeHtml } from "../html-shell";
 
 export type EmailKind = "confirmation" | "reminder_d1" | "cancellation" | "relance";
 
@@ -19,175 +17,140 @@ export interface EmailTemplateDefault {
   bodyHtml: string;
 }
 
-// ─── Styles communs (identiques à EMAIL_BASE_STYLES dans server/email.ts) ────
-const BASE_STYLES = `
-  body { margin: 0; padding: 0; background-color: #f7faf9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: #1a1a1a; }
-  .wrap { max-width: 560px; margin: 0 auto; padding: 24px 16px; }
-  .card { background: #ffffff; border-radius: 12px; padding: 32px 28px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
-  h1 { font-size: 22px; font-weight: 700; color: #186749; margin: 0 0 16px; }
-  h2 { font-size: 16px; font-weight: 600; color: #186749; margin: 24px 0 8px; }
-  p { font-size: 15px; line-height: 1.55; margin: 0 0 12px; }
-  .info { background: #f7faf9; border-left: 3px solid #186749; padding: 14px 16px; border-radius: 6px; margin: 16px 0; font-size: 14px; }
-  .info strong { color: #186749; }
-  .btn-row { margin: 28px 0 8px; text-align: center; }
-  .btn { display: inline-block; padding: 12px 24px; border-radius: 8px; font-weight: 600; font-size: 15px; text-decoration: none; margin: 0 6px 8px; }
-  .btn-primary { background: #186749; color: #ffffff; }
-  .btn-secondary { background: #f0f5f3; color: #186749; border: 1px solid #d6e0dc; }
-  .footer { font-size: 12px; color: #6b7a76; text-align: center; margin-top: 24px; padding: 12px; }
-`;
+/** La réponse arrive à la praticienne. */
+export const FOOTER_REPLY = "Une question ? Répondez à cet e-mail.";
+/** E-mail du service à la praticienne : personne ne lit les réponses. */
+export const FOOTER_SYSTEM = "E-mail automatique de Naturo Pro.";
 
-/**
- * Emballe un fragment de contenu central dans l'ossature email complète
- * (doctype, styles, carte, pied de page). Exporté pour être réutilisé par
- * render.ts (emballage des fragments au moment du rendu).
- */
-export function emailShell(title: string, bodyHtml: string): string {
+export interface ShellOptions {
+  /** Nom affiché au-dessus de la carte : celui que la cliente connaît. */
+  brand?: string | null;
+  footer?: string;
+  /** Lien de désinscription, pour tout message qui n'est pas lié à un rendez-vous. */
+  unsubscribeUrl?: string | null;
+}
+
+/** Réglages d'un e-mail tiré d'un modèle. */
+export interface TemplateOptions extends ShellOptions {
+  /** Phrase propre à cet envoi (acompte versé), ajoutée sous le texte du modèle. Texte simple. */
+  note?: string | null;
+}
+
+// Écrits dans chaque balise : plusieurs messageries retirent la balise <style>.
+const TAG_STYLES: Record<string, string> = {
+  h1: "margin:0 0 16px;font-size:22px;line-height:1.3;font-weight:700;color:#1b4332",
+  h2: "margin:24px 0 8px;font-size:17px;line-height:1.35;font-weight:700;color:#1b4332",
+  p: "margin:0 0 12px;font-size:16px;line-height:1.55",
+};
+const BUTTON = "display:inline-block;margin:0 6px 10px 0;padding:12px 22px;border-radius:10px;font-size:16px;line-height:20px;font-weight:700;text-decoration:none";
+const CLASS_STYLES: Record<string, string> = {
+  info: "margin:16px 0;padding:14px 16px 2px;border:1px solid #cff2da;border-radius:10px;background:#faf8f4",
+  "btn-row": "margin:24px 0 8px",
+  btn: BUTTON,
+  "btn-primary": "background:#186749;color:#ffffff;border:1px solid #186749",
+  "btn-secondary": "background:#ffffff;color:#186749;border:1px solid #749a85",
+  muted: "font-size:14px;color:#526f5d",
+};
+
+/** Pose les styles dans les balises ; un style déjà écrit l'emporte. */
+function inlineStyles(html: string): string {
+  return html.replace(/<([a-z][a-z0-9]*)\b([^>]*)>/gi, (tag, name: string, attrs: string) => {
+    const classes = /\bclass\s*=\s*"([^"]*)"/i.exec(attrs)?.[1].split(/\s+/) ?? [];
+    const added = [TAG_STYLES[name.toLowerCase()], ...classes.map((c) => CLASS_STYLES[c])].filter(Boolean).join(";");
+    if (!added) return tag;
+    const own = /\sstyle\s*=\s*"([^"]*)"/i.exec(attrs);
+    return own
+      ? `<${name}${attrs.replace(own[0], ` style="${added};${own[1]}"`)}>`
+      : `<${name}${attrs} style="${added}">`;
+  });
+}
+
+/** Lien de désinscription, en HTML. */
+export const unsubscribeHtml = (url: string) =>
+  `<a href="${escapeHtml(url)}" style="color:#526f5d;">Ne plus recevoir ces messages</a>`;
+
+/** Habillage d'un e-mail. `title` est du texte ; `bodyHtml` est inséré tel quel : échapper les données avant. */
+export function emailShell(title: string, bodyHtml: string, opts: ShellOptions = {}): string {
+  const footer = [escapeHtml(opts.footer ?? FOOTER_REPLY), opts.unsubscribeUrl ? unsubscribeHtml(opts.unsubscribeUrl) : ""];
   return `<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><title>${title}</title>
-<style>${BASE_STYLES}</style>
-</head><body>
-<div class="wrap">
-  <div class="card">${bodyHtml}</div>
-  <div class="footer">Email automatique — merci de ne pas répondre directement.</div>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title></head>
+<body style="margin:0;padding:0;background:#faf8f4;font-family:Nunito,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#33373d;">
+<div style="max-width:560px;margin:0 auto;padding:24px 16px;">
+${opts.brand ? `<div style="margin:0 0 12px;font-size:16px;font-weight:700;color:#186749;">${escapeHtml(opts.brand)}</div>\n` : ""}<div style="background:#ffffff;border:1px solid #cff2da;border-radius:12px;padding:24px 20px;overflow-wrap:break-word;">${inlineStyles(bodyHtml)}</div>
+<div style="margin-top:20px;font-size:13px;line-height:1.5;color:#526f5d;text-align:center;">${footer.filter(Boolean).join("<br>")}</div>
 </div>
 </body></html>`;
 }
 
-/**
- * Détecte si un bodyHtml est un document complet (ancien format) plutôt qu'un
- * fragment. Un fragment ne contient ni <html> ni <!doctype>.
- */
+/** Ligne de boutons ; le premier est le bouton plein. */
+export function emailButtons(...links: Array<{ href: string; label: string }>): string {
+  return `<div class="btn-row">${links
+    .map((l, i) => `<a href="${escapeHtml(l.href)}" class="btn ${i ? "btn-secondary" : "btn-primary"}">${escapeHtml(l.label)}</a>`)
+    .join("")}</div>`;
+}
+
+/** Page complète (ancien format) plutôt que fragment ? */
 export function isFullHtmlDocument(bodyHtml: string): boolean {
   return /<html[\s>]/i.test(bodyHtml) || /<!doctype/i.test(bodyHtml);
 }
 
-// ─── Fragments par défaut (contenu central éditable) ─────────────────────────
+// ─── Textes d'origine ────────────────────────────────────────────────────────
+// Pas de condition {{#if}} : une ligne dont la variable est vide disparaît au rendu.
 
-// ─── Confirmation de RDV ──────────────────────────────────────────────────────
-const confirmationSubject = "Confirmation de votre rendez-vous du {{appointment.date}}";
+const APPOINTMENT_LINES = `<p><strong>Date</strong> : {{appointment.date}}</p>
+<p><strong>Durée</strong> : {{appointment.duration}}</p>
+<p><strong>Prestation</strong> : {{appointment.category}}</p>
+<p><strong>Lieu</strong> : {{appointment.address}}</p>
+<p><strong>Lien de la visio</strong> : <a href="{{appointment.meetLink}}">{{appointment.meetLink}}</a></p>
+<p><strong>Règlement</strong> : {{appointment.payment}}</p>`;
 
-const confirmationBody = `
-  <h1>Bonjour {{client.name}},</h1>
-  <p>Votre rendez-vous est bien confirmé. Nous nous réjouissons de vous accueillir !</p>
+const SIGNATURE = `<p>À bientôt,<br>{{practitioner.name}}<br><a href="mailto:{{practitioner.email}}">{{practitioner.email}}</a></p>`;
 
-  <div class="info">
-    <p><strong>Date</strong> : {{appointment.date}}</p>
-    <p><strong>Heure</strong> : {{appointment.time}}</p>
-    <p><strong>Durée</strong> : {{appointment.duration}}</p>
-    <p><strong>Prestation</strong> : {{appointment.category}}</p>
-    {{#if appointment.address}}<p><strong>Adresse</strong> : {{appointment.address}}</p>{{/if}}
-  </div>
-
-  {{#if appointment.meetLink}}
-  <div class="info">
-    <p><strong>Votre rendez-vous a lieu en visio (Google Meet)</strong></p>
-    <p>Lien de connexion : <a href="{{appointment.meetLink}}" style="color:#186749;">{{appointment.meetLink}}</a></p>
-    <p>Cliquez sur ce lien le jour du rendez-vous pour rejoindre la visioconférence.</p>
-  </div>
-  {{/if}}
-
-  <p>Si vous souhaitez annuler ou modifier votre rendez-vous, vous pouvez utiliser le lien ci-dessous.</p>
-
-  <div class="btn-row">
-    <a href="{{cancelLink}}" class="btn btn-secondary">Annuler le rendez-vous</a>
-  </div>
-
-  <h2>À bientôt,</h2>
-  <p>{{practitioner.name}}<br>
-  <a href="mailto:{{practitioner.email}}" style="color:#186749;">{{practitioner.email}}</a></p>
-`;
-
-// ─── Rappel J-1 ──────────────────────────────────────────────────────────────
-const reminderD1Subject = "Rappel : votre rendez-vous demain à {{appointment.time}}";
-
-const reminderD1Body = `
-  <h1>Bonjour {{client.name}},</h1>
-  <p>Petit rappel : vous avez rendez-vous <strong>demain</strong>.</p>
-
-  <div class="info">
-    <p><strong>Date</strong> : {{appointment.date}}</p>
-    <p><strong>Heure</strong> : {{appointment.time}}</p>
-    <p><strong>Durée</strong> : {{appointment.duration}}</p>
-    <p><strong>Prestation</strong> : {{appointment.category}}</p>
-    {{#if appointment.address}}<p><strong>Adresse</strong> : {{appointment.address}}</p>{{/if}}
-  </div>
-
-  {{#if appointment.meetLink}}
-  <div class="info">
-    <p><strong>Rendez-vous en visio (Google Meet)</strong></p>
-    <p>Lien de connexion : <a href="{{appointment.meetLink}}" style="color:#186749;">{{appointment.meetLink}}</a></p>
-  </div>
-  {{/if}}
-
-  <p>Merci de bien vouloir confirmer votre présence.</p>
-
-  <div class="btn-row">
-    <a href="{{cancelLink}}" class="btn btn-secondary">Annuler le rendez-vous</a>
-  </div>
-
-  <h2>À bientôt,</h2>
-  <p>{{practitioner.name}}<br>
-  <a href="mailto:{{practitioner.email}}" style="color:#186749;">{{practitioner.email}}</a></p>
-`;
-
-// ─── Annulation ──────────────────────────────────────────────────────────────
-const cancellationSubject = "Annulation de votre rendez-vous du {{appointment.date}}";
-
-const cancellationBody = `
-  <h1>Bonjour {{client.name}},</h1>
-  <p>Votre rendez-vous a bien été annulé.</p>
-
-  <div class="info">
-    <p><strong>Date</strong> : {{appointment.date}}</p>
-    <p><strong>Heure</strong> : {{appointment.time}}</p>
-    <p><strong>Prestation</strong> : {{appointment.category}}</p>
-  </div>
-
-  <p>N'hésitez pas à reprendre rendez-vous quand vous le souhaitez.</p>
-
-  <h2>À bientôt,</h2>
-  <p>{{practitioner.name}}<br>
-  <a href="mailto:{{practitioner.email}}" style="color:#186749;">{{practitioner.email}}</a></p>
-`;
-
-// ─── Relance post-consultation (Lot 2, action 17) ────────────────────────────
-// Envoyée automatiquement RELANCE_DAYS jours après le dernier RDV d'un client
-// sans nouveau RDV planifié. La séquence ne s'active que si la praticienne a
-// enregistré ce template depuis /app/email-templates (opt-in explicite).
-const relanceSubject = "Comment allez-vous depuis votre dernière consultation ?";
-
-const relanceBody = `
-  <h1>Bonjour {{client.name}},</h1>
-  <p>Un petit mot pour prendre de vos nouvelles depuis notre dernière consultation.</p>
-  <p>Les changements d'hygiène de vie portent leurs fruits dans la durée : un point
-  de suivi permet d'ajuster vos conseils et de consolider vos progrès.</p>
-
-  <div class="btn-row">
-    <a href="{{bookingLink}}" class="btn btn-primary">Reprendre rendez-vous</a>
-  </div>
-
-  <h2>À bientôt,</h2>
-  <p>{{practitioner.name}}<br>
-  <a href="mailto:{{practitioner.email}}" style="color:#186749;">{{practitioner.email}}</a></p>
-`;
-
-// ─── Export ───────────────────────────────────────────────────────────────────
 export const DEFAULT_TEMPLATES: Record<EmailKind, EmailTemplateDefault> = {
   confirmation: {
-    subject: confirmationSubject,
-    bodyHtml: confirmationBody,
+    subject: "Confirmation de votre rendez-vous du {{appointment.date}}",
+    bodyHtml: `<h1>Bonjour {{client.firstName}},</h1>
+<p>Votre rendez-vous est confirmé.</p>
+<div class="info">
+${APPOINTMENT_LINES}
+</div>
+<p>Ouvrez le fichier joint pour l'ajouter à votre agenda.</p>
+<p>Un empêchement ? Vous pouvez déplacer ou annuler votre rendez-vous en ligne.</p>
+<div class="btn-row"><a href="{{cancelLink}}" class="btn btn-secondary">Gérer mon rendez-vous</a></div>
+${SIGNATURE}`,
   },
   reminder_d1: {
-    subject: reminderD1Subject,
-    bodyHtml: reminderD1Body,
+    subject: "Rappel : votre rendez-vous {{appointment.when}} à {{appointment.time}}",
+    bodyHtml: `<h1>Bonjour {{client.firstName}},</h1>
+<p>Petit rappel : vous avez rendez-vous <strong>{{appointment.when}}</strong>.</p>
+<div class="info">
+${APPOINTMENT_LINES}
+</div>
+<p>Merci de confirmer votre venue en un clic.</p>
+<div class="btn-row"><a href="{{confirmLink}}" class="btn btn-primary">Je confirme ma venue</a> <a href="{{cancelLink}}" class="btn btn-secondary">Déplacer ou annuler</a></div>
+${SIGNATURE}`,
   },
   cancellation: {
-    subject: cancellationSubject,
-    bodyHtml: cancellationBody,
+    subject: "Annulation de votre rendez-vous du {{appointment.date}}",
+    bodyHtml: `<h1>Bonjour {{client.firstName}},</h1>
+<p>Votre rendez-vous a bien été annulé.</p>
+<div class="info">
+<p><strong>Date</strong> : {{appointment.date}}</p>
+<p><strong>Prestation</strong> : {{appointment.category}}</p>
+</div>
+<p>Vous pouvez reprendre rendez-vous quand vous le souhaitez.</p>
+<div class="btn-row"><a href="{{bookingLink}}" class="btn btn-primary">Reprendre rendez-vous</a></div>
+${SIGNATURE}`,
   },
+  // Envoyée RELANCE_DAYS jours après le dernier rendez-vous d'une cliente qui n'en a pas repris,
+  // si la praticienne a allumé l'interrupteur de l'onglet Relance.
   relance: {
-    subject: relanceSubject,
-    bodyHtml: relanceBody,
+    subject: "Comment allez-vous depuis votre dernière consultation ?",
+    bodyHtml: `<h1>Bonjour {{client.firstName}},</h1>
+<p>Un petit mot pour prendre de vos nouvelles depuis notre dernière consultation.</p>
+<p>Les changements d'hygiène de vie portent leurs fruits dans la durée : un point de suivi permet d'ajuster vos conseils et de consolider vos progrès.</p>
+<div class="btn-row"><a href="{{bookingLink}}" class="btn btn-primary">Reprendre rendez-vous</a></div>
+${SIGNATURE}`,
   },
 };
 

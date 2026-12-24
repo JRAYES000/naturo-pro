@@ -7,18 +7,15 @@
  */
 import { storage, serialiserParUser } from "../../storage";
 import { renderClientCancellationEmail, formatRdvDate, sendEmail } from "../../email";
-import { emailShell } from "../../email-templates/defaults";
-import { renderUserTemplate } from "../../email-templates/render-user";
-import { zonedTimeKey } from "../../timezone";
+import { emailButtons, emailShell, FOOTER_SYSTEM } from "../../email-templates/defaults";
 import { escapeHtml } from "../../html-shell";
-import { appointmentPlace } from "@shared/appointment-place";
 import { formatPrice } from "@shared/format";
 import type { Appointment, AppointmentCategory, Client } from "@shared/schema-active";
 import { bookingRules, creneauProposable } from "./booking-slots";
 import { syncApptToGoogle } from "./google-sync";
 import { retirerDeGoogle } from "./google-retrait";
 import {
-  getEmailConfigOrSystem, sendBookingConfirmationEmail, sendBookingPendingEmail,
+  getEmailConfigOrSystem, sendBookingCancellationEmail, sendBookingConfirmationEmail, sendBookingPendingEmail,
 } from "./email-sending";
 
 const motCle = (s: string | null | undefined) =>
@@ -63,11 +60,11 @@ export const estAnnule = (appt: { status?: string | null; clientCancelledAt?: nu
 export const acompteEncaisse = (appt: { paymentStatus?: string | null; depositAmountCents?: number | null }) =>
   appt.paymentStatus === "paid" || appt.paymentStatus === "partial" ? appt.depositAmountCents || 0 : 0;
 
-/** Coordonnées à jour : celles de la fiche, sinon celles saisies à la réservation. */
-async function coordonnees(appt: Appointment): Promise<{ nom: string; email: string }> {
+/** Nom à jour : celui de la fiche, sinon celui saisi à la réservation. */
+async function nomCliente(appt: Appointment): Promise<string> {
   const fiche = appt.clientId ? await storage.getClient(appt.clientId) : undefined;
   const nom = fiche ? `${fiche.firstName || ""} ${fiche.lastName || ""}` : `${appt.clientFirstName || ""} ${appt.clientLastName || ""}`;
-  return { nom: nom.trim() || "(cliente inconnue)", email: fiche?.email || appt.clientEmail || "" };
+  return nom.trim() || "(cliente inconnue)";
 }
 
 export type ResultatReport =
@@ -124,19 +121,19 @@ export async function deplacerRdv(user: any, apptId: number, newStartMs: number,
   try {
     const cfg = getEmailConfigOrSystem(user);
     if (cfg && user.email) {
-      const { nom } = await coordonnees(appt);
+      const nom = await nomCliente(appt);
       const sujet = aValider ? `Report à valider — ${nom}` : `Rendez-vous reporté — ${nom}`;
-      const lien = `${appUrl}/#/app${aValider ? "" : "/agenda"}`;
+      const lien = `${appUrl}/#/app/agenda`;
       const ancien = formatRdvDate(r.avant.startAt), nouveau = formatRdvDate(appt.startAt);
       const phrase = aValider ? "demande à déplacer son rendez-vous." : "a déplacé son rendez-vous.";
       const suite = aValider ? "Sans réponse de votre part sous 48 h, la demande expire. L'ancien créneau est déjà libéré." : "";
       await sendEmail(
         cfg, user.email, sujet,
-        emailShell(escapeHtml(sujet), `<h1>${aValider ? "Report à valider" : "Rendez-vous reporté"}</h1>` +
+        emailShell(sujet, `<h1>${aValider ? "Report à valider" : "Rendez-vous reporté"}</h1>` +
           `<p><strong>${escapeHtml(nom)}</strong> ${phrase}</p>` +
           `<div class="info"><p><strong>Nouveau créneau</strong> : ${escapeHtml(nouveau)}</p><p><strong>Ancien créneau</strong> : ${escapeHtml(ancien)}</p></div>` +
           (suite ? `<p>${suite}</p>` : "") +
-          `<div class="btn-row"><a href="${escapeHtml(lien)}" class="btn btn-primary">${aValider ? "Voir la demande" : "Ouvrir mon agenda"}</a></div>`),
+          emailButtons({ href: lien, label: aValider ? "Voir la demande" : "Ouvrir mon agenda" }), { footer: FOOTER_SYSTEM }),
         `${nom} ${phrase}\nNouveau créneau : ${nouveau}\nAncien créneau : ${ancien}\n${suite ? `${suite}\n` : ""}${lien}`,
       );
     }
@@ -157,35 +154,17 @@ export async function annulerRdvParCliente(user: any, apptId: number, appUrl: st
   await retirerDeGoogle(user.id, appt);
 
   try {
-    const cfg = getEmailConfigOrSystem(user);
-    if (!cfg) return true;
-    const { nom, email } = await coordonnees(appt);
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-    const rdvDateText = formatRdvDate(appt.startAt);
     const acompte = acompteEncaisse(appt);
+    await sendBookingCancellationEmail(user, appt, cat, acompte
+      ? `Vous aviez versé un acompte de ${formatPrice(acompte)}. Pour savoir ce qu'il devient, contactez ${user.name || "votre praticienne"}.`
+      : undefined);
 
-    if (email) {
-      const tpl = await renderUserTemplate(user.id, "cancellation", {
-        "client.name": nom,
-        "client.email": email,
-        "appointment.date": rdvDateText,
-        "appointment.time": zonedTimeKey(appt.startAt),
-        "appointment.duration": `${dureeRdv(appt, cat)} min`,
-        "appointment.category": cat?.name || "",
-        "appointment.address": appointmentPlace(appt.location || cat?.location, user).label,
-        "appointment.meetLink": "",
-        "practitioner.name": user.name || user.email || "",
-        "practitioner.email": user.email || "",
-        "cancelLink": "",
-      }, acompte
-        ? `<p>Vous aviez versé un acompte de ${formatPrice(acompte)}. Pour savoir ce qu'il devient, contactez ${escapeHtml(user.name || "votre praticienne")}.</p>`
-        : "");
-      if (tpl) await sendEmail(cfg, email, tpl.subject, tpl.html);
-    }
-    if (user.email) {
+    const cfg = getEmailConfigOrSystem(user);
+    if (cfg && user.email) {
       const notif = renderClientCancellationEmail({
         practitionerFirstName: (user.name || user.email).split(" ")[0],
-        clientName: nom, rdvDateText, appUrl, depositCents: acompte,
+        clientName: await nomCliente(appt), rdvDateText: formatRdvDate(appt.startAt), appUrl, depositCents: acompte,
       });
       await sendEmail(cfg, user.email, notif.subject, notif.html, notif.text);
     }

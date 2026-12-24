@@ -1,227 +1,145 @@
 /**
- * server/routes/reminders.ts — domaine Reminders (UI : log + stats + rappel manuel)
+ * server/routes/reminders.ts — page Rappels et rappel envoyé à la main
  *
- * Extrait de server/routes.ts (Phase 4.0 — split par domaine). Handlers verbatim,
- * comportement strictement identique.
- *
- * ⚠️ Périmètre : uniquement les endpoints UI du praticien
  *   - GET  /api/reminders/log
  *   - GET  /api/reminders/stats
- *   - POST /api/appointments/:id/send-reminder  (rappel manuel, PHASE 3.5-D)
- * Les déclencheurs cron /api/internal/send-reminders et /api/internal/send-daily-recap
- * (qui consomment helpers/reminders.ts) restent dans routes.ts → domaine internal+crons.
- * Le rappel manuel construit son email inline (renderReminderEmail), il n'utilise donc
- * pas sendRemindersForUser.
+ *   - POST /api/appointments/:id/send-reminder
+ *
+ * Les rappels automatiques partent de routes/cron.ts ; les deux chemins construisent l'e-mail
+ * avec buildReminder.
  */
-
 import type { Express } from "express";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
-import { renderReminderEmail, sendEmail, formatRdvDate } from "../email";
-import { getEmailConfigForUser } from "./helpers/email-sending";
-import { getRemindersActiveState } from "./helpers/reminders";
-import { genToken } from "./helpers/tokens";
+import { sendEmail, sendErrorMessage } from "../email";
+import { reminderSendAt } from "../email-templates/appointment-vars";
+import { zonedParts, zonedTimeToUtc } from "../timezone";
+import { getClientEmailConfig } from "./helpers/email-sending";
+import { buildReminder, CATCH_UP_HOURS, getRemindersActiveState } from "./helpers/reminders";
 
-const APP_URL = process.env.APP_URL || "https://app.ecole-naturo.fr";
+const DAY = 86_400_000;
+/** Lignes renvoyées par bloc : trente jours d'un agenda plein. */
+const LOG_MAX = 300;
+
+type LogAppointment = {
+  id: number; startAt: number; status: string | null; clientId: number | null; clientEmail: string | null;
+  clientFirstName: string | null; clientLastName: string | null;
+  reminderSent: boolean | null; reminderSentAt: number | null; clientCancelledAt: number | null;
+};
+
+/**
+ * État du rappel d'un rendez-vous, avec les règles de l'envoi réel.
+ *  - disabled : aucune adresse e-mail ;
+ *  - failed : l'heure d'envoi et son rattrapage sont passés, les rappels sont actifs, rien n'est parti ;
+ *  - late : pris après l'heure d'envoi, trop tard pour un rappel ;
+ *  - past : rendez-vous passé sans rappel, sans panne connue (les rappels étaient peut-être coupés).
+ * Exporté pour les tests.
+ */
+export function reminderStatus(
+  a: Pick<LogAppointment, "startAt" | "status" | "reminderSent" | "reminderSentAt" | "clientCancelledAt"> & { createdAt?: number },
+  opts: { email: string | null; active: boolean; hour: number; now: number; lastErrorAt?: number | null },
+): "sent" | "pending" | "disabled" | "past" | "cancelled" | "failed" | "late" {
+  if (a.status === "cancelled" || a.clientCancelledAt) return "cancelled";
+  if (a.reminderSent) return "sent";
+  if (!opts.email) return "disabled";
+  const due = reminderSendAt(a.startAt, opts.hour);
+  // Pris après l'heure d'envoi : la confirmation vient de partir, aucun rappel n'est prévu.
+  const late = (a.createdAt ?? 0) >= due;
+  const missed = opts.active && !late && opts.now > due + (CATCH_UP_HOURS + 1) * 3_600_000;
+  if (!missed && a.startAt > opts.now) return late && !a.reminderSentAt ? "late" : a.reminderSentAt && opts.now > due ? "sent" : "pending";
+  // Envoyé à la main, longtemps avant : la cliente a bien reçu un rappel.
+  if (a.reminderSentAt) return "sent";
+  return missed && (a.startAt > opts.now || (opts.lastErrorAt ?? 0) >= due) ? "failed" : "past";
+}
 
 export function registerReminderRoutes(app: Express): void {
+  /** Rendez-vous à rappeler : ni créneau bloqué, ni demande pas encore acceptée. */
+  const remindable = (a: LogAppointment) => a.status !== "blocked" && a.status !== "pending";
+
   /**
-   * GET /api/reminders/log
-   * Liste des RDV à venir + passés récents (J-7 à J+30) avec leur statut rappel.
-   * Triés par date desc (récents d'abord). Max 100 résultats.
+   * GET /api/reminders/log — les 30 prochains jours, du plus proche au plus lointain, puis les 7
+   * derniers, du plus récent au plus ancien.
    */
   app.get("/api/reminders/log", requireAuth, async (req: AuthedRequest, res) => {
-    try {
-      const userId = req.userId!;
-      const now = Date.now();
-      const fromTs = now - 7 * 24 * 60 * 60 * 1000;  // J-7
-      const toTs   = now + 30 * 24 * 60 * 60 * 1000; // J+30
+    const userId = req.userId!;
+    const now = Date.now();
+    const user = await storage.getUserById(userId);
+    const active = !!user && getRemindersActiveState(user).active;
+    const hour = user?.reminderHourLocal ?? 10;
+    const rows = ((await storage.listAppointmentsForReminderLog(userId, now - 7 * DAY, now + 30 * DAY)) as Array<LogAppointment & { createdAt: number }>).filter(remindable);
+    const upcoming = rows.filter((a) => a.startAt >= now).sort((a, b) => a.startAt - b.startAt).slice(0, LOG_MAX);
+    const past = rows.filter((a) => a.startAt < now).sort((a, b) => b.startAt - a.startAt).slice(0, LOG_MAX);
+    const clients = new Map((await storage.listClients(userId)).map((c) => [c.id, c]));
 
-      const appts = await storage.listAppointmentsForReminderLog(userId, fromTs, toTs);
-
-      // Récupère les emails clients (via client lié si pas d'email direct)
-      const enriched = await Promise.all(
-        appts.slice(0, 100).map(async (a: any) => {
-          let clientName = `${a.clientFirstName || ""} ${a.clientLastName || ""}`.trim();
-          let clientEmail: string | null = a.clientEmail || null;
-
-          if (a.clientId) {
-            const c = await storage.getClient(a.clientId);
-            if (c) {
-              if (!clientName) clientName = `${c.firstName || ""} ${c.lastName || ""}`.trim();
-              if (!clientEmail) clientEmail = c.email || null;
-            }
-          }
-
-          const isPast = a.startAt < now;
-          let status: string;
-          if (a.status === "cancelled" || a.clientCancelledAt) {
-            status = "past"; // annulé, ne comptera pas comme pending
-          } else if (!clientEmail) {
-            status = "disabled";
-          } else if (a.reminderSent) {
-            status = "sent";
-          } else if (isPast) {
-            status = "past";
-          } else {
-            status = "pending";
-          }
-
-          return {
-            id: a.id,
-            clientName: clientName || "(sans nom)",
-            clientEmail,
-            scheduledAt: a.startAt,
-            status,
-            reminderSentAt: a.reminderSentAt || null,
-          };
-        }),
-      );
-
-      res.json(enriched);
-    } catch (e: any) {
-      console.error("[reminders/log]", e);
-      res.status(500).json({ error: "Erreur serveur" });
-    }
+    res.json([...upcoming, ...past].map((a) => {
+      const c = a.clientId ? clients.get(a.clientId) : undefined;
+      const email = c?.email || a.clientEmail || null;
+      const name = `${c?.firstName || a.clientFirstName || ""} ${c?.lastName || a.clientLastName || ""}`.trim();
+      return {
+        id: a.id,
+        clientName: name || "(sans nom)",
+        clientEmail: email,
+        scheduledAt: a.startAt,
+        status: reminderStatus(a, { email, active, hour, now, lastErrorAt: user?.lastEmailErrorAt }),
+        reminderSentAt: a.reminderSentAt || null,
+      };
+    }));
   });
 
   /**
-   * GET /api/reminders/stats
-   * Compteurs : envoyés ce mois-ci, total lifetime, à venir non encore envoyés,
-   * prochain envoi prévu (date du prochain RDV J-1).
+   * GET /api/reminders/stats — compteurs, prochain envoi à l'heure choisie dans Paramètres, et
+   * dernière panne d'envoi.
    */
   app.get("/api/reminders/stats", requireAuth, async (req: AuthedRequest, res) => {
-    try {
-      const userId = req.userId!;
-      const now = Date.now();
+    const userId = req.userId!;
+    const now = Date.now();
+    const user = await storage.getUserById(userId);
+    if (!user) return res.status(401).json({ message: "Non authentifié" });
+    const { active, reason } = getRemindersActiveState(user);
+    const hour = user.reminderHourLocal ?? 10;
 
-      // État réel du système (réglage + config email) : sans ça, la page affichait
-      // les mêmes chiffres que les rappels soient actifs ou non, y compris un
-      // "Prochain envoi : Aujourd'hui" qui ne se produira jamais.
-      const user = await storage.getUserById(userId);
-      const { active, reason } = user ? getRemindersActiveState(user) : { active: false, reason: "no-email-config" as const };
+    const all = await storage.listAllAppointments(userId);
+    const p = zonedParts(now);
+    const startOfMonth = zonedTimeToUtc(p.year, p.month, 1, 0, 0);
+    const sent = all.filter((a) => a.reminderSentAt || a.reminderSent);
 
-      // J-7 à J+30 pour les compteurs courants
-      const fromTs = now - 7 * 24 * 60 * 60 * 1000;
-      const toTs   = now + 30 * 24 * 60 * 60 * 1000;
-      const appts  = await storage.listAppointmentsForReminderLog(userId, fromTs, toTs);
+    // Mêmes règles que l'envoi, adresse de la fiche comprise.
+    const withEmail = new Set((await storage.listClients(userId)).filter((c) => c.email).map((c) => c.id));
+    const waiting = all.filter((a) =>
+      a.startAt > now && a.startAt <= now + 30 * DAY && remindable(a) && a.status !== "cancelled" && !a.clientCancelledAt
+      && !a.reminderSent && a.createdAt < reminderSendAt(a.startAt, hour) && (a.clientEmail || (a.clientId && withEmail.has(a.clientId))));
+    const nextSendAt = waiting.map((a) => reminderSendAt(a.startAt, hour)).filter((t) => t > now).sort((a, b) => a - b)[0] ?? null;
 
-      // Pour total lifetime : tous les RDV depuis le début
-      const allAppts = await storage.listAppointments(userId);
-
-      // Début du mois courant (minuit local)
-      const nowDate = new Date(now);
-      const startOfMonth = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).getTime();
-
-      const sentThisMonth = (allAppts as any[]).filter(
-        (a: any) => a.reminderSent && a.reminderSentAt && a.reminderSentAt >= startOfMonth,
-      ).length;
-
-      const sentTotal = (allAppts as any[]).filter((a: any) => a.reminderSent).length;
-
-      // RDV à venir non encore envoyés (dans les 30j)
-      const pendingCount = appts.filter((a: any) => {
-        const isPast = a.startAt < now;
-        return !isPast && !a.reminderSent && a.status !== "cancelled" && !a.clientCancelledAt;
-      }).length;
-
-      // Prochain envoi prévu = prochain RDV dont la date J-1 est à venir et reminder non envoyé
-      let nextSendAt: number | null = null;
-      const upcoming = appts
-        .filter((a: any) => !a.reminderSent && a.startAt > now && a.status !== "cancelled" && !a.clientCancelledAt)
-        .sort((a: any, b: any) => a.startAt - b.startAt);
-      if (upcoming.length > 0) {
-        const nextAppt = upcoming[0] as any;
-        nextSendAt = nextAppt.startAt - 24 * 60 * 60 * 1000; // J-1
-      }
-
-      res.json({
-        sentThisMonth,
-        sentTotal,
-        pendingCount,
-        nextSendAt,
-        active,
-        reason,
-      });
-    } catch (e: any) {
-      console.error("[reminders/stats]", e);
-      res.status(500).json({ error: "Erreur serveur" });
-    }
+    res.json({
+      sentThisMonth: sent.filter((a) => (a.reminderSentAt ?? 0) >= startOfMonth).length,
+      sentTotal: sent.length,
+      pendingCount: waiting.length,
+      nextSendAt: active ? nextSendAt : null,
+      reminderHour: hour,
+      active,
+      reason,
+    });
   });
 
-
-  // ────── PHASE 3.5-D — Manual reminder ──────
+  // ────── Rappel envoyé à la main ──────
   app.post("/api/appointments/:id/send-reminder", requireAuth, async (req: AuthedRequest, res) => {
-    try {
-      const apptId = Number(req.params.id);
-      if (isNaN(apptId)) return res.status(400).json({ message: "ID invalide" });
+    const appt = await storage.getAppointment(Number(req.params.id) || 0);
+    if (!appt || appt.userId !== req.userId) return res.status(404).json({ message: "Rendez-vous introuvable." });
+    if (appt.status === "cancelled" || appt.clientCancelledAt) return res.status(409).json({ message: "Ce rendez-vous est annulé." });
+    if (appt.status === "pending") return res.status(409).json({ message: "Acceptez d'abord cette demande : la cliente recevra sa confirmation." });
+    if (appt.status === "blocked") return res.status(409).json({ message: "Ce créneau est bloqué, il n'a pas de cliente." });
+    if (appt.startAt <= Date.now()) return res.status(400).json({ message: "Ce rendez-vous est passé." });
 
-      const a = await storage.getAppointment(apptId);
-      if (!a || (a as any).userId !== req.userId) return res.status(404).json({ message: "RDV introuvable" });
+    const user = await storage.getUserById(req.userId!);
+    // Geste volontaire de la praticienne : sans clé personnelle, l'e-mail part par l'envoi système, à son nom.
+    const cfg = getClientEmailConfig(user);
+    if (!user || !cfg) return res.status(400).json({ message: "L'envoi d'e-mails n'est pas encore configuré. Ouvrez Paramètres pour l'activer." });
+    const { to, subject, html, text, patch } = await buildReminder(appt, user);
+    if (!to) return res.status(400).json({ message: "Cette cliente n'a pas d'adresse e-mail." });
 
-      // Vérifie email client
-      let clientEmail = (a as any).clientEmail || null;
-      if ((a as any).clientId) {
-        const c = await storage.getClient((a as any).clientId);
-        if (c?.email) clientEmail = c.email;
-      }
-      if (!clientEmail) return res.status(400).json({ message: "Le client n'a pas d'email" });
-
-      // Vérifie que le RDV est dans le futur
-      if ((a as any).startAt <= Date.now()) return res.status(400).json({ message: "Le RDV est passé" });
-
-      const user = await storage.getUserById(req.userId!);
-      const cfg = user ? getEmailConfigForUser(user) : null;
-      if (!cfg) return res.status(400).json({ message: "Configuration email manquante (clé Resend + adresse expéditeur)" });
-
-      const alreadySent = !!(a as any).reminderSent;
-
-      // Générer tokens si manquants
-      let confirmToken = (a as any).confirmToken;
-      let cancelToken = (a as any).cancelToken;
-      const patch: any = { reminderSent: true, reminderSentAt: Date.now() };
-      if (!confirmToken) { confirmToken = genToken(); patch.confirmToken = confirmToken; }
-      if (!cancelToken) { cancelToken = genToken(); patch.cancelToken = cancelToken; }
-
-      // Construire le contexte pour l'email
-      const cat = (a as any).categoryId ? await storage.getCategory((a as any).categoryId) : null;
-      let clientFirstName = (a as any).clientFirstName || "";
-      let clientLastName = (a as any).clientLastName || "";
-      if ((a as any).clientId) {
-        const c = await storage.getClient((a as any).clientId);
-        if (c) {
-          clientFirstName = c.firstName || clientFirstName;
-          clientLastName = c.lastName || clientLastName;
-        }
-      }
-
-      const dateText = formatRdvDate((a as any).startAt);
-      const { subject, html, text } = renderReminderEmail({
-        clientFirstName: clientFirstName || "",
-        practitionerName: user!.name || user!.email || "",
-        practitionerEmail: user!.email,
-        practitionerPhone: (user as any).phone || null,
-        rdvDateText: dateText,
-        categoryName: cat?.name || null,
-        durationMinutes: cat?.durationMinutes || null,
-        priceCents: cat?.priceCents || null,
-        location: (a as any).location || cat?.location || null,
-        paymentStatus: (a as any).paymentStatus || null,
-        confirmUrl: `${APP_URL}/api/rdv/confirm/${confirmToken}`,
-        // Page de gestion (annuler/reporter), comme le rappel automatique : un lien
-        // GET ne doit jamais annuler un rendez-vous à lui seul.
-        cancelUrl: `${APP_URL}/#/manage/${cancelToken}`,
-        notesBefore: (a as any).notesBefore || null,
-      });
-
-      const r = await sendEmail(cfg, clientEmail, subject, html, text);
-      if (!r.ok) return res.status(502).json({ message: r.error || "Erreur envoi email" });
-
-      await storage.updateAppointment(apptId, patch);
-      return res.json({ success: true, alreadySent, sentAt: patch.reminderSentAt });
-    } catch (e: any) {
-      console.error("[send-reminder manual]", e?.message || e);
-      res.status(500).json({ message: e?.message || "Erreur serveur" });
-    }
+    const r = await sendEmail(cfg, to, subject, html, text);
+    if (!r.ok) return res.status(502).json({ message: sendErrorMessage(r.error, cfg.provider !== "emailit") });
+    await storage.updateAppointment(appt.id, patch as any);
+    res.json({ success: true, alreadySent: !!appt.reminderSent, sentAt: patch.reminderSentAt });
   });
 }

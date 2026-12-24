@@ -30,6 +30,7 @@ import {
   newPortalToken, hashPortalToken, programStages, currentStage, adherenceStats, addDays, DAY_RE,
   type ProgramSection,
 } from "../portal";
+import { emailButtons, emailShell } from "../email-templates/defaults";
 import { getClientEmailConfig } from "./helpers/email-sending";
 import { notifyPractitioner } from "./helpers/practitioner-notice";
 import { bookingLimiter } from "./limiters";
@@ -43,31 +44,32 @@ function appUrl(): string {
 const loginUrl = (slug: string) => `${appUrl()}/#/espace/connexion/${slug}`;
 
 /** Email du lien de connexion (rendu pur, testé). `loginUrl` : l'adresse qui reste valable, une fois le lien servi. */
-export function renderPortalLinkEmail(opts: { firstName?: string | null; practitionerName: string; url: string; loginUrl?: string; invite: boolean; validity: string }) {
+export function renderPortalLinkEmail(opts: { firstName?: string | null; practitionerName: string; url: string; loginUrl?: string; invite: boolean; validity: string; nameInSubject?: boolean }) {
   const subject = opts.invite
     ? `${opts.practitionerName} vous ouvre votre espace personnel`
-    : `Votre lien de connexion — ${opts.practitionerName}`;
+    : `${opts.nameInSubject && opts.firstName ? `${opts.firstName}, votre` : "Votre"} lien de connexion — ${opts.practitionerName}`;
   const intro = opts.invite
     ? `${opts.practitionerName} vous invite dans votre espace personnel : vos rendez-vous, vos programmes, vos documents et vos factures, au même endroit.`
     : "Voici votre lien pour accéder à votre espace personnel.";
   const lines = [`Bonjour${opts.firstName ? ` ${opts.firstName}` : ""},`, intro, `Ce lien est valable ${opts.validity} et ne sert qu'une fois.`];
   const later = "Pour revenir plus tard, demandez un nouveau lien ici :";
-  const html = lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("")
-    + `<p style="margin:20px 0"><a href="${escapeHtml(opts.url)}" style="display:inline-block;background:#186749;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px">Ouvrir mon espace</a></p>`
+  const ignore = "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.";
+  const html = emailShell(subject, lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("")
+    + emailButtons({ href: opts.url, label: "Ouvrir mon espace" })
     + (opts.loginUrl ? `<p>${later} <a href="${escapeHtml(opts.loginUrl)}">${escapeHtml(opts.loginUrl)}</a></p>` : "")
-    + `<p style="font-size:13px;color:#5b6a66">Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.</p>`;
-  const text = [...lines, "", `Ouvrir mon espace : ${opts.url}`, ...(opts.loginUrl ? ["", `${later} ${opts.loginUrl}`] : []), "", "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message."].join("\n");
+    + `<p class="muted">${ignore}</p>`, { brand: opts.practitionerName });
+  const text = [...lines, "", `Ouvrir mon espace : ${opts.url}`, ...(opts.loginUrl ? ["", `${later} ${opts.loginUrl}`] : []), "", ignore].join("\n");
   return { subject, html, text };
 }
 
-async function sendPortalLink(user: any, client: any, ttlMs: number, invite: boolean): Promise<{ url: string; emailed: boolean }> {
+async function sendPortalLink(user: any, client: any, ttlMs: number, invite: boolean, nameInSubject = false): Promise<{ url: string; emailed: boolean }> {
   const token = newPortalToken();
   await storage.createPortalToken({ userId: user.id, clientId: client.id, tokenHash: hashPortalToken(token), kind: "link", expiresAt: Date.now() + ttlMs });
   const url = `${appUrl()}/#/espace/acces/${encodeURIComponent(user.slug)}/${token}`;
   const cfg = getClientEmailConfig(user);
   if (!cfg || !client.email) return { url, emailed: false };
   const mail = renderPortalLinkEmail({
-    firstName: client.firstName, practitionerName: user.emailFromName || user.name, url, loginUrl: loginUrl(user.slug), invite,
+    firstName: client.firstName, practitionerName: user.emailFromName || user.name, url, loginUrl: loginUrl(user.slug), invite, nameInSubject,
     validity: invite ? "7 jours" : "30 minutes",
   });
   const r = await sendEmail(cfg, client.email, mail.subject, mail.html, mail.text);
@@ -126,9 +128,12 @@ export function registerPortalRoutes(app: Express): void {
     // Réponse identique que la cliente existe ou non : pas d'énumération des fiches.
     const user = await storage.getUserBySlug(parsed.data.slug.toLowerCase());
     if (user) {
-      const client = await storage.findClientByEmail(user.id, parsed.data.email.trim().toLowerCase());
+      // Une adresse partagée (mère et fille) reçoit un lien par fiche, avec le prénom dans l'objet.
+      const matches = (await storage.listActiveClientsByEmail(user.id, parsed.data.email)).slice(0, 5);
       // Pas d'attente : une réponse plus lente dirait que cette personne est suivie ici.
-      if (client && !client.archivedAt) void sendPortalLink(user, client, PORTAL_LINK_TTL_MS, false).catch((e) => console.error("[portal]", errorSummary(e)));
+      for (const client of matches) {
+        void sendPortalLink(user, client, PORTAL_LINK_TTL_MS, false, matches.length > 1).catch((e) => console.error("[portal]", errorSummary(e)));
+      }
     }
     res.json({ ok: true });
   });
