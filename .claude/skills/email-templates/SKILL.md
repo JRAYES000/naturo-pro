@@ -13,7 +13,8 @@ La praticienne modifie quatre e-mails depuis `/app/email-templates`. La liste fa
 type `EmailKind` (`server/email-templates/defaults.ts`) :
 - `confirmation` : rendez-vous confirmé, avec le fichier agenda ;
 - `reminder_d1` : rappel de la veille, automatique ou envoyé à la main (`buildReminder`) ;
-- `cancellation` : rendez-vous annulé, avec le retrait du fichier agenda ;
+- `cancellation` : rendez-vous annulé, envoyé à la cliente avec le retrait du fichier agenda. L'avis
+  à la praticienne est écrit en dur (`renderClientCancellationEmail`), elle ne le modifie pas ;
 - `relance` : `RELANCE_DAYS` jours après le dernier rendez-vous. Allumée par l'interrupteur
   (`users.followupEnabled` ; `null` = compte d'avant l'interrupteur, actif s'il a un modèle).
   Enregistrer le texte ne l'allume pas.
@@ -23,7 +24,8 @@ d'origine (aussi quand la base ne répond pas), et rend toujours `{ subject, htm
 
 **Variables** : `TEMPLATE_VAR_NAMES` (`render.ts`), remplies par `appointmentVars`
 (`appointment-vars.ts`) pour l'envoi comme pour l'aperçu. Une nouvelle variable s'ajoute aux deux et
-à `client/src/lib/template-vars.ts` : un test compare les listes.
+à `client/src/lib/template-vars.ts` : un test compare les listes. L'ajouter aussi à `FULL` dans
+`scripts/verifier-defauts.ts`.
 - Connue mais vide : la ligne « Libellé : » ou le bouton disparaît. Inconnue : elle reste visible.
 - `{{appointment.date}}` contient l'heure, sauf à côté de `{{appointment.time}}`.
 - `{{#if x}}…{{/if}}` n'est plus lu que pour les anciens modèles enregistrés.
@@ -41,4 +43,7 @@ boutons. Le corps est inséré tel quel : échapper les données avant.
 Ajouter un modèle : `EmailKind`, `DEFAULT_TEMPLATES` et `VALID_KINDS`
 (`server/routes/email-templates.ts`), puis `KINDS` dans la page.
 
-**Après modification** : `render.test.ts` vérifie qu'aucun `{{…}}` ne reste dans les quatre modèles.
+**Après modification** : `npm test` (`render.test.ts` rend les quatre modèles), puis, depuis la racine
+du dépôt, `npx tsx .claude/skills/email-templates/scripts/verifier-defauts.ts` : le script rend chaque
+modèle d'origine, variables remplies puis vides, sans base ni envoi. Terminé quand il sort en code 0,
+c'est-à-dire sans aucun `{{…}}` restant.
