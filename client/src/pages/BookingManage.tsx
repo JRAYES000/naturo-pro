@@ -240,17 +240,20 @@ export default function BookingManage() {
   const date = formatDateHeureCabinet(appt.startAt);
   const deposit = appt.payment.paidCents;
   const pending = appt.status === "pending";
+  const contact = appt.practitionerEmail
+    ? <a href={`mailto:${appt.practitionerEmail}`} className="font-semibold text-primary underline underline-offset-2" data-testid="link-contact">{appt.practitionerEmail}</a>
+    : practitioner;
 
   if (appt.status === "cancelled") {
     return (
       <PublicMessage
         icon={CalendarX} style={theme} title={appt.cancelledBy === "client" ? "Rendez-vous annulé" : "Ce rendez-vous n'est plus prévu"} testid="manage-page-cancelled"
-        action={page && (
+        action={page ? (
           <>
             {linkButton(`${page}/book`, "Reprendre rendez-vous", "default", "button-book-again")}
             {linkButton(page, "Voir sa page", "outline")}
           </>
-        )}
+        ) : <DirectoryButton />}
       >
         <p className="text-foreground" data-testid="text-rdv-date">
           {appt.categoryName && <strong className="block">{appt.categoryName}</strong>}
@@ -262,7 +265,7 @@ export default function BookingManage() {
             : `${practitioner} l'a annulé ou n'a pas pu accepter votre demande.`}
         </p>
         {deposit > 0 && (
-          <p data-testid="text-deposit">Vous aviez versé {publicPrice(deposit)}. Pour savoir ce que devient cette somme, contactez {practitioner}.</p>
+          <p data-testid="text-deposit">Vous aviez versé {publicPrice(deposit)}. Pour savoir ce que devient cette somme, contactez {contact}.</p>
         )}
       </PublicMessage>
     );
@@ -335,9 +338,6 @@ export default function BookingManage() {
   }
 
   const deadline = cancelNoticeHours > 0 ? formatDateHeureCabinet(appt.startAt - cancelNoticeHours * 3600000) : null;
-  const contact = appt.practitionerEmail
-    ? <a href={`mailto:${appt.practitionerEmail}`} className="font-semibold text-primary underline underline-offset-2" data-testid="link-contact">{appt.practitionerEmail}</a>
-    : practitioner;
 
   return (
     <div className="leaf-bg min-h-screen" style={theme}>

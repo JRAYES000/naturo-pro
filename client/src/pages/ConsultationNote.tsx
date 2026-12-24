@@ -1,5 +1,5 @@
 import { Link, useParams } from "wouter";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Check, Cloud, Download, FileText, Loader2, Send } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
@@ -261,17 +261,18 @@ function ConsultationNotePage(ref: NoteRef) {
 
 /** État de l'enregistrement, visible où qu'on écrive dans la page. Au repos, il reste sous la note. */
 function SaveStatus({ status, savedAt, error, action }: Autosave<Draft>["state"] & { action: { label: string; run: () => void } }) {
-  // La ligne qu'on tape s'arrête au-dessus de la pastille, pas dessous.
+  // La ligne qu'on tape s'arrête au-dessus de la pastille, pas dessous. Au téléphone, un message d'erreur la double de hauteur.
   const floating = status !== "idle";
+  const pill = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!floating) return;
     const { style } = document.documentElement;
-    style.scrollPaddingBottom = "7rem";
+    style.scrollPaddingBottom = `${pill.current!.offsetHeight + 36}px`;
     return () => { style.scrollPaddingBottom = ""; };
-  }, [floating]);
+  }, [floating, status, error?.message]);
 
   return (
-    <div data-testid="status-save"
+    <div ref={pill} data-testid="status-save"
       className={`mt-4 flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-2 text-sm xl:sticky xl:bottom-8 xl:col-start-2 xl:row-start-1 xl:mt-0 xl:self-end ${
         floating ? "surface-overlay sticky bottom-3 z-30 ml-auto rounded-lg px-4 py-2 xl:ml-0" : "text-muted-foreground"}`}>
       <span className="flex min-w-0 items-center gap-2" role="status" aria-live="polite">

@@ -214,6 +214,16 @@ test("un devis sort du brouillon à l'identité du jour, par le statut comme par
   await storage.updateUser(user.id, { billingCompanyName: null } as any);
 });
 
+test("devis accepté : les notes et la validité lues par la cliente ne changent plus", async () => {
+  const quote = await draft({ docType: "devis", notes: "Trois séances" });
+  await call("PATCH", `/api/invoices/${quote.id}`, { status: "accepted" });
+  for (const body of [{ notes: "Deux séances" }, { dueDate: Date.UTC(2027, 5, 30) }]) {
+    assert.equal((await call("PATCH", `/api/invoices/${quote.id}`, body)).status, 409);
+  }
+  assert.equal((await storage.getInvoice(quote.id))!.notes, "Trois séances");
+  assert.equal((await call("PATCH", `/api/invoices/${quote.id}`, { notes: "Trois séances" })).status, 200, "renvoyées telles quelles : rien à refuser");
+});
+
 test("facture et lignes : tout ou rien", async () => {
   const count = async () => (await storage.listInvoices(user.id, {} as any)).length;
   const { items: _items, id: _id, ...header } = await draft();

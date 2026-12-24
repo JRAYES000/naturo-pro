@@ -47,8 +47,11 @@ export function TrialBanner({ locked = false }: { locked?: boolean }) {
     );
   } else if (user.plan === "active" && user.subscriptionStatus === "past_due") {
     trialBanner = (
-      <Notice className="mb-4" icon={CreditCard} tone="warning" testid="billing-banner-past-due">
-        Votre dernier paiement a été refusé. Stripe réessaiera : vérifiez votre carte avec votre banque pour garder l'accès.
+      <Notice
+        className="mb-4" icon={CreditCard} tone="warning" testid="billing-banner-past-due"
+        action={<Button asChild size="sm" variant="outline" className="bg-card"><Link href="/app/settings?section=compte" data-testid="link-change-card">Changer de carte</Link></Button>}
+      >
+        Votre dernier paiement a été refusé. Stripe réessaiera : changez de carte, ou voyez avec votre banque, pour garder l'accès.
       </Notice>
     );
   // Lot 1 — essai expiré ou plan gratuit : le compte reste utilisable (socle

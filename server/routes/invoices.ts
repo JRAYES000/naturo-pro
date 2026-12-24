@@ -555,10 +555,15 @@ export function registerInvoiceRoutes(app: Express): void {
       if (inv.einvoiceExternalId && data.status === "cancelled") {
         return res.status(409).json({ message: "Cette facture est transmise à la plateforme agréée : créez un avoir pour l'annuler." });
       }
-      // L'échéance et les notes s'impriment sur le document : la plateforme agréée détient déjà l'original.
-      if (inv.einvoiceExternalId
-        && ((data.dueDate !== undefined && data.dueDate !== inv.dueDate) || (data.notes !== undefined && (data.notes || null) !== (inv.notes || null)))) {
-        return res.status(409).json({ message: "Cette facture est transmise à la plateforme agréée : son échéance et ses notes ne changent plus." });
+      // L'échéance et les notes s'impriment sur le document : la plateforme agréée détient déjà l'original,
+      // et la cliente a donné son accord sur ce qu'elle a lu.
+      if ((data.dueDate !== undefined && data.dueDate !== inv.dueDate) || (data.notes !== undefined && (data.notes || null) !== (inv.notes || null))) {
+        if (inv.einvoiceExternalId) {
+          return res.status(409).json({ message: "Cette facture est transmise à la plateforme agréée : son échéance et ses notes ne changent plus." });
+        }
+        if (inv.docType === "devis" && inv.status === "accepted") {
+          return res.status(409).json({ message: "Ce devis est accepté : ses notes et sa validité ne changent plus." });
+        }
       }
     }
 

@@ -399,6 +399,13 @@ function InvoiceEditor({ id }: { id: number | null }) {
     confirmLabel: isAvoir ? "Annuler le remboursement" : "Annuler le règlement",
     destructive: true,
   }, isAvoir ? "Remboursement annulé" : "Règlement annulé");
+  /** Accord donné en ligne : un autre statut l'efface, et le remettre à la main ne rend pas la signature. */
+  const signed = status === "accepted" && invoice?.quoteSignerName ? {
+    title: "Effacer l'accord de la cliente ?",
+    description: `Le nom de ${invoice.quoteSignerName} et la date de sa signature seront perdus.`,
+    confirmLabel: "Effacer l'accord",
+    destructive: true,
+  } : null;
   const cancelDoc = () => changeStatus("cancelled", {
     title: `Annuler ${thisDoc} ?`,
     description: isDevis
@@ -443,6 +450,9 @@ function InvoiceEditor({ id }: { id: number | null }) {
   const hasMenu = isDraft || (isLocked && (!isDevis || canReopenQuote));
   const noEmail = !isNew && status !== "cancelled" && !form.clientEmail.trim();
   const sendIsMain = isDevis && isDraft;
+  /** Notes et échéance imprimées sur un document que la plateforme ou la cliente détient déjà. */
+  const quoteAccepted = isDevis && status === "accepted";
+  const frozen = transmitted || quoteAccepted;
 
   /** Ce qu'on attend d'une facture émise : en tête de colonne. */
   const settlement = isAwaiting && !isDevis && (canMarkPaid(invoice!, credited, invoice!.credited?.status) ? (
@@ -473,7 +483,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
             variant={status === s ? "secondary" : "outline"}
             aria-pressed={status === s}
             disabled={!!busy}
-            onClick={() => (s === "cancelled" ? cancelDoc() : changeStatus(s, null, `Devis : ${label.toLowerCase()}`))}
+            onClick={() => (s === "cancelled" ? cancelDoc() : changeStatus(s, signed, `Devis : ${label.toLowerCase()}`))}
             data-testid={`button-status-${s}`}
           >
             {label}
@@ -500,7 +510,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
                 <Link href={`/app/invoices/${converted.id}`}><Receipt /> Voir la facture</Link>
               </Button>
             ) : (
-              <Button variant={sendIsMain ? "outline" : "default"} onClick={convert} disabled={!!busy} data-testid="button-convert-devis">
+              <Button variant={quoteAccepted ? "default" : "outline"} onClick={convert} disabled={!!busy} data-testid="button-convert-devis">
                 {busy === "convert" ? "Conversion…" : "Convertir en facture"}
               </Button>
             ))}
@@ -661,10 +671,11 @@ function InvoiceEditor({ id }: { id: number | null }) {
 
           <section className={`card-naturo ${isLocked ? "max-lg:order-last" : ""}`}>
             <h2 id="invoice-notes" className="mb-3 text-lg">Notes</h2>
-            <Textarea aria-labelledby="invoice-notes" aria-describedby="invoice-notes-help" value={form.notes} onChange={(e) => change({ notes: e.target.value })} rows={3} maxLength={5000} disabled={transmitted} placeholder="Message à la cliente, référence de commande…" data-testid="input-notes" />
+            <Textarea aria-labelledby="invoice-notes" aria-describedby="invoice-notes-help" value={form.notes} onChange={(e) => change({ notes: e.target.value })} rows={3} maxLength={5000} disabled={frozen} placeholder="Message à la cliente, référence de commande…" data-testid="input-notes" />
             <p id="invoice-notes-help" className="mt-1.5 text-xs text-muted-foreground">
               {transmitted
                 ? "Facture transmise à la plateforme agréée : ses notes et son échéance ne changent plus."
+                : quoteAccepted ? "Votre cliente a donné son accord : les notes et la validité ne changent plus."
                 : `Imprimées sur ${theDoc}${isLocked ? ". Après une modification, renvoyez le PDF à votre cliente." : " et reprises dans l'e-mail."}`}
             </p>
           </section>
@@ -695,7 +706,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
             ))}
             {!isAvoir && (
               <Field label={isDevis ? "Valable jusqu'au" : "Échéance"} optional={!isDevis} help={isDevis ? undefined : `Imprimée sur la facture.${form.dueDate || !isAwaiting ? "" : " Sans échéance, elle est dite en retard 30 jours après son émission."}`}>
-                <Input type="date" value={form.dueDate} onChange={(e) => change({ dueDate: e.target.value })} disabled={transmitted} data-testid="input-due-date" />
+                <Input type="date" value={form.dueDate} onChange={(e) => change({ dueDate: e.target.value })} disabled={frozen} data-testid="input-due-date" />
               </Field>
             )}
           </section>

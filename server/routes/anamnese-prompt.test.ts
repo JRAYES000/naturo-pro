@@ -9,6 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildProgrammePrompt, clientHealthLines, mapAnswersToClientFields } from "./anamnese";
+import { detectClientRisks } from "@shared/solutions";
 
 const questions = [
   { id: "q1", label: "Motif principal" },
@@ -81,6 +82,12 @@ test("mapAnswersToClientFields — chaque réponse va dans son champ, le reste e
   assert.match(mapped.currentTreatments!, /→ Zoloft 50 mg[\s\S]*→ Non/);
   assert.match(mapped.lifestyleNotes!, /→ Réveils fréquents[\s\S]*Quels compléments prenez-vous \?\n→ Magnésium/);
   assert.deepEqual(mapped.skipped.map((s) => s.id), ["div", "perdue"]);
+});
+
+test("mapAnswersToClientFields — « Êtes-vous enceinte ? » rejoint la fiche, où les alertes la lisent", () => {
+  const { antecedents, skipped } = mapAnswersToClientFields([{ id: "e", label: "Êtes-vous enceinte ou allaitante ?" }], { e: "Oui" });
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(detectClientRisks({ antecedents }).map((r) => r.key).sort(), ["allaitement", "grossesse"]);
 });
 
 test("mapAnswersToClientFields — réponses vides ignorées", () => {

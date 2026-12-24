@@ -245,8 +245,8 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
                 disabled={deleteMut.isPending}
                 onClick={() => onRequestChange({
                   title: blocked ? "Supprimer ce blocage ?" : `Supprimer le rendez-vous de ${name} ?`,
-                  description: "Il est aussi retiré de Google Agenda s'il y figure. Une note de consultation déjà écrite est conservée : le rendez-vous est alors annulé au lieu d'être effacé."
-                    + (blocked || appt.status === "cancelled" ? "" : " Pour garder une trace, choisissez plutôt « Modifier », puis le statut « Annulé »."),
+                  description: "Il est aussi retiré de Google Agenda s'il y figure. Une note de consultation déjà écrite est conservée\u00a0: le rendez-vous est alors annulé au lieu d'être effacé."
+                    + (blocked || appt.status === "cancelled" ? "" : " Pour garder une trace, choisissez plutôt «\u00a0Modifier\u00a0», puis le statut «\u00a0Annulé\u00a0»."),
                   confirmLabel: "Supprimer",
                   destructive: true,
                   notice: appt.status !== "cancelled" && noticePossible(appt),

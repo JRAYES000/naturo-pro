@@ -284,7 +284,7 @@ export default function BookingFlow() {
       <PractitionerHeader
         name={naturo.name} photoUrl={naturo.photoUrl} href={backHref}
         action={step <= 4 && (
-          <Button asChild variant="ghost" className="-mr-3 px-3 text-muted-foreground" data-testid="link-back-public">
+          <Button asChild variant="ghost" className="-mr-3 max-w-none px-3 text-muted-foreground" data-testid="link-back-public">
             <Link href={backHref}><X aria-hidden="true" /> Quitter</Link>
           </Button>
         )}

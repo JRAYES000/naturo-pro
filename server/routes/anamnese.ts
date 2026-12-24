@@ -144,7 +144,7 @@ type HealthField = "allergies" | "antecedents" | "currentTreatments" | "lifestyl
 /** Première règle qui reconnaît le libellé. Les antécédents passent avant les traitements : la question fournie d'office demande les deux. */
 const FIELD_RULES: Array<{ field: HealthField; re: RegExp }> = [
   { field: "allergies", re: /allergi|intol[ée]ran/i },
-  { field: "antecedents", re: /ant[ée]c[ée]dent|grossesse|m[ée]nopause/i },
+  { field: "antecedents", re: /ant[ée]c[ée]dent|grossesse|enceinte|allait|m[ée]nopause/i },
   { field: "currentTreatments", re: /m[ée]dicament|traitement|pilule|contracepti/i },
   { field: "antecedents", re: /m[ée]dical|pathologie|maladie|hormon|thyro/i },
   { field: "lifestyleNotes", re: /alimenta|digest|sommeil|stress|activit[ée]|sport|tabac|alcool|hygi[èe]ne|[ée]nergie|transit|cycle|[ée]monctoire|compl[ée]ment/i },

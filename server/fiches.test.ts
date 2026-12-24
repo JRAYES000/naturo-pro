@@ -194,7 +194,7 @@ test("espace cliente : lieu, acompte et échéance prêts à lire", async () => 
   await newAppt(c.id, { startAt: Date.now() + JOUR, endAt: Date.now() + JOUR + 3600000, status: "confirmed", location: "cabinet", paymentStatus: "paid", paymentAmountCents: 2000, depositAmountCents: 2000 });
   const [rdv] = (await api("GET", "/api/portal/me", undefined, jar)).body.upcoming;
   assert.equal(rdv.place, "Au cabinet, 12 rue des Plantes, Lyon");
-  assert.match(rdv.payment.label, /Acompte de 20,00/);
+  assert.match(rdv.payment.label, /Acompte de 20\s€/);
 });
 
 test("programme : les relevés d'une cliente ne passent pas à une autre", async () => {

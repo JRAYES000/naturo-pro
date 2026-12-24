@@ -184,7 +184,7 @@ export default function Agenda() {
                 {importMut.isPending ? "Synchronisation…" : "Synchroniser Google"}
               </Button>
             )}
-            <Button onClick={() => openNew()} className="flex-1 sm:flex-none" data-testid="button-new-appointment"><Plus /> Nouveau rendez-vous</Button>
+            <Button onClick={() => openNew()} className="order-first basis-full sm:order-none sm:basis-auto" data-testid="button-new-appointment"><Plus /> Nouveau rendez-vous</Button>
           </>
         }
       />

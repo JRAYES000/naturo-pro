@@ -17,7 +17,7 @@ import { renderUserTemplate } from "../../email-templates/render-user";
 import { appUrl } from "../../app-url";
 import { appointmentMinutes, appointmentVars, bookingLink, manageLink } from "../../email-templates/appointment-vars";
 import { appointmentPlace } from "@shared/appointment-place";
-import { formatPrice } from "@shared/format";
+import { formatTarif } from "@shared/format";
 import { errorSummary } from "../../errors";
 
 /** Clé Resend de la praticienne, si elle en a une. */
@@ -160,7 +160,7 @@ export function renderNewBookingNotification(opts: {
     opts.visioLinkMissing ? "Pensez à envoyer le lien de connexion à votre cliente." : "",
     opts.clientEmail ? `E-mail : ${opts.clientEmail}` : "",
     opts.clientPhone ? `Téléphone : ${opts.clientPhone}` : "",
-    opts.depositCents && opts.depositCents > 0 ? `Acompte réglé en ligne : ${formatPrice(opts.depositCents)}` : "",
+    opts.depositCents && opts.depositCents > 0 ? `Acompte réglé en ligne : ${formatTarif(opts.depositCents)}` : "",
     opts.depositNotRequested ? "Acompte non demandé : le paiement en ligne n'a pas répondu. Voyez directement avec votre cliente." : "",
   ].filter(Boolean);
   const consigne = opts.pending ? "Acceptez ou refusez la demande dans votre agenda : sans réponse sous 48 h, elle expire." : "";
