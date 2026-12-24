@@ -9,6 +9,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
+import { jetonGoogleActif } from "../google";
 import { publicUser } from "./helpers/tokens";
 import { isIndexable, missingForIndexing } from "../seo-pages";
 import { normalizeVatNumber } from "../einvoicing/identifiers";
@@ -170,7 +171,7 @@ export function registerProfileRoutes(app: Express): void {
         rdv: appts.length > 0,
         anamnese: anamneses.length > 0,
         pagePublique: !!u?.publicPageEnabled && !!u?.photoUrl,
-        google: !!u?.googleCalendarToken,
+        google: !!jetonGoogleActif(u?.googleCalendarToken),
       },
     });
   });
