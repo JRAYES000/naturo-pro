@@ -107,7 +107,7 @@ const mdComponents: Components = {
   table: ({ node, ...props }) => (
     <div className="my-2 rounded-lg border border-border overflow-hidden">
       <div className="overflow-x-auto">
-        <table className="w-full text-xs border-collapse [&_tbody_tr:nth-child(even)]:bg-muted/50" {...props} />
+        <table className="my-0 w-full text-xs border-collapse [&_tbody_tr:nth-child(even)]:bg-muted/50" {...props} />
       </div>
     </div>
   ),
@@ -185,7 +185,7 @@ const Bubble = memo(function Bubble({ id, role, content, createdAt, typing, stre
             )}
             {onRegenerate && (
               <button onClick={onRegenerate} className={actionCls} aria-label="Régénérer la réponse" data-testid="button-regenerate">
-                <RefreshCw className="h-3.5 w-3.5" /> Régénérer
+                <RefreshCw className="h-3.5 w-3.5" /> <span className="max-sm:sr-only">Régénérer</span>
               </button>
             )}
             {onFeedback && id != null && (
@@ -265,7 +265,8 @@ function useFillHeight(ref: RefObject<HTMLElement>): number | undefined {
     };
     measure();
     const page = new ResizeObserver(measure);
-    page.observe(document.body);
+    // Tous les parents : `body` occupe au moins l'écran et ne bouge pas quand l'introduction se ferme.
+    for (let el = ref.current?.parentElement; el; el = el.parentElement) page.observe(el);
     window.addEventListener("resize", measure);
     view?.addEventListener("resize", measure);
     return () => {
@@ -328,6 +329,7 @@ function Chat() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const renameRef = useRef<HTMLInputElement>(null);
   const height = useFillHeight(frameRef);
 
   const discussionsQuery = useQuery<AiDiscussion[]>({ queryKey: DISCUSSIONS_KEY });
@@ -716,7 +718,7 @@ function Chat() {
           <div className={`flex items-center gap-2 border-b border-border px-2 py-1.5 md:px-4 ${selected ? "" : "lg:hidden"}`}>
             <div className="min-w-0 flex-1">
               {editing && selected ? (
-                <Input autoFocus defaultValue={selected.title} maxLength={255} aria-label="Titre de la discussion"
+                <Input ref={renameRef} defaultValue={selected.title} maxLength={255} aria-label="Titre de la discussion"
                   onBlur={(e) => {
                     const next = e.target.value.trim();
                     if (next && next !== selected.title) renameMut.mutate({ id: selected.id, title: next });
@@ -764,8 +766,8 @@ function Chat() {
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon" aria-label="Plus d'actions sur la discussion" data-testid="button-discussion-more"><MoreHorizontal /></Button>
                   </DropdownMenuTrigger>
-                  {/* Sans rendre le focus au bouton : il est pour le champ du titre. */}
-                  <DropdownMenuContent align="end" className="w-64" onCloseAutoFocus={(e) => { if (editing) e.preventDefault(); }}>
+                  {/* Le menu garde le focus tant qu'il se ferme : c'est ici que le champ du titre peut le prendre. */}
+                  <DropdownMenuContent align="end" className="w-64" onCloseAutoFocus={(e) => { if (!renameRef.current) return; e.preventDefault(); renameRef.current.select(); }}>
                     <DropdownMenuItem className="sm:hidden" onSelect={createProgramme} disabled={!canCreateProgramme} data-testid="button-create-programme-menu">
                       <FileText /> Créer un programme
                     </DropdownMenuItem>
@@ -895,7 +897,7 @@ function Chat() {
 
           <div className="border-t border-border bg-card p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <div className="flex items-end gap-2">
-              <Textarea ref={textareaRef} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKeyDown} aria-label="Votre question" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "chat-length" : undefined} placeholder={dictation.listening ? "Parlez, je vous écoute…" : "Écrivez votre question…"} className="resize-none overflow-y-auto min-h-[44px] max-h-[200px]" rows={1} data-testid="input-chat-message" />
+              <Textarea ref={textareaRef} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKeyDown} aria-label="Votre question" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "chat-length" : undefined} placeholder={dictation.listening ? "Parlez, je vous écoute…" : "Votre question…"} className="resize-none overflow-y-auto min-h-[44px] max-h-[200px]" rows={1} data-testid="input-chat-message" />
               {dictation.supported && (
                 <Button
                   onClick={() => (dictation.listening ? dictation.stop() : dictation.start())}

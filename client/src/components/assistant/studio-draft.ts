@@ -1,5 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
-import { queryClient } from "@/lib/queryClient";
+import { useSyncExternalStore } from "react";
 import type { CarouselDeck } from "@/lib/slide-canvas";
 import type { ContentFormat, StudioChannel } from "@/lib/studio-content";
 
@@ -32,16 +31,23 @@ export interface StudioDraft extends Result {
 export const EMPTY_RESULT: Result = { text: "", meta: null, postId: null, saved: false, deck: null, deckSource: null, background: null };
 const EMPTY: StudioDraft = { ...EMPTY_RESULT, channel: "instagram", format: "carrousel", topic: "", topicType: "theme", previous: null };
 
-// Gardé dans le cache des requêtes : le contenu survit à un passage par l'agenda, et une rédaction
-// en cours continue de s'y écrire. Rien n'est enregistré, un rechargement de la page l'efface.
-const KEY = ["studio-draft"];
-queryClient.setQueryDefaults(KEY, { gcTime: Infinity, staleTime: Infinity });
-
-export const readDraft = (): StudioDraft => queryClient.getQueryData<StudioDraft>(KEY) ?? EMPTY;
-export const patchDraft = (patch: Partial<StudioDraft>): void => {
-  queryClient.setQueryData<StudioDraft>(KEY, { ...readDraft(), ...patch });
+// Gardé hors du composant : le contenu survit à un passage par l'agenda, et une rédaction en cours
+// continue de s'y écrire. Rien n'est enregistré : un rechargement l'efface, comme un changement de
+// compte (`auth.tsx` recharge alors la page). Pas dans le cache des requêtes, qui prévient les
+// composants après coup : une frappe rapide y perdait des lettres.
+let draft = EMPTY;
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 };
-export const useStudioDraft = (): StudioDraft => useQuery<StudioDraft>({ queryKey: KEY, queryFn: readDraft, initialData: readDraft }).data;
+
+export const readDraft = (): StudioDraft => draft;
+export const patchDraft = (patch: Partial<StudioDraft>): void => {
+  draft = { ...draft, ...patch };
+  listeners.forEach((l) => l());
+};
+export const useStudioDraft = (): StudioDraft => useSyncExternalStore(subscribe, readDraft);
 
 /** Contenu affiché, à garder pour « Version précédente ». */
 export function snapshot(rewrite: boolean): StudioDraft["previous"] {
