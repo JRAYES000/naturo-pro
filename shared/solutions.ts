@@ -212,7 +212,7 @@ function rawClauses(raw: string | null | undefined): string[] {
   const lines = fileLines(raw);
   return lines
     .filter((l, i) => !/^\s*→/.test(lines[i + 1] ?? "") && !/^\s*— Questionnaire «/.test(l))
-    .flatMap((l) => l.replace(/^\s*→\s*/, "").split(/[.,;](?!\d)|\s(?:mais|sauf|hormis|et)\s/i));
+    .flatMap((l) => l.replace(/^\s*→\s*/, "").split(/[.,;](?!\d)|\s(?:mais|sauf|hormis|et|car|puisque|parce que)\s|\s(?:puis|parce )qu'/i));
 }
 const clientClauses = (raw: string | null | undefined) => rawClauses(raw).map(normalizeText).filter(Boolean);
 
@@ -242,13 +242,15 @@ function concernsClient(clause: string, word: string, relativeVerb = "(?:sous|pr
 const PREGNANT = /(?:^|[^a-z])enceinte|grossesse (?:en cours|actuelle)/;
 /** « Plus de 5 mois » est une durée, « plus enceinte » une fin. */
 const NO_MORE = "plus(?! d(?:e |')\\S+ (?:mois|semaines?|ans?|sa)(?:$|[^a-z]))";
-const NEGATED_PREGNANCY = `pas|non|jamais|${NO_MORE}|aucune?|quand|lorsque?|lors|ete|etai\\w*|tomber`;
+/** « Aucune grossesse », pas « aucun » : « Aucun traitement (enceinte) » parle d'une grossesse en cours. */
+const NEGATED_PREGNANCY = `pas|non|jamais|${NO_MORE}|aucune|quand|lorsque?|lors|ete|etai\\w*|tomber`;
 const NOT_PREGNANT = new RegExp(`\\b(?:${NEGATED_PREGNANCY}|desir|souhait\\w*|essai\\w*|projet|depuis que|apres|avant|fin de)\\b`);
 /** Dite sans équivoque, un essai ou un projet cité à côté ne l'annule plus ; « essaie d'être enceinte de nouveau », si. */
-const SURELY_PREGNANT = /(?:^|[^a-z])enceinte (?:de |d'|depuis )|^enceinte apres |grossesse en cours/;
-const NOT_SURELY_PREGNANT = new RegExp(`\\b(?:${NEGATED_PREGNANCY})\\b|\\b(?:desir|souhait|essa|projet|veut|voudrai|aimerai)\\w* .*\\betre enceinte`);
+const SURELY_PREGNANT = /(?:^|[^a-z])enceinte (?:de |d'|depuis )|^enceinte apres |grossesse (?:en cours|actuelle)/;
+const WANTS = "\\b(?:desir|souhait|essa|projet|envie|veut|voudrai|aimerai)\\w* ";
+const NOT_SURELY_PREGNANT = new RegExp(`\\b(?:${NEGATED_PREGNANCY})\\b|${WANTS}(?:.*\\betre enceinte|(?:(?:de|d'une|une|nouvelle|seconde|deuxieme|2e|troisieme|3e) )*grossesse)`);
 /** « … après une fausse couche en 2025 », « … ne dort pas » : la suite ne parle plus de la grossesse en cours. */
-const AFTER_PREGNANCY = /((?:enceinte|grossesse en cours).*?) (?:(?:apres|qui|ne|a) |n').*/;
+const AFTER_PREGNANCY = /((?:enceinte|grossesse (?:en cours|actuelle)).*?) (?:(?:apres|qui|ne|a) |n').*/;
 const BREASTFEEDING = /(?:^|[^a-zà-ÿ])allaite(?:$|[^a-zà-ÿ])|(?:^|[^a-zà-ÿ])allaitante|allaitement (?:en cours|actuel)/;
 const NOT_BREASTFEEDING = new RegExp(`(?:^|[^a-zà-ÿ])(?:pas|non|jamais|${NO_MORE}|aucun|ai|a été|été|quand)(?:$|[^a-zà-ÿ])|(?:^|[^a-zà-ÿ])a allaite`);
 
@@ -287,12 +289,15 @@ function currentMaternity(raw: string | null | undefined, now: Date): SafetyKey[
   const nursing = rawClauses(raw).map((c) => c.toLowerCase())
     .some((c) => BREASTFEEDING.test(c) && !NOT_BREASTFEEDING.test(c) && !RELATIVE_NURSING.test(c) && !past(c));
   const lines = fileLines(raw);
-  const saysYes = (asks: (question: string, plain: string) => boolean) => lines.some((l, i) => {
+  const saysYes = (asks: RegExp, asksNow: RegExp) => lines.some((l, i) => {
     const answer = /^\s*→\s*(oui\b.*)/i.exec(lines[i + 1] ?? "")?.[1];
-    return !!answer && asks(l.toLowerCase(), normalizeText(l)) && !past(`enceinte ${normalizeText(answer)}`);
+    if (!answer || !asks.test(l.toLowerCase())) return false;
+    // Au présent, « oui » suffit : l'année citée ensuite parle d'autre chose (« Oui, fausse couche en 2024 »).
+    const question = normalizeText(l);
+    return asksNow.test(question) || (!ASKS_OTHERWISE.test(question) && !past(`enceinte ${normalizeText(answer)}`));
   });
-  const saysPregnant = saysYes((_, plain) => ASKS_PREGNANT.test(plain) && (ASKS_PREGNANT_NOW.test(plain) || !ASKS_OTHERWISE.test(plain)));
-  const saysNursing = saysYes((q, plain) => ASKS_NURSING.test(q) && (ASKS_NURSING_NOW.test(plain) || !ASKS_OTHERWISE.test(plain)));
+  const saysPregnant = saysYes(ASKS_PREGNANT, ASKS_PREGNANT_NOW);
+  const saysNursing = saysYes(ASKS_NURSING, ASKS_NURSING_NOW);
   return [...(pregnant || saysPregnant ? ["grossesse" as const] : []), ...(nursing || saysNursing ? ["allaitement" as const] : [])];
 }
 

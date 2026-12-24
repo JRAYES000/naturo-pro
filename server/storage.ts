@@ -1209,7 +1209,8 @@ export class DatabaseStorage implements IStorage {
   /**
    * Rendez-vous dont l'identité part avec la fiche : ceux qui y sont reliés, et ceux pris en ligne sans
    * fiche à la même adresse, si aucune autre fiche ne l'a et si le prénom peut être le sien.
-   * `kept` : rendez-vous sans fiche à cette adresse, laissés intacts dans le doute.
+   * `kept` : rendez-vous sans fiche à cette adresse, laissés intacts dans le doute ; les annulés ne
+   * comptent pas, l'agenda ne les montre plus.
    */
   async appointmentsToErase(client: Client): Promise<{ hers: Appointment[]; kept: number }> {
     const linked = await this.listClientAppointments(client.id);
@@ -1222,7 +1223,7 @@ export class DatabaseStorage implements IStorage {
     // Une adresse partagée : les rendez-vous de sa fille ou de sa mère restent intacts.
     const erased = sameEmail.some((c) => c.id !== client.id) ? []
       : orphans.filter((a) => maybeSamePerson(client, { firstName: a.clientFirstName, lastName: a.clientLastName }));
-    return { hers: [...linked, ...erased], kept: orphans.length - erased.length };
+    return { hers: [...linked, ...erased], kept: orphans.filter((a) => a.status !== "cancelled" && !erased.includes(a)).length };
   }
 
   /**

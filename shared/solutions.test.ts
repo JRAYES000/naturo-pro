@@ -119,6 +119,8 @@ test("detectClientRisks — grossesse et allaitement en cours, pas le passé ni 
   for (const texte of [
     "Enceinte de 5 mois", "Grossesse en cours", "→ enceinte, 2e trimestre", "Enceinte d'une fille", "Enceinte de sa deuxième fille",
     "Femme enceinte de 5 mois", "Mère de deux filles, enceinte",
+    "Aucun traitement car enceinte de 3 mois", "Aucun médicament car enceinte", "Aucun (enceinte de 3 mois)", "Aucun traitement (enceinte)",
+    "Pas de traitement car enceinte", "Ne fume plus parce qu'enceinte",
   ]) {
     assert.deepEqual(detectClientRisks({ antecedents: texte }, NOW), [{ key: "grossesse", reasons: ["antécédents : à vérifier"] }], texte);
   }
@@ -150,6 +152,11 @@ test("detectClientRisks — question sur la grossesse ou l'allaitement au prése
     assert.deepEqual(risques({ antecedents: `${question}\n→ Non` }), [], question);
   }
   assert.deepEqual(risques({ antecedents: "Grossesse ?\n→ Oui, en 2019" }), []);
+  // Question au présent : l'année citée dans la réponse parle d'autre chose.
+  for (const [texte, attendu] of [
+    ["Grossesse en cours ?\n→ Oui, de 4 mois (fausse couche en 2024)", "grossesse"], ["Êtes-vous enceinte ?\n→ Oui, 2e grossesse, la première en 2021", "grossesse"],
+    ["Allaitez-vous ?\n→ Oui, mon fils né en novembre 2025", "allaitement"],
+  ] as const) assert.deepEqual(risques({ antecedents: texte }), [attendu], texte);
 });
 
 test("detectClientRisks — grossesse datée de l'an dernier ou dite avec son histoire : toujours en cours", () => {
@@ -158,7 +165,7 @@ test("detectClientRisks — grossesse datée de l'an dernier ou dite avec son hi
     "Enceinte depuis octobre 2026", "Grossesse en cours depuis novembre 2026", "Êtes-vous enceinte ?\n→ Oui, depuis octobre 2026",
     "Enceinte de 5 mois après 2 ans d'essai", "Enceinte de 5 mois après une fausse couche en 2024", "Enceinte après 2 ans d'essai",
     "Enceinte depuis plus de 3 mois", "Enceinte de plus d'un mois", "Enceinte de 5 mois ne dort pas",
-    "Projet d'accouchement à domicile : enceinte de 7 mois", "Grossesse en cours après un long projet",
+    "Projet d'accouchement à domicile : enceinte de 7 mois", "Grossesse en cours après un long projet", "Grossesse actuelle après une FIV",
   ]) assert.deepEqual(lu(texte), ["grossesse"], texte);
   for (const texte of ["Allaite depuis octobre 2026", "Allaite depuis plus de 6 mois", "Ne fume pas et allaite son bébé"]) assert.deepEqual(lu(texte), ["allaitement"], texte);
   for (const texte of [
@@ -166,6 +173,7 @@ test("detectClientRisks — grossesse datée de l'an dernier ou dite avec son hi
     "N'est plus enceinte de jumeaux", "Pas de grossesse en cours", "Plus de grossesse en cours", "Grossesse en cours : non", "Aucune grossesse en cours",
     "Quand elle était enceinte de sa fille", "Était enceinte de 5 mois", "A été enceinte de jumeaux", "Difficulté à tomber enceinte depuis 2 ans",
     "Essaie d'être enceinte depuis 2 ans", "Souhaite être enceinte de nouveau",
+    "Projet de grossesse en cours", "Désir de grossesse en cours", "Projet d'une deuxième grossesse en cours",
     // La question posée n'est pas une réponse, même quand la suite parle d'allaitement.
     "Allaitement en cours ?\n→ Non\nA allaité 6 mois",
   ]) assert.deepEqual(lu(texte), [], texte);

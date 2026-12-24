@@ -274,6 +274,7 @@ test("suppression d'une fiche : adresse partagée avec une autre fiche ou absent
   const email = `famille-${userId}@example.invalid`;
   const mere = await newClient({ email }), fille = await newClient({ email }), sans = await newClient({ email: null });
   const libre = await newAppt(null, { clientFirstName: "Léa", clientEmail: email });
+  await newAppt(null, { clientFirstName: "Léa", clientEmail: email, status: "cancelled" }); // l'agenda ne le montre pas : rien à annoncer
   assert.deepEqual((await api("DELETE", `/api/clients/${mere.id}`)).body, { ok: true, googleRestants: 0, rdvGardes: 1 });
   assert.deepEqual((await api("DELETE", `/api/clients/${sans.id}`)).body, { ok: true, googleRestants: 0, rdvGardes: 0 });
   assert.equal((await storage.getAppointment(libre.id))!.clientFirstName, "Léa");
