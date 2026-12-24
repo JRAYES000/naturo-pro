@@ -1,966 +1,460 @@
-import { useParams, Link, useLocation } from "wouter";
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { Calendar, FileText, Save, Trash2, Upload, Download, File, Users, Sparkles, Mail, Phone, CalendarPlus, NotebookPen, ClipboardList, Check, X, Archive, ArchiveRestore, MessageSquare, Handshake, StickyNote, DoorOpen } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AppLayout } from "@/components/AppLayout";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Loading } from "@/components/Loading";
-import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { HelpNote } from "@/components/HelpNote";
-import { PageHeader } from "@/components/PageHeader";
-import { EmptyState } from "@/components/EmptyState";
-import { StatusBadge } from "@/components/StatusBadge";
-import { useConfirm } from "@/hooks/use-confirm";
-import { useAuth } from "@/lib/auth";
-import { FeatureGateInline } from "@/components/FeatureGate";
-import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { CompanyLookup } from "@/components/CompanyLookup";
-import type { Client, Appointment, ConsultationNote, AiDiscussion, AppointmentCategory, AnamnesisResponse, Program, Package, ClientFollowup } from "@shared/schema";
-import { FollowupForm, FOLLOWUP_META } from "@/components/FollowupForm";
-import { NotesImportDialog } from "@/components/NotesImportDialog";
-import { MedicationSearch } from "@/components/MedicationSearch";
-import { formatDate, formatDay, formatTime, durationLabel, formatPrice } from "@/lib/format";
-import { computeImc, imcLabel, ageFromDateOfBirth, poidsIdealCreff } from "@/lib/imc";
-
-// Type métadonnées document (sans dataBase64)
-interface ClientDocumentMeta {
-  id: number;
-  userId: number;
-  clientId: number;
-  filename: string;
-  mimeType: string;
-  sizeBytes: number;
-  kind: string | null;
-  sharedWithClient?: boolean;
-  createdAt: number;
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} o`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
-}
-
-function getInitials(firstName: string, lastName: string): string {
-  const a = (firstName || "").trim().charAt(0);
-  const b = (lastName || "").trim().charAt(0);
-  return `${a}${b}`.toUpperCase() || "?";
-}
-
-interface ClientSummaryCardProps {
-  client: Client;
-  cid: number;
-  apptsCount: number;
-  notesCount: number;
-  lastApptAt: number | null;
-  anamnesesRecues: number;
-}
-
 /**
- * Bandeau résumé synthétique de la fiche client — toujours visible sous le PageHeader.
- * Identité, coordonnées, mini-KPIs et actions rapides pour une lecture en un coup d'œil
- * entre deux consultations.
+ * Fiche cliente : résumé, chronologie, informations, notes, rendez-vous et suivi. Chaque onglet
+ * payant dit que les données sont conservées quand l'abonnement manque, jamais « 0 ».
  */
-function ClientSummaryCard({ client, cid, apptsCount, notesCount, lastApptAt, anamnesesRecues }: ClientSummaryCardProps) {
-  const initials = getInitials(client.firstName, client.lastName);
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link, useLocation, useParams } from "wouter";
+import {
+  Archive, ArchiveRestore, ArrowRight, Calendar, CalendarPlus, ClipboardList, Copy, DoorClosed, DoorOpen, FileText, MoreHorizontal,
+  Plus, Sparkles, Ticket, Trash2, UserX, Users,
+} from "lucide-react";
+import { AppLayout } from "@/components/AppLayout";
+import { ClientDocuments, type ClientDocumentMeta } from "@/components/client-file/ClientDocuments";
+import { ClientInfoForm } from "@/components/client-file/ClientInfoForm";
+import { ClientSummary } from "@/components/client-file/ClientSummary";
+import { ClientAppointments, ClientTimeline, noteHref } from "@/components/client-file/ClientTimeline";
+import { LockedSection } from "@/components/client-file/LockedSection";
+import { EmptyState } from "@/components/EmptyState";
+import { FollowupForm } from "@/components/FollowupForm";
+import { LoadError } from "@/components/LoadError";
+import { Loading } from "@/components/Loading";
+import { NotesImportDialog } from "@/components/NotesImportDialog";
+import { PageHeader } from "@/components/PageHeader";
+import { SaveBar } from "@/components/SaveBar";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useConfirm } from "@/hooks/use-confirm";
+import { useCopy } from "@/hooks/use-copy";
+import { useToast } from "@/hooks/use-toast";
+import { useBackGuard } from "@/hooks/use-back-guard";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
+import { useAuth } from "@/lib/auth";
+import { clientChanges, clientForm, noteDate, type ClientEdits } from "@/lib/client-file";
+import { formatDay } from "@/lib/format";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { withIntent } from "@/lib/url-intent";
+import type {
+  AiDiscussion, AnamnesisResponse, Appointment, AppointmentCategory, Client, ClientFollowup, ConsultationNote, Package, Program,
+} from "@shared/schema";
+
+const longDate = (ms: number) => new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+/** Date civile : lue en UTC, sinon elle recule d'un jour aux Antilles ou au Québec. */
+const birthDate = (day: string) => new Date(day).toLocaleDateString("fr-FR", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
+
+export default function ClientDetail() {
+  const { id } = useParams();
+  // Une fiche par page : passer d'une cliente à l'autre repart d'une saisie vide.
+  return <ClientFile key={id} cid={Number(id)} />;
+}
+
+/** Liste d'un onglet : panne, puis vide, puis contenu. */
+function TabList({ query, what, empty, children }: {
+  query: { data?: unknown[]; isLoading: boolean; isError: boolean; error: unknown; refetch: () => unknown };
+  what: string; empty: ReactNode; children: ReactNode;
+}) {
+  if (query.isLoading) return <Loading variant="list" count={3} label="Chargement…" />;
+  if (query.isError && !query.data) return <LoadError what={what} error={query.error} onRetry={query.refetch} />;
+  return <>{query.data?.length ? children : empty}</>;
+}
+
+const ROW = "flex min-h-11 items-center justify-between gap-3 py-3 hover:text-primary";
+
+/** Barre d'onglets : l'onglet choisi reste à l'écran, un fondu montre qu'il en reste à droite au téléphone. */
+function ClientTabsList({ tab, children }: { tab: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const measure = () => {
+    const el = ref.current;
+    if (el) setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+  };
+  useEffect(() => {
+    ref.current?.querySelector('[data-state="active"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+    measure();
+  }, [tab]);
+  useEffect(() => {
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
   return (
-    <div className="card-naturo mb-6">
-      <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <span
-            className="flex items-center justify-center rounded-full bg-primary/10 text-primary font-bold shrink-0"
-            style={{ width: 48, height: 48 }}
-            aria-hidden="true"
-          >
-            {initials}
-          </span>
-          <div className="min-w-0">
-            <p className="font-bold text-heading text-xl truncate flex items-center gap-2 flex-wrap" data-testid="text-client-summary-name">
-              {client.firstName} {client.lastName}
-              {/* Lot 4 (action P11) — badges de statut visibles en tête de fiche */}
-              {(client as any).clientType && (client as any).clientType !== "particulier" && (
-                <Badge className="bg-sky-100 text-sky-700 border-0 text-xs font-semibold">
-                  {({ entreprise: "Entreprise", association: "Association", public: "Organisme public" } as Record<string, string>)[(client as any).clientType] || "Professionnel"}
-                </Badge>
-              )}
-              {client.email ? (
-                <Badge className="bg-accent/30 text-primary border-0 text-xs font-semibold" data-testid="badge-email-ok">
-                  <Check className="h-3 w-3 mr-1" /> Email renseigné
-                </Badge>
-              ) : (
-                <Badge className="bg-red-100 text-red-700 border-0 text-xs font-semibold" data-testid="badge-email-missing" title="Sans email, cette cliente ne recevra ni confirmation ni rappel automatique.">
-                  <X className="h-3 w-3 mr-1" /> Sans email
-                </Badge>
-              )}
-              {anamnesesRecues > 0 ? (
-                <Badge className="bg-accent/30 text-primary border-0 text-xs font-semibold" data-testid="badge-anamnese-ok">
-                  <Check className="h-3 w-3 mr-1" /> Anamnèse reçue
-                </Badge>
-              ) : (
-                <Link href="/app/anamnese">
-                  <Badge className="bg-gray-100 text-gray-600 border-0 text-xs font-semibold cursor-pointer hover:bg-gray-200" data-testid="badge-anamnese-missing" title="Aucune anamnèse reçue — cliquez pour envoyer un questionnaire.">
-                    Aucune anamnèse
-                  </Badge>
-                </Link>
-              )}
-            </p>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-muted-foreground mt-0.5">
-              {client.email && (
-                <span className="inline-flex items-center gap-1">
-                  <Mail className="h-3.5 w-3.5" /> {client.email}
-                </span>
-              )}
-              {client.phone && (
-                <span className="inline-flex items-center gap-1">
-                  <Phone className="h-3.5 w-3.5" /> {client.phone}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-6 text-center sm:text-left">
-          <div>
-            <p className="text-xs text-muted-foreground">RDV</p>
-            <p className="font-bold text-heading" data-testid="text-summary-appts-count">{apptsCount}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Notes</p>
-            <p className="font-bold text-heading" data-testid="text-summary-notes-count">{notesCount}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Dernier RDV</p>
-            <p className="font-bold text-heading" data-testid="text-summary-last-appt">{lastApptAt ? formatDate(lastApptAt) : "—"}</p>
-          </div>
-          <div>
-            <p className="text-xs text-muted-foreground">Cliente depuis</p>
-            <p className="font-bold text-heading" data-testid="text-summary-since">{formatDate(client.createdAt)}</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <Button asChild size="sm" style={{ minHeight: 44 }}><Link href="/app/agenda" data-testid="button-summary-new-appt">
-              <CalendarPlus /> Nouveau RDV
-            </Link></Button>
-          <Button
-            size="sm"
-            variant="outline"
-
-            style={{ minHeight: 44 }}
-            data-testid="button-summary-new-note"
-            title="Ouvre l'onglet Rendez-vous : chaque note de consultation est rattachée à un RDV"
-            onClick={() => {
-              // Pas de route de création de note « libre » : une note est toujours
-              // rattachée à un rendez-vous (cf. POST /api/appointments/:id/note).
-              // On amène la praticienne vers l'onglet Rendez-vous pour choisir le RDV concerné.
-              const el = document.querySelector('[data-testid="tab-appts"]') as HTMLElement | null;
-              el?.click();
-              el?.scrollIntoView({ behavior: "smooth", block: "start" });
-            }}
-          >
-            <NotebookPen /> Note de consultation
-          </Button>
-        </div>
-      </div>
+    <div className="relative mb-4">
+      <TabsList ref={ref} onScroll={measure} className="h-auto sm:flex-wrap sm:overflow-visible" aria-label="Rubriques de la fiche">{children}</TabsList>
+      {more && <span className="pointer-events-none absolute inset-y-0 right-0 w-12 rounded-r-md bg-gradient-to-l from-background to-transparent sm:hidden" aria-hidden="true" />}
     </div>
   );
 }
 
-export default function ClientDetail() {
-  const { id } = useParams();
-  const cid = Number(id);
+function ClientFile({ cid }: { cid: number }) {
   const { toast } = useToast();
   const { user } = useAuth();
   const fullAccess = !!user?.hasFullAccess;
   const confirm = useConfirm();
-  const { data: client, isLoading } = useQuery<Client>({ queryKey: ["/api/clients", cid] });
-  const { data: appts = [] } = useQuery<Appointment[]>({ queryKey: ["/api/clients", cid, "appointments"] });
-  const { data: notes = [] } = useQuery<ConsultationNote[]>({ queryKey: ["/api/clients", cid, "notes"] });
-  const { data: documents = [] } = useQuery<ClientDocumentMeta[]>({ queryKey: ["/api/clients", cid, "documents"] });
-  const { data: allDiscussions = [] } = useQuery<AiDiscussion[]>({ queryKey: ["/api/discussions"] });
-  const clientDiscussions = allDiscussions.filter((d) => d.clientId === Number(cid));
-  const { data: categories = [] } = useQuery<AppointmentCategory[]>({ queryKey: ["/api/categories"] });
-  // Lot 4 (action C4) — vues consolidées anamnèses / programmes de ce client.
-  const { data: anamneses = [] } = useQuery<AnamnesisResponse[]>({
-    queryKey: ["/api/anamnesis-responses", { clientId: cid }],
-    queryFn: async () => (await apiRequest("GET", `/api/anamnesis-responses?clientId=${cid}`)).json(),
-  });
-  const { data: programmes = [] } = useQuery<Program[]>({
-    queryKey: ["/api/programmes", { clientId: cid }],
-    queryFn: async () => (await apiRequest("GET", `/api/programmes?clientId=${cid}`)).json(),
-  });
-  // Lot 5 (QC Forfait, vue 360°) — forfaits du client sur sa fiche.
-  const { data: forfaits = [] } = useQuery<Package[]>({
-    queryKey: ["/api/packages", { clientId: cid }],
-    queryFn: async () => (await apiRequest("GET", `/api/packages?clientId=${cid}`)).json(),
-  });
-  const anamnesesRecues = anamneses.filter((a) => a.submittedAt).length;
-  // Lot 2b — journal de suivi daté (appels, emails, messages, rencontres, notes).
-  const { data: followups = [] } = useQuery<ClientFollowup[]>({ queryKey: ["/api/clients", cid, "followups"] });
-
-  const lastApptAt = useMemo(() => (appts.length ? Math.max(...appts.map(a => a.startAt)) : null), [appts]);
-
-  type TimelineItem =
-    | { kind: "appt"; id: number; at: number; appt: Appointment }
-    | { kind: "note"; id: number; at: number; note: ConsultationNote }
-    | { kind: "discussion"; id: number; at: number; discussion: AiDiscussion }
-    | { kind: "followup"; id: number; at: number; followup: ClientFollowup };
-
-  const timeline = useMemo<TimelineItem[]>(() => {
-    const apptItems: TimelineItem[] = appts.map(a => ({ kind: "appt", id: a.id, at: a.startAt, appt: a }));
-    const noteItems: TimelineItem[] = notes.map(n => ({ kind: "note", id: n.id, at: n.createdAt, note: n }));
-    // Lot 5 (NaturoBot N5) — les échanges Naturobot liés au client remontent
-    // dans la chronologie, au même titre qu'un RDV ou une note.
-    const discItems: TimelineItem[] = clientDiscussions.map(d => ({ kind: "discussion", id: d.id, at: d.updatedAt, discussion: d }));
-    const followItems: TimelineItem[] = followups.map(f => ({ kind: "followup", id: f.id, at: f.occurredAt, followup: f }));
-    return [...apptItems, ...noteItems, ...discItems, ...followItems].sort((a, b) => b.at - a.at);
-  }, [appts, notes, clientDiscussions, followups]);
-
+  const copy = useCopy();
   const [, navigate] = useLocation();
-  const [draft, setDraft] = useState<Partial<Client>>({});
-  const [uploading, setUploading] = useState(false);
+  const [tab, setTab] = useState("timeline");
+  const [edits, setEdits] = useState<ClientEdits>({});
   const [importing, setImporting] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  // Lot 4 (action C8) — nature du prochain upload (null = document libre).
-  const uploadKindRef = useRef<string | null>(null);
-  useEffect(() => { if (client) setDraft(client); }, [client]);
+  const [inviteUrl, setInviteUrl] = useState("");
 
-  // Lot 1 — le PATCH n'envoie QUE les champs réellement éditables du formulaire
-  // (le spread de l'entité complète renvoyait aussi id/userId/createdAt, rejetés
-  // par le schéma .strict() côté serveur), et les champs santé uniquement en
-  // accès complet — en gratuit le serveur les ignorerait silencieusement.
-  const isProDraft = !!(draft as any).clientType && (draft as any).clientType !== "particulier";
-  const saveMut = useMutation({
-    mutationFn: async () => {
-      const payload: Partial<Client> = {
-        firstName: draft.firstName, lastName: draft.lastName,
-        email: draft.email, phone: draft.phone,
-        clientType: (draft as any).clientType || "particulier",
-        companyName: isProDraft ? ((draft as any).companyName || null) : null,
-        companySiret: isProDraft ? ((draft as any).companySiret || null) : null,
-        companyVatNumber: isProDraft ? ((draft as any).companyVatNumber || null) : null,
-        ...(fullAccess ? {
-          dateOfBirth: draft.dateOfBirth, address: draft.address,
-          postalCode: (draft as any).postalCode || null,
-          city: (draft as any).city || null,
-          allergies: draft.allergies, antecedents: draft.antecedents,
-          currentTreatments: (draft as any).currentTreatments || null,
-          lifestyleNotes: draft.lifestyleNotes, penseBete: draft.penseBete,
-          heightCm: (draft as any).heightCm || null,
-          weightKg: (draft as any).weightKg || null,
-        } : {}),
-      } as Partial<Client>;
-      return apiRequest("PATCH", `/api/clients/${cid}`, payload);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/clients", cid] });
-      toast({ title: "Fiche enregistrée", variant: "success" });
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+  const key = ["/api/clients", cid];
+  const clientQuery = useQuery<Client>({ queryKey: key });
+  const client = clientQuery.data;
+  const appts = useQuery<Appointment[]>({ queryKey: [...key, "appointments"] });
+  const followups = useQuery<ClientFollowup[]>({ queryKey: [...key, "followups"] });
+  const { data: categories = [] } = useQuery<AppointmentCategory[]>({ queryKey: ["/api/categories"] });
+  // Réservées à l'abonnement : sans accès le serveur les refuse, et un refus n'est pas une liste vide.
+  const notes = useQuery<ConsultationNote[]>({ queryKey: [...key, "notes"], enabled: fullAccess });
+  const documents = useQuery<ClientDocumentMeta[]>({ queryKey: [...key, "documents"], enabled: fullAccess });
+  const allDiscussions = useQuery<AiDiscussion[]>({ queryKey: ["/api/discussions"], enabled: fullAccess });
+  const ofClient = (path: string) => ({ queryKey: [path, { clientId: cid }], queryFn: async () => (await apiRequest("GET", `${path}?clientId=${cid}`)).json(), enabled: fullAccess });
+  const anamneses = useQuery<AnamnesisResponse[]>(ofClient("/api/anamnesis-responses"));
+  const programmes = useQuery<Program[]>(ofClient("/api/programmes"));
+  const forfaits = useQuery<Package[]>(ofClient("/api/packages"));
+
+  // L'abonnement change ce que le serveur rend de la fiche : elle se relit, la saisie en cours reste.
+  const accessAtLoad = useRef(fullAccess);
+  useEffect(() => {
+    if (accessAtLoad.current === fullAccess) return;
+    accessAtLoad.current = fullAccess;
+    void queryClient.invalidateQueries({ queryKey: ["/api/clients", cid] });
+  }, [fullAccess, cid]);
+
+  const changes = client ? clientChanges(client, edits, fullAccess) : {};
+  const dirty = Object.keys(changes).length > 0;
+  useUnsavedGuard(dirty);
+  useBackGuard(dirty, async () => {
+    const leave = await confirm({ title: "Quitter sans enregistrer ?", description: "Les modifications de cette fiche seront perdues.", confirmLabel: "Quitter sans enregistrer", cancelLabel: "Rester sur la fiche", destructive: true });
+    if (leave) window.history.back();
+    return leave;
   });
 
-  const delMut = useMutation({
-    mutationFn: async () => apiRequest("DELETE", `/api/clients/${cid}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
-      toast({ title: "Client supprimé", variant: "success" });
-      window.location.hash = "#/app/clients";
+  const failed = (title: string) => (e: Error) => toast({ title, description: e.message, variant: "destructive" });
+  const refresh = (part: string) => queryClient.invalidateQueries({ queryKey: ["/api/clients", cid, part] });
+
+  const save = useMutation({
+    mutationFn: async (sent: ClientEdits) => ({ sent, saved: await (await apiRequest("PATCH", `/api/clients/${cid}`, clientChanges(client!, sent, fullAccess))).json() }),
+    onSuccess: ({ sent, saved: { portalClosed, ...saved } }) => {
+      queryClient.setQueryData(["/api/clients", cid], saved);
+      void queryClient.invalidateQueries({ queryKey: ["/api/clients"], exact: true });
+      // Ce qui a été tapé pendant l'envoi reste à enregistrer.
+      setEdits((now) => Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== sent[k as keyof ClientEdits])));
+      toast({
+        title: "Fiche enregistrée",
+        description: portalClosed ? "L'adresse e-mail a changé : l'ancien accès à son espace est fermé. Renvoyez-lui une invitation." : undefined,
+        variant: "success",
+      });
     },
+    onError: failed("Fiche non enregistrée"),
   });
 
-  const archiveMut = useMutation({
-    mutationFn: async (archived: boolean) => (await apiRequest("POST", `/api/clients/${cid}/archive`, { archived })).json(),
-    onSuccess: (_d, archived) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
-      toast({ title: archived ? "Fiche archivée" : "Fiche désarchivée", description: archived ? "Elle quitte la liste et les messages groupés ; son historique reste intact." : undefined, variant: "success" });
+  const remove = useMutation({
+    mutationFn: async () => (await apiRequest("DELETE", `/api/clients/${cid}`)).json(),
+    onSuccess: ({ googleRestants }: { googleRestants: number }) => {
+      navigate("/app/clients");
+      queryClient.removeQueries({ queryKey: ["/api/clients", cid] });
+      for (const path of ["/api/clients", "/api/clients-last-appointment", "/api/appointments"]) void queryClient.invalidateQueries({ queryKey: [path] });
+      toast({
+        title: "Fiche supprimée",
+        description: googleRestants ? `${googleRestants} rendez-vous à son nom ${googleRestants > 1 ? "restent" : "reste"} dans Google Agenda : supprimez-${googleRestants > 1 ? "les" : "le"} là-bas.` : undefined,
+        variant: googleRestants ? "default" : "success",
+      });
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+    onError: failed("Suppression impossible"),
   });
 
-  const delFollowupMut = useMutation({
-    mutationFn: async (fid: number) => apiRequest("DELETE", `/api/clients/${cid}/followups/${fid}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/clients", cid, "followups"] }),
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+  const archive = useMutation({
+    mutationFn: async (archived: boolean) => apiRequest("POST", `/api/clients/${cid}/archive`, { archived }),
+    onSuccess: (_r, archived) => {
+      void queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
+      toast({ title: archived ? "Fiche archivée" : "Fiche désarchivée", description: archived ? "Elle quitte la liste et les messages groupés, son espace se ferme. Son historique reste intact." : undefined, variant: "success" });
+    },
+    onError: failed("Action impossible"),
   });
 
-  // Lot 3a — invitation à l'espace cliente (lien de connexion valable 7 jours).
-  const portalMut = useMutation({
+  const invite = useMutation({
     mutationFn: async () => (await apiRequest("POST", `/api/clients/${cid}/portal-invite`, {})).json(),
     onSuccess: (r: { emailed: boolean; url: string }) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/clients", cid, "followups"] });
-      toast(r.emailed
-        ? { title: "Invitation envoyée", description: "La cliente reçoit un lien vers son espace, valable 7 jours.", variant: "success" }
-        : { title: "Email non envoyé", description: `Transmettez-lui ce lien (valable 7 jours) : ${r.url}` });
+      void refresh("followups");
+      setInviteUrl(r.emailed ? "" : r.url);
+      if (r.emailed) toast({ title: "Invitation envoyée", description: `${client?.email} reçoit un lien vers son espace, valable 7 jours.`, variant: "success" });
     },
-    onError: (e: any) => toast({ title: "Invitation impossible", description: e.message, variant: "destructive" }),
+    onError: failed("Invitation impossible"),
   });
-
-  const shareDocMut = useMutation({
-    mutationFn: async ({ id, shared }: { id: number; shared: boolean }) => apiRequest("PATCH", `/api/documents/${id}`, { sharedWithClient: shared }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/clients", cid, "documents"] }),
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
-
-  const optOutMut = useMutation({
-    mutationFn: async (emailOptOut: boolean) => (await apiRequest("PATCH", `/api/clients/${cid}`, { emailOptOut })).json(),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/clients", cid] }),
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
-
-  const delDocMut = useMutation({
-    mutationFn: async (docId: number) => apiRequest("DELETE", `/api/documents/${docId}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/clients", cid, "documents"] });
-      toast({ title: "Document supprimé", variant: "success" });
+  const closePortal = useMutation({
+    mutationFn: async () => (await apiRequest("DELETE", `/api/clients/${cid}/portal-access`)).json(),
+    onSuccess: ({ closed }: { closed: number }) => {
+      setInviteUrl("");
+      toast({ title: "Accès fermé", description: closed ? "Ses liens et sessions ne fonctionnent plus. Une nouvelle invitation rouvrira son espace." : "Aucun accès n'était ouvert.", variant: "success" });
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+    onError: failed("Accès non fermé"),
   });
 
-  const askMut = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/discussions", { clientId: Number(cid) }),
-    onSuccess: async (res) => {
-      const d = await res.json();
+  const removeFollowup = useMutation({
+    mutationFn: (fid: number) => apiRequest("DELETE", `/api/clients/${cid}/followups/${fid}`),
+    onSuccess: () => void refresh("followups"),
+    onError: failed("Suppression impossible"),
+  });
+  const ask = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/discussions", { clientId: cid })).json(),
+    onSuccess: async (d: AiDiscussion) => {
       await queryClient.invalidateQueries({ queryKey: ["/api/discussions"] });
       navigate(`/app/chat/${d.id}`);
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+    onError: failed("Discussion non créée"),
   });
 
-  function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    // Reset pour permettre la re-sélection du même fichier
-    e.target.value = "";
-
-    if (file.size > 5 * 1024 * 1024) {
-      toast({ title: "Fichier trop volumineux", description: "La taille maximale est 5 Mo.", variant: "destructive" });
-      return;
-    }
-
-    setUploading(true);
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const result = reader.result as string;
-        // Retirer le préfixe "data:<mime>;base64,"
-        const base64 = result.split(",")[1];
-        await apiRequest("POST", `/api/clients/${cid}/documents`, {
-          filename: file.name,
-          mimeType: file.type || "application/octet-stream",
-          dataBase64: base64,
-          kind: uploadKindRef.current,
-        });
-        queryClient.invalidateQueries({ queryKey: ["/api/clients", cid, "documents"] });
-        toast({ title: "Document enregistré", description: file.name, variant: "success" });
-      } catch (err: any) {
-        toast({ title: "Erreur lors de l'envoi", description: err.message, variant: "destructive" });
-      } finally {
-        setUploading(false);
-      }
-    };
-    reader.onerror = () => {
-      toast({ title: "Impossible de lire le fichier", variant: "destructive" });
-      setUploading(false);
-    };
-    reader.readAsDataURL(file);
+  if (!client) {
+    if (clientQuery.isLoading) return <AppLayout><Loading variant="cards" count={3} label="Chargement de la fiche…" /></AppLayout>;
+    const missing = (clientQuery.error as any)?.status === 404 || !Number.isInteger(cid);
+    return (
+      <AppLayout>
+        <PageHeader icon={Users} title={missing ? "Fiche introuvable" : "Fiche cliente"} backTo={{ href: "/app/clients", label: "Clients" }} />
+        {missing ? (
+          <EmptyState icon={UserX} title="Cette fiche n'existe plus" description="Elle a peut-être été supprimée, ou l'adresse est incomplète."
+            action={<Button asChild><Link href="/app/clients">Voir mes clientes</Link></Button>} testid="client-not-found" />
+        ) : <LoadError what="cette fiche" error={clientQuery.error} onRetry={clientQuery.refetch} />}
+      </AppLayout>
+    );
   }
 
-  if (isLoading || !client) {
-    return <AppLayout><Loading variant="cards" count={3} label="Chargement de la fiche client…" /></AppLayout>;
-  }
+  const apptList = appts.data ?? [], noteList = notes.data ?? [], docs = documents.data ?? [];
+  const discussions = (allDiscussions.data ?? []).filter((d) => d.clientId === cid);
+  const count = (q: { data?: unknown[] }) => (q.data ? ` (${q.data.length})` : "");
+  const archivedAt = client.archivedAt;
+  const lastVisit = client.portalLastSeenAt;
 
   return (
     <AppLayout>
-      <div className="max-w-5xl">
+      <div className={dirty ? "pb-24" : undefined}>
         <PageHeader
           icon={Users}
           title={`${client.firstName} ${client.lastName}`}
-          subtitle={client.dateOfBirth ? `Né(e) le ${new Date(client.dateOfBirth).toLocaleDateString("fr-FR")}` : undefined}
+          subtitle={client.dateOfBirth ? `Date de naissance : ${birthDate(client.dateOfBirth)}` : undefined}
           backTo={{ href: "/app/clients", label: "Clients" }}
           actions={
-            <div className="flex flex-wrap items-center gap-2">
-            {client.email && !(client as any).archivedAt && (
-              <Button variant="outline" size="sm" onClick={() => portalMut.mutate()} disabled={portalMut.isPending}
-                title={(client as any).portalLastSeenAt ? `Dernière visite de son espace : ${new Date((client as any).portalLastSeenAt).toLocaleDateString("fr-FR")}` : "Envoie à la cliente un lien vers son espace personnel"}
-                data-testid="button-portal-invite">
-                <DoorOpen /> Inviter dans son espace
-              </Button>
-            )}
-            <Button variant="outline" size="sm" onClick={() => archiveMut.mutate(!(client as any).archivedAt)}
-              disabled={archiveMut.isPending} data-testid="button-archive-client">
-              {(client as any).archivedAt ? <><ArchiveRestore /> Désarchiver</> : <><Archive /> Archiver</>}
-            </Button>
-            <Button variant="outline" size="sm" className="text-destructive border-destructive/30 hover:bg-destructive/10"
-              onClick={async () => {
-                if (!(await confirm({ title: "Supprimer cette fiche client ?", description: "Notes, documents, anamnèses, programmes et forfaits de ce client seront définitivement supprimés. Ses rendez-vous passés sont conservés anonymisés dans l'agenda ; ses rendez-vous futurs sont annulés.", confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true }))) return;
-                delMut.mutate();
-              }} data-testid="button-delete-client">
-              <Trash2 /> Supprimer
-            </Button>
-            </div>
+            <>
+              {fullAccess && client.email && !archivedAt && (
+                <Button variant="outline" className="tactile:h-11" onClick={() => invite.mutate()} disabled={invite.isPending}
+                  title={lastVisit ? `Dernière visite de son espace : ${longDate(lastVisit)}` : "Lui envoie un lien vers son espace personnel"} data-testid="button-portal-invite">
+                  <DoorOpen /> {invite.isPending ? "Envoi…" : "Inviter dans son espace"}
+                </Button>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="icon" className="h-9 w-9 tactile:h-11 tactile:w-11" aria-label="Plus d'actions" data-testid="button-client-more"><MoreHorizontal /></Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => archive.mutate(!archivedAt)} disabled={archive.isPending} data-testid="button-archive-client">
+                    {archivedAt ? <><ArchiveRestore className="mr-2 h-4 w-4" /> Désarchiver</> : <><Archive className="mr-2 h-4 w-4" /> Archiver</>}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem data-testid="button-portal-close" onSelect={async () => {
+                    if (await confirm({ title: "Fermer l'accès à son espace ?", description: "Ses liens et ses sessions ouvertes cessent de fonctionner tout de suite. Une nouvelle invitation rouvrira son espace.", confirmLabel: "Fermer l'accès", cancelLabel: "Annuler", destructive: true })) closePortal.mutate();
+                  }}>
+                    <DoorClosed className="mr-2 h-4 w-4" /> Fermer l'accès à l'espace
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem className="text-destructive focus:text-destructive" data-testid="button-delete-client" onSelect={async () => {
+                    if (await confirm({ title: "Supprimer cette fiche ?", description: "Notes, documents, anamnèses, programmes et forfaits de cette cliente seront définitivement supprimés. Ses rendez-vous passés restent dans l'agenda sans son nom ; ses rendez-vous à venir sont annulés.", confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true })) remove.mutate();
+                  }}>
+                    <Trash2 className="mr-2 h-4 w-4" /> Supprimer la fiche
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
           }
         />
 
-        {(client as any).archivedAt && (
-          <div className="mb-4 text-sm bg-muted border rounded-lg px-4 py-3" data-testid="banner-archived">
-            Fiche archivée le {new Date((client as any).archivedAt).toLocaleDateString("fr-FR")} : elle n'apparaît plus dans la liste
-            ni dans les messages groupés. Son historique reste consultable ici.
+        {archivedAt && (
+          <p className="mb-4 rounded-lg border bg-muted px-4 py-3 text-sm" data-testid="banner-archived">
+            Fiche archivée le {longDate(archivedAt)} : elle n'apparaît plus dans la liste ni dans les messages groupés. Son historique reste consultable ici.
+          </p>
+        )}
+        {inviteUrl && (
+          <div className="mb-4 rounded-lg border bg-secondary/40 px-4 py-3 text-sm" role="status" data-testid="banner-invite-link">
+            <p className="font-bold">L'e-mail n'est pas parti. Transmettez-lui ce lien, valable 7 jours et une seule fois :</p>
+            <p className="my-2 [overflow-wrap:anywhere]">{inviteUrl}</p>
+            <Button size="sm" variant="outline" className="bg-card tactile:h-11" onClick={() => copy(inviteUrl, "Lien copié")}><Copy /> Copier le lien</Button>
           </div>
         )}
 
-        <ClientSummaryCard client={client} cid={cid} apptsCount={appts.length} notesCount={notes.length} lastApptAt={lastApptAt} anamnesesRecues={anamnesesRecues} />
+        <ClientSummary client={client} appts={apptList} notesCount={notes.data ? noteList.length : null}
+          anamneseReceived={anamneses.data ? anamneses.data.some((a) => a.submittedAt) : null} onShowAppointments={() => setTab("appts")} />
 
-        <Tabs defaultValue="timeline">
-          <TabsList
-            className="rounded-lg flex-nowrap overflow-x-auto xl:overflow-visible max-w-full [&::-webkit-scrollbar]:hidden"
-            style={{ scrollbarWidth: "none" }}
-            aria-label="Sections de la fiche client"
-          >
+        <Tabs value={tab} onValueChange={setTab}>
+          <ClientTabsList tab={tab}>
             <TabsTrigger value="timeline" data-testid="tab-timeline">Chronologie</TabsTrigger>
             <TabsTrigger value="info" data-testid="tab-info">Informations</TabsTrigger>
-            <TabsTrigger value="history" data-testid="tab-history">Historique ({notes.length})</TabsTrigger>
-            <TabsTrigger value="appts" data-testid="tab-appts">Rendez-vous ({appts.length})</TabsTrigger>
-            <TabsTrigger value="anamneses" data-testid="tab-anamneses">Anamnèses ({anamneses.length})</TabsTrigger>
-            <TabsTrigger value="programmes" data-testid="tab-programmes">Programmes ({programmes.length})</TabsTrigger>
-            <TabsTrigger value="forfaits" data-testid="tab-forfaits">Forfaits ({forfaits.length})</TabsTrigger>
-            <TabsTrigger value="documents" data-testid="tab-documents">Documents ({documents.length})</TabsTrigger>
-          </TabsList>
+            <TabsTrigger value="history" data-testid="tab-history">Notes{count(notes)}</TabsTrigger>
+            <TabsTrigger value="appts" data-testid="tab-appts">Rendez-vous{count(appts)}</TabsTrigger>
+            <TabsTrigger value="anamneses" data-testid="tab-anamneses">Anamnèses{count(anamneses)}</TabsTrigger>
+            <TabsTrigger value="programmes" data-testid="tab-programmes">Programmes{count(programmes)}</TabsTrigger>
+            <TabsTrigger value="forfaits" data-testid="tab-forfaits">Forfaits{count(forfaits)}</TabsTrigger>
+            <TabsTrigger value="documents" data-testid="tab-documents">Documents{count(documents)}</TabsTrigger>
+          </ClientTabsList>
 
           <TabsContent value="timeline">
             <FollowupForm clientId={cid} />
-            {timeline.length === 0 ? (
-              <EmptyState
-                icon={Sparkles}
-                title="Aucun événement pour cette cliente"
-                description="Créez un rendez-vous pour commencer à suivre son parcours."
-                action={
-                  <Button asChild size="sm" data-testid="button-timeline-new-appt"><Link href="/app/agenda">
-                      <CalendarPlus /> Nouveau RDV
-                    </Link></Button>
-                }
-              />
-            ) : (
-              <ul className="space-y-3">
-                {timeline.map(item => {
-                  if (item.kind === "appt") {
-                    const a = item.appt;
-                    const cat = categories.find(c => c.id === a.categoryId);
-                    return (
-                      <li key={`appt-${a.id}`} className="card-naturo flex items-start gap-3" data-testid={`timeline-appt-${a.id}`}>
-                        <Calendar className="h-5 w-5 text-primary flex-shrink-0 mt-0.5" />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <p className="font-bold">{formatDay(a.startAt)} • {formatTime(a.startAt)}</p>
-                            <StatusBadge domain="appointment" status={a.status} />
-                          </div>
-                          <p className="text-sm font-semibold text-heading mt-0.5">{cat?.name || "Rendez-vous"}</p>
-                          <p className="text-sm text-muted-foreground">
-                            Durée : {durationLabel(Math.round((a.endAt - a.startAt) / 60000))}
-                            {cat ? ` • ${formatPrice(cat.priceCents)}` : ""}
-                          </p>
-                        </div>
-                      </li>
-                    );
-                  }
-                  if (item.kind === "followup") {
-                    const f = item.followup;
-                    const meta = FOLLOWUP_META[f.kind] || FOLLOWUP_META.note;
-                    const Icon = { appel: Phone, email: Mail, message: MessageSquare, rencontre: Handshake, note: StickyNote }[f.kind as "note"] || StickyNote;
-                    return (
-                      <li key={`followup-${f.id}`} className="card-naturo flex items-start gap-3" data-testid={`timeline-followup-${f.id}`}>
-                        <Icon className="h-5 w-5 text-primary flex-shrink-0 mt-0.5" />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="font-bold">{formatDay(f.occurredAt)} • {meta.label}</p>
-                            <button
-                              onClick={async () => {
-                                if (!(await confirm({ title: "Supprimer cette entrée du journal ?", confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true }))) return;
-                                delFollowupMut.mutate(f.id);
-                              }}
-                              className="text-muted-foreground hover:text-destructive rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                              aria-label="Supprimer l'entrée du journal"
-                              data-testid={`button-delete-followup-${f.id}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                          <p className="text-sm text-foreground whitespace-pre-line mt-0.5">{f.content}</p>
-                        </div>
-                      </li>
-                    );
-                  }
-                  if (item.kind === "discussion") {
-                    const d = item.discussion;
-                    return (
-                      <Link
-                        key={`disc-${d.id}`}
-                        href={`/app/chat/${d.id}`}
-                        className="card-naturo flex items-start gap-3 hover:border-primary hover:bg-secondary/30 transition-colors"
-                        data-testid={`timeline-discussion-${d.id}`}
-                      >
-                        <Sparkles className="h-5 w-5 text-primary flex-shrink-0 mt-0.5" />
-                        <div className="min-w-0 flex-1">
-                          <p className="font-bold">{formatDay(d.updatedAt)}</p>
-                          <p className="text-sm font-semibold text-heading mt-0.5">Échange Naturobot — {d.title}</p>
-                        </div>
-                      </Link>
-                    );
-                  }
-                  const n = item.note;
-                  const noteTitle = n.motif || "Note de consultation";
-                  const noteBody = [n.anamnese, n.bilan, n.notesLibres].filter(Boolean).join(" ");
-                  const noteSummary = noteBody.length > 140 ? `${noteBody.slice(0, 140)}…` : noteBody;
-                  return (
-                    <Link
-                      key={`note-${n.id}`}
-                      href={`/app/notes/${n.appointmentId}`}
-                      className="card-naturo flex items-start gap-3 hover:border-primary hover:bg-secondary/30 transition-colors"
-                      data-testid={`timeline-note-${n.id}`}
-                    >
-                      <FileText className="h-5 w-5 text-primary flex-shrink-0 mt-0.5" />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-bold">{formatDay(n.createdAt)}</p>
-                        <p className="text-sm font-semibold text-heading mt-0.5">{noteTitle}</p>
-                        {noteSummary && <p className="text-sm text-muted-foreground line-clamp-2">{noteSummary}</p>}
-                      </div>
-                    </Link>
-                  );
-                })}
-              </ul>
+            {(appts.isError || notes.isError || followups.isError) && (
+              <div className="mb-4"><LoadError what="toute la chronologie" error={appts.error ?? notes.error ?? followups.error}
+                onRetry={() => [appts, notes, followups].filter((q) => q.isError).forEach((q) => void q.refetch())} /></div>
+            )}
+            {!fullAccess && <p className="mb-4 text-sm text-muted-foreground">Vos notes de consultation sont conservées et réservées à l'abonnement : elles n'apparaissent pas ici.</p>}
+            {apptList.length + noteList.length + discussions.length + (followups.data?.length ?? 0) > 0 ? (
+              <ClientTimeline appts={apptList} notes={noteList} discussions={discussions} followups={followups.data ?? []} categories={categories}
+                onDeleteFollowup={async (fid) => {
+                  if (await confirm({ title: "Supprimer cette entrée du journal ?", confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true })) removeFollowup.mutate(fid);
+                }} />
+            ) : appts.isLoading ? <Loading variant="list" count={3} label="Chargement…" /> : !appts.isError && (
+              <EmptyState icon={Sparkles} title="Rien encore dans son suivi" description="Créez un premier rendez-vous pour commencer."
+                action={<Button asChild><Link href={withIntent("/app/agenda", { isNew: true, client: cid })} data-testid="button-timeline-new-appt"><CalendarPlus /> Nouveau rendez-vous</Link></Button>} />
             )}
           </TabsContent>
 
-          <TabsContent value="info">
-            <div className="card-naturo space-y-4">
-              {/* Lot 4 (action C5) — type Particulier / Entreprise pour la facturation B2B */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <Label>Type de client</Label>
-                  <Select
-                    value={(draft as any).clientType || "particulier"}
-                    onValueChange={(v) => setDraft({ ...draft, clientType: v } as any)}
-                  >
-                    <SelectTrigger data-testid="select-client-type"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="particulier">Particulier</SelectItem>
-                      <SelectItem value="entreprise">Entreprise ou professionnel</SelectItem>
-                      <SelectItem value="association">Association</SelectItem>
-                      <SelectItem value="public">Organisme public</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                {isProDraft && (
-                  <>
-                    <div><Label>Raison sociale</Label><Input value={(draft as any).companyName || ""} onChange={e => setDraft({ ...draft, companyName: e.target.value } as any)} data-testid="input-company-name" /></div>
-                    <div>
-                      <Label>SIREN ou SIRET</Label>
-                      <div className="flex gap-2">
-                        <Input value={(draft as any).companySiret || ""} onChange={e => setDraft({ ...draft, companySiret: e.target.value } as any)} data-testid="input-company-siret" />
-                        <CompanyLookup
-                          initialQuery={(draft as any).companySiret || (draft as any).companyName || ""}
-                          testid="button-client-lookup"
-                          onPick={(r) => setDraft({
-                            ...draft,
-                            companyName: r.name,
-                            companySiret: r.siret || r.siren,
-                            companyVatNumber: r.vatNumber || (draft as any).companyVatNumber,
-                            ...(fullAccess ? {
-                              address: r.address || draft.address,
-                              postalCode: r.postalCode || (draft as any).postalCode,
-                              city: r.city || (draft as any).city,
-                            } : {}),
-                          } as any)}
-                        />
-                      </div>
-                    </div>
-                    <div><Label>N° de TVA intracommunautaire</Label><Input value={(draft as any).companyVatNumber || ""} onChange={e => setDraft({ ...draft, companyVatNumber: e.target.value } as any)} data-testid="input-company-vat" /></div>
-                    {(draft as any).clientType === "public" && (
-                      <p className="sm:col-span-2 text-xs text-amber-700 self-end">Organisme public : ses factures se déposent sur Chorus Pro.</p>
-                    )}
-                  </>
+          <TabsContent value="info" className="space-y-4">
+            <ClientInfoForm form={clientForm(client, edits)} optedOutAt={client.emailOptOutAt ?? null} fullAccess={fullAccess} onChange={(e) => setEdits((now) => ({ ...now, ...e }))} />
+            <section className="card-naturo">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+                <h2>Discussions avec Naturobot</h2>
+                {fullAccess && <Button size="sm" variant="outline" className="tactile:h-11" onClick={() => ask.mutate()} disabled={ask.isPending} data-testid="button-ask-assistant"><Sparkles /> Demander à Naturobot</Button>}
+              </div>
+              {!fullAccess ? <p className="text-sm text-muted-foreground">Vos échanges sont conservés et réservés à l'abonnement.</p>
+                : allDiscussions.isError ? <LoadError card={false} what="ces discussions" error={allDiscussions.error} onRetry={allDiscussions.refetch} />
+                : discussions.length === 0 ? <p className="text-sm text-muted-foreground">Aucune discussion pour cette cliente.</p>
+                : (
+                  <ul className="divide-y">
+                    {discussions.map((d) => (
+                      <li key={d.id}>
+                        <Link href={`/app/chat/${d.id}`} className={ROW} data-testid={`client-discussion-${d.id}`}>
+                          <span className="min-w-0 truncate font-semibold">{d.title}</span>
+                          <span className="shrink-0 text-sm text-muted-foreground">{new Date(d.updatedAt).toLocaleDateString("fr-FR")}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
                 )}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div><Label>Prénom</Label><Input value={draft.firstName || ""} onChange={e => setDraft({ ...draft, firstName: e.target.value })} data-testid="input-firstName" /></div>
-                <div><Label>Nom</Label><Input value={draft.lastName || ""} onChange={e => setDraft({ ...draft, lastName: e.target.value })} data-testid="input-lastName" /></div>
-                <div>
-                  <Label>Email</Label><Input type="email" value={draft.email || ""} onChange={e => setDraft({ ...draft, email: e.target.value })} data-testid="input-email" />
-                  {/* Lot 2b — désinscription des messages groupés (lien de l'email ou demande orale). */}
-                  <label className="flex items-center gap-2 mt-2 text-xs text-muted-foreground cursor-pointer">
-                    <Checkbox
-                      checked={!!(client as any).emailOptOutAt}
-                      onCheckedChange={(v) => optOutMut.mutate(!!v)}
-                      data-testid="checkbox-email-opt-out"
-                    />
-                    {(client as any).emailOptOutAt
-                      ? `Désinscrite des messages groupés depuis le ${new Date((client as any).emailOptOutAt).toLocaleDateString("fr-FR")}`
-                      : "Ne pas inclure dans les messages groupés"}
-                  </label>
-                </div>
-                <div><Label>Téléphone</Label><Input value={draft.phone || ""} onChange={e => setDraft({ ...draft, phone: e.target.value })} data-testid="input-phone" /></div>
-                {fullAccess && (
-                  <>
-                    <div><Label>Date de naissance</Label><Input type="date" value={draft.dateOfBirth || ""} onChange={e => setDraft({ ...draft, dateOfBirth: e.target.value })} data-testid="input-dob" /></div>
-                    <div><Label>Adresse</Label><Input value={draft.address || ""} onChange={e => setDraft({ ...draft, address: e.target.value })} data-testid="input-address" /></div>
-                    {/* Lot 5 (QC Facture) — repris automatiquement sur les factures */}
-                    <div><Label>Code postal</Label><Input value={(draft as any).postalCode || ""} onChange={e => setDraft({ ...draft, postalCode: e.target.value } as any)} data-testid="input-postal-code" /></div>
-                    <div><Label>Ville</Label><Input value={(draft as any).city || ""} onChange={e => setDraft({ ...draft, city: e.target.value } as any)} data-testid="input-city" /></div>
-                  </>
-                )}
-              </div>
-              {fullAccess ? (
-                <>
-                  {/* Lot 4 (action P10) — morphologie : IMC + poids idéal (Creff) calculés en direct */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div><Label>Taille (cm)</Label><Input type="number" min={0} max={300} value={(draft as any).heightCm ?? ""} onChange={e => setDraft({ ...draft, heightCm: e.target.value ? Number(e.target.value) : null } as any)} data-testid="input-height" /></div>
-                    <div><Label>Poids (kg)</Label><Input type="number" min={0} max={500} value={(draft as any).weightKg ?? ""} onChange={e => setDraft({ ...draft, weightKg: e.target.value ? Number(e.target.value) : null } as any)} data-testid="input-weight" /></div>
-                  </div>
-                  {(() => {
-                    const imc = computeImc(Number((draft as any).heightCm) || 0, Number((draft as any).weightKg) || 0);
-                    const age = ageFromDateOfBirth(draft.dateOfBirth);
-                    const pi = age != null ? poidsIdealCreff(Number((draft as any).heightCm) || 0, age) : null;
-                    if (imc == null && pi == null) return null;
-                    return (
-                      <div className="rounded-xl bg-secondary p-3 text-sm flex flex-wrap gap-x-6 gap-y-1" data-testid="text-morphologie">
-                        {imc != null && <span><strong>IMC :</strong> {imc.toLocaleString("fr-FR")} — {imcLabel(imc)}</span>}
-                        {pi != null && <span><strong>Poids idéal (Creff) :</strong> ≈ {pi.toLocaleString("fr-FR")} kg</span>}
-                        {pi == null && imc != null && !age && <span className="text-muted-foreground text-xs">Renseignez la date de naissance pour le poids idéal (formule de Creff).</span>}
-                      </div>
-                    );
-                  })()}
-                  <div><Label>Allergies</Label><Textarea rows={2} value={draft.allergies || ""} onChange={e => setDraft({ ...draft, allergies: e.target.value })} data-testid="input-allergies" /></div>
-                  <div><Label>Antécédents</Label><Textarea rows={3} value={draft.antecedents || ""} onChange={e => setDraft({ ...draft, antecedents: e.target.value })} data-testid="input-antecedents" /></div>
-                  <div className="space-y-2">
-                    <Label htmlFor="input-treatments">Traitements en cours</Label>
-                    <Textarea id="input-treatments" rows={3} value={(draft as any).currentTreatments || ""}
-                      onChange={e => setDraft({ ...draft, currentTreatments: e.target.value } as any)}
-                      placeholder="Un médicament par ligne, avec la posologie si besoin" data-testid="input-treatments" />
-                    <MedicationSearch onPick={(nom) => setDraft((d: any) => ({ ...d, currentTreatments: [String(d.currentTreatments || "").trim(), nom].filter(Boolean).join("\n") }))} />
-                  </div>
-                  <div><Label>Hygiène de vie</Label><Textarea rows={3} value={draft.lifestyleNotes || ""} onChange={e => setDraft({ ...draft, lifestyleNotes: e.target.value })} data-testid="input-lifestyle" /></div>
-                  <div><Label>Pense-bête (privé)</Label><Textarea rows={2} value={draft.penseBete || ""} onChange={e => setDraft({ ...draft, penseBete: e.target.value })} data-testid="input-pensebete" /></div>
-                </>
-              ) : (
-                // Lot 1 (décisions 5-6) — état bloqué explicite à la place des champs
-                // santé (naissance, adresse, allergies, antécédents…), plutôt que des
-                // champs vides qui perdraient la saisie à l'enregistrement.
-                <FeatureGateInline
-                  title="Dossier de santé — abonnement Naturo Pro"
-                  description="Date de naissance, adresse, allergies, antécédents, hygiène de vie et pense-bête font partie de l'abonnement. Vos coordonnées client restent gratuites."
-                  source="fiche-client-sante"
-                />
-              )}
-              <Button onClick={() => saveMut.mutate()} disabled={saveMut.isPending} data-testid="button-save-client">
-                <Save /> {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
-              </Button>
-            </div>
-
-            <div className="card-naturo mt-4">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="font-bold text-heading">Discussions avec l'assistant</h2>
-                <Button size="sm" onClick={() => askMut.mutate()} disabled={askMut.isPending} data-testid="button-ask-assistant">
-                  <Sparkles /> Demander à l'assistant
-                </Button>
-              </div>
-              {clientDiscussions.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Aucune discussion pour cette cliente.</p>
-              ) : (
-                <ul className="divide-y divide-border">
-                  {clientDiscussions.map((d) => (
-                    <li key={d.id}>
-                      <Link href={`/app/chat/${d.id}`} className="flex items-center justify-between py-2 hover:text-primary" data-testid={`client-discussion-${d.id}`}>
-                        <span className="text-sm font-medium truncate">{d.title}</span>
-                        <span className="text-xs text-muted-foreground shrink-0">{new Date(d.updatedAt).toLocaleDateString("fr-FR")}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            </section>
           </TabsContent>
 
           <TabsContent value="history">
-            {fullAccess && (
-              <div className="flex justify-end mb-3">
-                <Button variant="outline" size="sm" onClick={() => setImporting(true)} data-testid="button-import-notes">
-                  <Sparkles /> Importer d'anciennes notes
-                </Button>
-              </div>
-            )}
-            <NotesImportDialog clientId={cid} open={importing} onClose={() => setImporting(false)} />
-            {notes.length === 0 ? (
-              <EmptyState
-                icon={FileText}
-                title="Aucune note pour ce client"
-                description="Les notes des consultations apparaîtront ici."
-              />
-            ) : (
-              <div className="space-y-3">
-                {notes.map(n => (
-                  <Link key={n.id} href={`/app/notes/${n.appointmentId}`} className="card-naturo block hover:border-primary hover:bg-secondary/30 transition-colors" data-testid={`note-${n.id}`}>
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="font-bold">{formatDay(n.createdAt)}</p>
-                        {n.motif && <p className="text-sm text-muted-foreground mt-1">Motif : {n.motif}</p>}
-                      </div>
-                      <FileText className="h-5 w-5 text-primary flex-shrink-0" />
-                    </div>
-                  </Link>
-                ))}
-              </div>
+            {!fullAccess ? <LockedSection what="Vos notes de consultation sont conservées" source="fiche-notes" /> : (
+              <>
+                <div className="mb-3 flex sm:justify-end">
+                  <Button variant="outline" className="w-full sm:w-auto tactile:h-11" onClick={() => setImporting(true)} data-testid="button-import-notes"><Sparkles /> Importer d'anciennes notes</Button>
+                </div>
+                <NotesImportDialog clientId={cid} open={importing} onClose={() => setImporting(false)} />
+                <TabList query={notes} what="ses notes" empty={<EmptyState icon={FileText} title="Aucune note pour cette cliente" description="Une note s'écrit depuis un rendez-vous. Vous pouvez aussi reprendre vos anciennes notes." />}>
+                  <ul className="card-naturo divide-y py-1">
+                    {[...noteList].sort((a, b) => noteDate(b, apptList) - noteDate(a, apptList)).map((n) => (
+                      <li key={n.id}>
+                        <Link href={noteHref(n, apptList)} className={ROW} data-testid={`note-${n.id}`}>
+                          <span className="min-w-0">
+                            <span className="block font-bold">{formatDay(noteDate(n, apptList))}</span>
+                            <span className="line-clamp-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{n.motif || "Motif non renseigné"}</span>
+                          </span>
+                          <ArrowRight className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </TabList>
+              </>
             )}
           </TabsContent>
 
           <TabsContent value="appts">
-            {appts.length === 0 ? (
-              <EmptyState
-                icon={Calendar}
-                title="Aucun rendez-vous"
-              />
-            ) : (
-              <ul className="space-y-3">
-                {appts.map(a => (
-                  <li key={a.id} className="card-naturo flex items-center justify-between" data-testid={`appt-${a.id}`}>
-                    <div>
-                      <p className="font-bold">{formatDay(a.startAt)} • {formatTime(a.startAt)}</p>
-                      <p className="text-sm text-muted-foreground">Durée : {durationLabel(Math.round((a.endAt - a.startAt) / 60000))} • Statut : {a.status}</p>
-                    </div>
-                    <Link href={`/app/notes/${a.id}`} className="text-sm font-bold text-primary hover:underline">Note →</Link>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <TabList query={appts} what="ses rendez-vous" empty={
+              <EmptyState icon={Calendar} title="Aucun rendez-vous"
+                action={<Button asChild><Link href={withIntent("/app/agenda", { isNew: true, client: cid })}><CalendarPlus /> Nouveau rendez-vous</Link></Button>} />
+            }>
+              <ClientAppointments appts={apptList} categories={categories} withNotes={fullAccess} />
+            </TabList>
           </TabsContent>
 
-          {/* Lot 4 (action C4) — vue consolidée des anamnèses de ce client (données du module Anamnèses) */}
           <TabsContent value="anamneses">
-            {anamneses.length === 0 ? (
-              <EmptyState
-                icon={ClipboardList}
-                title="Aucune anamnèse pour ce client"
-                description="Envoyez un questionnaire depuis le module Anamnèses en l'associant à cette fiche."
-                action={
-                  <Button asChild size="sm" data-testid="button-go-anamnese"><Link href="/app/anamnese">
-                      <ClipboardList /> Ouvrir les anamnèses
-                    </Link></Button>
-                }
-              />
-            ) : (
-              <ul className="space-y-3">
-                {anamneses.map((a) => (
-                  <li key={a.id} className="card-naturo flex items-center justify-between gap-3" data-testid={`client-anamnese-${a.id}`}>
-                    <div>
-                      <p className="font-bold">{a.submittedAt ? `Soumise le ${formatDay(a.submittedAt)}` : "En attente de réponse"}</p>
-                      <p className="text-sm text-muted-foreground">Lien créé le {formatDay(a.createdAt)}</p>
-                      {/* Lot 3a — bilan noté : score figé à la soumission. */}
-                      {(a as any).score != null && (
-                        <p className="text-sm font-semibold text-heading" data-testid={`text-bilan-score-${a.id}`}>
-                          Score {(a as any).score}/100{(a as any).scoreLabel ? ` · ${(a as any).scoreLabel}` : ""}
-                        </p>
-                      )}
-                    </div>
-                    {a.submittedAt
-                      ? <Badge className="bg-accent/30 text-primary border-0 text-xs"><Check className="h-3 w-3 mr-1" />Reçue</Badge>
-                      : <Badge variant="secondary" className="text-xs">En attente</Badge>}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {anamneses.length > 0 && (
-              <p className="text-xs text-muted-foreground mt-3">
-                Le détail des réponses se consulte dans <Link href="/app/anamnese" className="underline text-primary">Anamnèses</Link>.
-              </p>
+            {!fullAccess ? <LockedSection what="Les anamnèses reçues sont conservées" source="fiche-anamneses" /> : (
+              <TabWithAction action={<Button asChild variant="outline" className="w-full sm:w-auto tactile:h-11"><Link href={withIntent("/app/anamnese", { isNew: true, client: cid })} data-testid="button-go-anamnese"><ClipboardList /> Envoyer une anamnèse</Link></Button>}>
+                <TabList query={anamneses} what="ses anamnèses" empty={<EmptyState icon={ClipboardList} title="Aucune anamnèse pour cette cliente" description="Envoyez-lui un questionnaire : ses réponses arriveront ici." />}>
+                  <ul className="card-naturo divide-y py-1">
+                    {anamneses.data?.map((a) => (
+                      <li key={a.id} data-testid={`client-anamnese-${a.id}`}>
+                        <Link href={withIntent("/app/anamnese", { id: a.id })} className={ROW}>
+                          <span className="min-w-0">
+                            <span className="block font-bold">{a.submittedAt ? `Reçue le ${formatDay(a.submittedAt)}` : "En attente de réponse"}</span>
+                            <span className="block text-sm text-muted-foreground">Lien créé le {formatDay(a.createdAt)}</span>
+                            {a.score != null && <span className="block text-sm font-semibold text-heading" data-testid={`text-bilan-score-${a.id}`}>Score {a.score}/100{a.scoreLabel ? `, ${a.scoreLabel}` : ""}</span>}
+                          </span>
+                          <StatusBadge domain="questionnaire" status={a.submittedAt ? "received" : "pending"} label={a.submittedAt ? "Reçue" : undefined} />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </TabList>
+              </TabWithAction>
             )}
           </TabsContent>
 
-          {/* Lot 4 (action C4) — vue consolidée des programmes de ce client */}
           <TabsContent value="programmes">
-            {programmes.length === 0 ? (
-              <EmptyState
-                icon={FileText}
-                title="Aucun programme pour ce client"
-                description="Créez un programme d'hygiène de vie depuis le module Programmes, ou générez-en un depuis une anamnèse reçue."
-                action={
-                  <Button asChild size="sm" data-testid="button-go-programmes"><Link href="/app/programmes">
-                      <FileText /> Ouvrir les programmes
-                    </Link></Button>
-                }
-              />
-            ) : (
-              <ul className="space-y-3">
-                {programmes.map((p) => (
-                  <li key={p.id} className="card-naturo" data-testid={`client-programme-${p.id}`}>
-                    <Link href="/app/programmes" className="flex items-center justify-between gap-3 hover:text-primary">
-                      <div className="min-w-0">
-                        <p className="font-bold truncate">{p.title}</p>
-                        <p className="text-sm text-muted-foreground">Mis à jour le {formatDay(p.updatedAt)}</p>
-                      </div>
-                      {p.status === "sent"
-                        ? <Badge className="bg-accent/30 text-primary border-0 text-xs">Envoyé</Badge>
-                        : <Badge variant="secondary" className="text-xs">Brouillon</Badge>}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+            {!fullAccess ? <LockedSection what="Ses programmes sont conservés" source="fiche-programmes" /> : (
+              <TabWithAction action={<Button asChild variant="outline" className="w-full sm:w-auto tactile:h-11"><Link href={withIntent("/app/programmes", { isNew: true, client: cid })} data-testid="button-go-programmes"><Plus /> Créer un programme</Link></Button>}>
+                <TabList query={programmes} what="ses programmes" empty={<EmptyState icon={FileText} title="Aucun programme pour cette cliente" description="Créez-le ici, ou générez-le depuis une anamnèse reçue." />}>
+                  <ul className="card-naturo divide-y py-1">
+                    {programmes.data?.map((p) => (
+                      <li key={p.id} data-testid={`client-programme-${p.id}`}>
+                        <Link href={withIntent("/app/programmes", { id: p.id })} className={ROW}>
+                          <span className="min-w-0">
+                            <span className="line-clamp-2 font-bold [overflow-wrap:anywhere]">{p.title}</span>
+                            <span className="block text-sm text-muted-foreground">Mis à jour le {formatDay(p.updatedAt)}</span>
+                          </span>
+                          <StatusBadge domain="program" status={p.status} />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </TabList>
+              </TabWithAction>
             )}
           </TabsContent>
 
-          {/* Lot 5 (QC Forfait, vue 360°) — forfaits en cours du client */}
           <TabsContent value="forfaits">
-            {forfaits.length === 0 ? (
-              <EmptyState
-                icon={FileText}
-                title="Aucun forfait pour ce client"
-                description="Créez un carnet de séances prépayées depuis le module Forfaits."
-                action={
-                  <Button asChild size="sm" data-testid="button-go-forfaits"><Link href="/app/forfaits">
-                      Ouvrir les forfaits
-                    </Link></Button>
-                }
-              />
-            ) : (
-              <ul className="space-y-3">
-                {forfaits.map((p) => {
-                  const epuise = p.usedSessions >= p.totalSessions;
-                  return (
-                    <li key={p.id} className="card-naturo" data-testid={`client-forfait-${p.id}`}>
-                      <Link href="/app/forfaits" className="flex items-center justify-between gap-3 hover:text-primary">
-                        <div className="min-w-0">
-                          <p className="font-bold truncate">{p.name}</p>
-                          <p className="text-sm text-muted-foreground">{p.usedSessions} / {p.totalSessions} séances utilisées</p>
-                        </div>
-                        {epuise
-                          ? <Badge className="bg-red-100 text-red-700 border-0 text-xs">Épuisé</Badge>
-                          : <Badge className="bg-accent/30 text-primary border-0 text-xs">En cours</Badge>}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
+            {!fullAccess ? <LockedSection what="Ses forfaits sont conservés" source="fiche-forfaits" /> : (
+              <TabWithAction action={<Button asChild variant="outline" className="w-full sm:w-auto tactile:h-11"><Link href={withIntent("/app/forfaits", { isNew: true, client: cid })} data-testid="button-go-forfaits"><Ticket /> Créer un forfait</Link></Button>}>
+                <TabList query={forfaits} what="ses forfaits" empty={<EmptyState icon={Ticket} title="Aucun forfait pour cette cliente" description="Un forfait compte les séances payées d'avance." />}>
+                  <ul className="card-naturo divide-y py-1">
+                    {forfaits.data?.map((p) => (
+                      <li key={p.id} data-testid={`client-forfait-${p.id}`}>
+                        <Link href={withIntent("/app/forfaits", { id: p.id })} className={ROW}>
+                          <span className="min-w-0">
+                            <span className="line-clamp-2 font-bold [overflow-wrap:anywhere]">{p.name}</span>
+                            <span className="block text-sm text-muted-foreground">{p.usedSessions} / {p.totalSessions} séances utilisées</span>
+                          </span>
+                          <StatusBadge domain="availability" status={p.usedSessions >= p.totalSessions ? "inactive" : "active"} label={p.usedSessions >= p.totalSessions ? "Épuisé" : "En cours"} />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </TabList>
+              </TabWithAction>
             )}
           </TabsContent>
 
           <TabsContent value="documents">
-            <HelpNote title="Documents client" defaultOpen={false}>
-              <p>
-                Stockez ici les <strong>analyses, bilans, ordonnances ou tout fichier</strong> lié à ce client.
-                Les fichiers sont conservés dans votre base de données, accessibles uniquement depuis votre compte.
-              </p>
-              <ul>
-                <li><strong>Taille maximale :</strong> 5 Mo par fichier.</li>
-                <li><strong>Télécharger :</strong> cliquez sur le bouton flèche à droite de chaque fichier.</li>
-                <li><strong>Supprimer :</strong> cliquez sur la corbeille (irréversible).</li>
-              </ul>
-            </HelpNote>
-
-            <div className="space-y-3">
-              {/* Bouton d'upload */}
-              <div className="card-naturo flex items-center justify-between">
-                <p className="text-sm text-muted-foreground">
-                  {documents.length === 0 ? "Aucun document joint pour l'instant." : `${documents.length} document${documents.length > 1 ? "s" : ""} joint${documents.length > 1 ? "s" : ""}.`}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    className="hidden"
-                    onChange={handleFileSelect}
-                    data-testid="input-file-upload"
-                    accept="*/*"
-                  />
-                  {/* Lot 4 (action C8) — import de questionnaire externe, taggé distinctement */}
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => { uploadKindRef.current = "formulaire_externe"; fileInputRef.current?.click(); }}
-                    disabled={uploading}
-
-                    title="Rattacher un questionnaire rempli ailleurs (PDF, export Google Forms…)"
-                    data-testid="button-upload-external-form"
-                  >
-                    <ClipboardList /> Formulaire externe
-                  </Button>
-                  <Button
-                    type="button"
-                    onClick={() => { uploadKindRef.current = null; fileInputRef.current?.click(); }}
-                    disabled={uploading}
-
-                    data-testid="button-upload-document"
-                  >
-                    <Upload />
-                    {uploading ? "Envoi en cours…" : "Ajouter un fichier"}
-                  </Button>
-                </div>
-              </div>
-
-              {/* Liste des documents */}
-              {documents.map(doc => (
-                <div
-                  key={doc.id}
-                  className="card-naturo flex items-center justify-between gap-3"
-                  data-testid={`document-${doc.id}`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <File className="h-5 w-5 text-primary flex-shrink-0" />
-                    <div className="min-w-0">
-                      <p className="font-semibold truncate flex items-center gap-2" data-testid={`text-doc-name-${doc.id}`}>
-                        {doc.filename}
-                        {doc.kind === "formulaire_externe" && (
-                          <Badge className="bg-violet-100 text-violet-700 border-0 text-xs shrink-0">Formulaire externe</Badge>
-                        )}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatFileSize(doc.sizeBytes)} · {new Date(doc.createdAt).toLocaleDateString("fr-FR")}
-                      </p>
-                      <label className="flex items-center gap-2 mt-1 text-xs text-muted-foreground cursor-pointer">
-                        <Checkbox
-                          checked={!!doc.sharedWithClient}
-                          onCheckedChange={(v) => shareDocMut.mutate({ id: doc.id, shared: !!v })}
-                          data-testid={`checkbox-share-document-${doc.id}`}
-                        />
-                        Visible dans l'espace de la cliente
-                      </label>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <a
-                      href={`/api/documents/${doc.id}/download`}
-                      download={doc.filename}
-                      className="inline-flex items-center justify-center h-10 w-10 rounded-md border border-input bg-background hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                      data-testid={`button-download-document-${doc.id}`}
-                      title="Télécharger"
-                      aria-label="Télécharger le document"
-                    >
-                      <Download className="h-4 w-4" />
-                    </a>
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      className="h-10 w-10 text-destructive border-destructive/30 hover:bg-destructive/10"
-                      onClick={async () => {
-                        if (!(await confirm({ title: "Supprimer ce document ?", description: `Le fichier « ${doc.filename} » sera supprimé définitivement.`, confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true }))) return;
-                        delDocMut.mutate(doc.id);
-                      }}
-                      data-testid={`button-delete-document-${doc.id}`}
-                      title="Supprimer"
-                      aria-label="Supprimer le document"
-                    >
-                      <Trash2 />
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
+            {!fullAccess ? <LockedSection what="Ses documents sont conservés" source="fiche-documents" />
+              : documents.isError && !documents.data ? <LoadError what="ses documents" error={documents.error} onRetry={documents.refetch} />
+              : documents.isLoading ? <Loading variant="list" count={3} label="Chargement…" />
+              : <ClientDocuments clientId={cid} documents={docs} />}
           </TabsContent>
         </Tabs>
       </div>
+      <SaveBar dirty={dirty} saving={save.isPending} onSave={() => save.mutate(edits)} onDiscard={() => setEdits({})} />
     </AppLayout>
   );
 }
+
+const TabWithAction = ({ action, children }: { action: ReactNode; children: ReactNode }) => (
+  <>
+    <div className="mb-3 flex sm:justify-end">{action}</div>
+    {children}
+  </>
+);

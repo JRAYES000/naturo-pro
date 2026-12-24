@@ -55,14 +55,16 @@ export function clientChanges(client: Client, edits: ClientEdits, fullAccess: bo
 
 type Appt = Pick<Appointment, "id" | "startAt" | "status">;
 /** Ni annulé, ni bloqué, ni en attente de réponse : le même tri que la liste des clientes (storage.ts). */
-const isReal = (a: Appt) => !["cancelled", "blocked", "pending"].includes(a.status);
+const isReal = (a: Appt) => !["cancelled", "blocked", "pending"].includes(a.status ?? "");
 const cabinetDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: CABINET_TZ });
 
-export function appointmentSummary<T extends Appt>(appts: T[], now = Date.now()): { last: T | null; next: T | null; count: number } {
+export function appointmentSummary<T extends Appt>(appts: T[], now = Date.now()): { last: T | null; next: T | null; pending: T | null; count: number } {
   const real = appts.filter(isReal).sort((a, b) => a.startAt - b.startAt);
   return {
     last: real.filter((a) => a.startAt <= now).at(-1) ?? null,
     next: real.find((a) => a.startAt > now) ?? null,
+    // Demandée en ligne et pas encore acceptée : à signaler, jamais à présenter comme acquise.
+    pending: appts.filter((a) => a.status === "pending" && a.startAt > now).sort((a, b) => a.startAt - b.startAt)[0] ?? null,
     count: real.length,
   };
 }
@@ -84,7 +86,7 @@ export function noteAppointment<T extends Appt>(appts: T[], now = Date.now()): T
 export const canHaveNote = (a: Appt) => isReal(a);
 
 /** Date d'une note : celle de la consultation, pas celle de la saisie. */
-export function noteDate(note: { appointmentId: number; createdAt: number }, appts: Array<Pick<Appt, "id" | "startAt">>): number {
+export function noteDate(note: { appointmentId: number | null; createdAt: number }, appts: Array<Pick<Appt, "id" | "startAt">>): number {
   return appts.find((a) => a.id === note.appointmentId)?.startAt ?? note.createdAt;
 }
 
