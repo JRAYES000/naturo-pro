@@ -26,6 +26,11 @@ export function titleCase(s: string): string {
   return trimmed.replace(/[^\s'-]+/g, (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
 }
 
+/** Destinataire d'un devis, d'une facture ou d'un avoir : la société, sinon le prénom et le nom. */
+export const invoiceClientName = (
+  i: { clientCompanyName?: string | null; clientFirstName?: string | null; clientLastName?: string | null },
+): string => i.clientCompanyName || `${i.clientFirstName || ""} ${i.clientLastName || ""}`.trim();
+
 /** « à Lyon », « au Mans », « aux Sables-d'Olonne », « à La Rochelle ». Casse normalisée comme `titleCase`. */
 export function atCity(city: string): string {
   const name = titleCase(city);

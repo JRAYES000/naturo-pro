@@ -13,6 +13,7 @@ import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { zodMessage } from "../zod-message";
 import { zonedCivilDays, zonedDateKey, zonedTimeKey, zonedTimeToUtc } from "../timezone";
+import { minutesOf } from "@shared/zoned-time";
 import { isSlotBlocked } from "./helpers/booking-slots";
 
 interface WeeklySlot { dayOfWeek: number; startTime: string; endTime: string }
@@ -40,8 +41,6 @@ export function validateWeeklySlots(slots: WeeklySlot[]): string | null {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 type Period = { startDate: string; endDate: string; startTime?: string | null; endTime?: string | null; weekdays?: string | null };
-
-const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 
 /** Rendez-vous à venir déjà pris sur une période qu'on bloque : rien ne les annule, il faut prévenir les clientes. */
 export async function rendezVousSurPeriode(userId: number, period: Period, now = Date.now()): Promise<{ count: number; firstId: number | null }> {

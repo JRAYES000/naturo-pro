@@ -65,6 +65,12 @@ export function zonedDateKey(ms: number, tz: string = CABINET_TZ): string {
   return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
 }
 
+/** « 09:30 » → 570, en minutes depuis minuit. */
+export function minutesOf(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + (m || 0);
+}
+
 /** Heure locale "HH:MM" (remplace les new Date(x).getHours(), qui suivaient le fuseau du process). */
 export function zonedTimeKey(ms: number, tz: string = CABINET_TZ): string {
   const p = zonedParts(ms, tz);

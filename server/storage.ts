@@ -51,7 +51,7 @@ import { buildInvoiceNumber, invoiceNumberPrefix, getYearFromMs } from "./invoic
 import { isProvisionalNumber } from "./einvoicing/document";
 import { creditedByInvoice } from "@shared/invoice-amounts";
 import { maybeSamePerson } from "@shared/same-person";
-import { noteHasContent } from "./routes/helpers/notes";
+import { noteHasContent } from "@shared/consultation-note";
 import { openUserKeys, sealUserKeys, isSealed, USER_KEY_FIELDS } from "./user-keys";
 import { CLIENT_HEALTH_FIELDS } from "@shared/plan-access";
 
@@ -78,11 +78,10 @@ function parseSpecialties(raw: string | null | undefined): string[] {
 
 // ── Chantier C — types de projection pour les hot paths de storage.ts ──────────
 // listAppointments alimente GET /api/appointments (Agenda + Dashboard), GET
-// /api/stats/overview et GET /api/public/:slug/availability (tunnel public de
-// réservation, sans auth). Champs vérifiés par grep exhaustif de tous les
-// consommateurs serveur (stats.ts, reminders.ts, public.ts, appointments.ts) et
-// frontend (Agenda.tsx, Dashboard.tsx, ClientDetail.tsx, ConsultationNote.tsx,
-// Settings.tsx). Ne PAS ajouter de champ ici sans vérifier ses consommateurs.
+// /api/stats/overview, le récapitulatif du jour et la relance. La réservation publique passe par
+// listOverlapping. Champs vérifiés par grep exhaustif de tous les consommateurs serveur (stats.ts,
+// reminders.ts, appointments.ts) et frontend (Agenda.tsx, Dashboard.tsx, ClientDetail.tsx,
+// ConsultationNote.tsx, Settings.tsx). Ne PAS ajouter de champ ici sans vérifier ses consommateurs.
 export type AppointmentListRow = Pick<Appointment,
   | "id" | "userId" | "clientId" | "categoryId"
   | "startAt" | "endAt" | "status"
@@ -204,12 +203,6 @@ export async function sealPlainUserKeys(): Promise<number> {
 
 // ── Dual-driver write helpers ─────────────────────────────────────────────────
 
-/**
- * Perform an INSERT and return the inserted row.
- *
- * SQLite: uses .returning() (single round-trip).
- * MySQL : inserts then re-selects by auto-generated id.
- */
 /** Colonnes d'un document sans son contenu, qui pèse plusieurs mégaoctets. */
 const DOCUMENT_META = {
   id: clientDocuments.id,
@@ -223,6 +216,12 @@ const DOCUMENT_META = {
   createdAt: clientDocuments.createdAt,
 };
 
+/**
+ * Perform an INSERT and return the inserted row.
+ *
+ * SQLite: uses .returning() (single round-trip).
+ * MySQL : inserts then re-selects by auto-generated id.
+ */
 async function dbInsertReturning<T extends { id: number }>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   table: any,
@@ -399,11 +398,31 @@ export function affectedRows(result: any): number {
   return Number(result?.changes ?? result?.[0]?.affectedRows ?? 0);
 }
 
-/** Compte d'une praticienne sans ses images : les tâches planifiées le relisent tous les quarts d'heure. */
-const cronUserColumns = () => {
+/** Compte sans sa photo ni son logo, qui pèsent plusieurs centaines de Ko : assez partout où rien ne les affiche. */
+export type LightUser = Omit<User, "photoUrl" | "billingLogoBase64">;
+const lightUserColumns = () => {
   const { photoUrl: _photo, billingLogoBase64: _logo, ...columns } = getTableColumns(users);
   return columns;
 };
+
+/** Ce que l'import Google compare avant d'écrire, événement compris. */
+const GOOGLE_LINK_COLUMNS = {
+  id: appointments.id,
+  googleEventId: appointments.googleEventId,
+  userId: appointments.userId,
+  clientId: appointments.clientId,
+  clientFirstName: appointments.clientFirstName,
+  source: appointments.source,
+  location: appointments.location,
+  notesBefore: appointments.notesBefore,
+  status: appointments.status,
+  startAt: appointments.startAt,
+  endAt: appointments.endAt,
+};
+export type GoogleLinkedAppointment = Pick<Appointment, keyof typeof GOOGLE_LINK_COLUMNS>;
+
+/** Page publique d'une praticienne : son compte, ses prestations, et le profil que lisent les moteurs. */
+export type PublicPage = { user: User; categories: AppointmentCategory[]; profile: SeoProfile };
 
 // ── Interface ─────────────────────────────────────────────────────────────────
 /** Ligne de la liste des comptes, côté administration. */
@@ -417,16 +436,18 @@ export interface IStorage {
   getUserById(id: number): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
   getUserBySlug(slug: string): Promise<User | undefined>;
+  getUserBySlugLight(slug: string): Promise<LightUser | undefined>;
   createUser(data: InsertUser & { createdAt: number }): Promise<User>;
   updateUser(id: number, patch: Partial<User>): Promise<User | undefined>;
   countUsers(): Promise<number>;
-  listUsersWithGoogleToken(): Promise<User[]>;
-  listUsersWithEmailConfig(): Promise<User[]>;
+  listUsersWithGoogleToken(): Promise<LightUser[]>;
+  listUsersWithEmailConfig(): Promise<LightUser[]>;
+  listUsersWithStripeKey(): Promise<LightUser[]>;
   recordEmailResult(userId: number, error: string | null): Promise<void>;
   listPublicProfilesForSeo(): Promise<SeoProfile[]>;
+  getPublicPage(slug: string): Promise<PublicPage | undefined>;
   getSeoProfileBySlug(slug: string): Promise<SeoProfile | undefined>;
   // Phase 3 Lot 4 — admin
-  listAllUsers(): Promise<User[]>;
   listUsersForAdmin(limit: number, offset: number): Promise<AdminUserRow[]>;
   countAppointmentsForUser(userId: number): Promise<number>;
   countClientsForUser(userId: number): Promise<number>;
@@ -475,8 +496,8 @@ export interface IStorage {
   listOverlapping(userId: number, from: number, to: number): Promise<BusyAppointment[]>;
   getAppointment(id: number): Promise<Appointment | undefined>;
   // Consommateur unique : server/routes/helpers/google-sync.ts (import Google Calendar).
-  // N'utilise que id/source/location/notesBefore/status sur le RDV existant.
-  getAppointmentByGoogleEventId(userId: number, googleEventId: string): Promise<Pick<Appointment, "id" | "userId" | "clientId" | "clientFirstName" | "source" | "location" | "notesBefore" | "status" | "startAt" | "endAt"> | undefined>;
+  getAppointmentByGoogleEventId(userId: number, googleEventId: string): Promise<GoogleLinkedAppointment | undefined>;
+  listAppointmentsByGoogleEventIds(userId: number, ids: string[]): Promise<GoogleLinkedAppointment[]>;
   // Consommateur unique : google-sync.ts (réconciliation suppression). N'utilise que id/googleEventId/source.
   listAppointmentsWithGoogleEventId(userId: number, from: number, to: number): Promise<Pick<Appointment, "id" | "googleEventId" | "source" | "status" | "endAt">[]>;
   listAppointmentsToSyncToGoogle(userId: number, now: number): Promise<Appointment[]>;
@@ -504,8 +525,7 @@ export interface IStorage {
   createNote(data: InsertNote & { createdAt: number; updatedAt: number }): Promise<ConsultationNote>;
   updateNote(id: number, patch: Partial<ConsultationNote>): Promise<ConsultationNote | undefined>;
 
-  // Phase 3 Lot 5 — GDPR : export + cascade delete
-  listNotesForUser(userId: number): Promise<ConsultationNote[]>;
+  // Phase 3 Lot 5 — GDPR : cascade delete
   deleteUserCascade(userId: number): Promise<void>;
 
   // Phase 3 — Reminders log
@@ -516,7 +536,6 @@ export interface IStorage {
 
   // Invoices
   listInvoices(userId: number, opts?: { status?: string; from?: number; to?: number; clientId?: number }): Promise<InvoiceSummary[]>;
-  listInvoicesFull(userId: number): Promise<Invoice[]>;
   listInvoiceNumbers(userId: number, prefix: string): Promise<string[]>;
   getInvoice(id: number): Promise<Invoice | undefined>;
   getInvoiceItems(invoiceId: number): Promise<InvoiceItem[]>;
@@ -632,7 +651,7 @@ export interface IStorage {
   listAnalyticsEventsByName(event: string, limit?: number): Promise<AnalyticsEvent[]>;
   deleteNaturobotFeedback(userId: number, match: { discussionId: number } | { messageId: number }): Promise<void>;
   // Lot 1 (action 11) — purge des comptes gratuits inactifs
-  listPurgeCandidates(cutoffMs: number): Promise<User[]>;
+  listPurgeCandidates(cutoffMs: number): Promise<LightUser[]>;
 }
 
 // ── Implementation ────────────────────────────────────────────────────────────
@@ -643,9 +662,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   /** Compte de la session, lu à chaque appel : sans la photo ni le logo, trop lourds pour cet usage. */
-  async getSessionUser(id: number): Promise<Omit<User, "photoUrl" | "billingLogoBase64"> | undefined> {
-    const { photoUrl, billingLogoBase64, ...columns } = getTableColumns(users) as Record<string, any>;
-    return userRow(db.select(columns).from(users).where(eq(users.id, id)));
+  async getSessionUser(id: number): Promise<LightUser | undefined> {
+    return userRow(db.select(lightUserColumns()).from(users).where(eq(users.id, id)));
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
@@ -655,8 +673,22 @@ export class DatabaseStorage implements IStorage {
   async getUserBySlug(slug: string): Promise<User | undefined> {
     const current = await userRow(db.select().from(users).where(eq(users.slug, slug)));
     if (current) return current;
+    const past = await this.pastSlugOwner(slug);
+    return past ? this.getUserById(past) : undefined;
+  }
+
+  /** Comme `getUserBySlug`, sans photo ni logo : pour un créneau ou un sous-domaine. */
+  async getUserBySlugLight(slug: string): Promise<LightUser | undefined> {
+    const current = await userRow(db.select(lightUserColumns()).from(users).where(eq(users.slug, slug)));
+    if (current) return current;
+    const past = await this.pastSlugOwner(slug);
+    return past ? this.getSessionUser(past) : undefined;
+  }
+
+  /** À qui appartenait cette ancienne adresse de page. */
+  private async pastSlugOwner(slug: string): Promise<number | undefined> {
     const [past] = await db.select({ userId: slugHistory.userId }).from(slugHistory).where(eq(slugHistory.slug, slug));
-    return past ? this.getUserById(past.userId) : undefined;
+    return past?.userId;
   }
 
   /** Garde l'ancienne adresse de page à sa propriétaire ; `next`, si elle la reprend, sort de l'historique. */
@@ -680,10 +712,6 @@ export class DatabaseStorage implements IStorage {
 
   async getUserByPasswordResetToken(token: string): Promise<User | undefined> {
     return userRow(db.select().from(users).where(eq(users.passwordResetToken, token)));
-  }
-
-  async listNotesForUser(userId: number): Promise<ConsultationNote[]> {
-    return await db.select().from(consultationNotes).where(eq(consultationNotes.userId, userId));
   }
 
   async deleteUserCascade(userId: number): Promise<void> {
@@ -756,9 +784,15 @@ export class DatabaseStorage implements IStorage {
     return rows[0]?.c ?? 0;
   }
 
-  async listUsersWithGoogleToken(): Promise<User[]> {
-    const rows = await userRows(db.select().from(users));
-    return rows.filter((u: any) => !!u.googleCalendarToken);
+  async listUsersWithGoogleToken(): Promise<LightUser[]> {
+    const rows = await userRows(db.select(lightUserColumns()).from(users).where(isNotNull(users.googleCalendarToken)));
+    return rows.filter((u) => !!u.googleCalendarToken);
+  }
+
+  /** Praticiennes qui encaissent avec leur propre compte Stripe, la dernière inscrite d'abord. */
+  async listUsersWithStripeKey(): Promise<LightUser[]> {
+    const rows = await userRows(db.select(lightUserColumns()).from(users).where(isNotNull(users.stripeSecretKey)).orderBy(desc(users.createdAt)));
+    return rows.filter((u) => !!u.stripeSecretKey);
   }
 
   // ── Base publique des médicaments (BDPM) ───────────────────────────────────
@@ -847,14 +881,14 @@ export class DatabaseStorage implements IStorage {
     return (after as any)?.referralRewardedAt === now;
   }
 
-  async listReferredUsers(userId: number): Promise<User[]> {
-    return userRows(db.select().from(users).where(eq(users.referredByUserId, userId)).orderBy(desc(users.createdAt)));
+  async listReferredUsers(userId: number): Promise<LightUser[]> {
+    return userRows(db.select(lightUserColumns()).from(users).where(eq(users.referredByUserId, userId)).orderBy(desc(users.createdAt)));
   }
 
   /** Lot 3b — praticiennes ayant activé les rappels SMS par leur compte Brevo. */
-  async listUsersWithSmsReminders(): Promise<User[]> {
-    const rows = await userRows(db.select(cronUserColumns()).from(users)
-      .where(and(eq(users.smsRemindersEnabled, true), isNotNull(users.brevoApiKey), isNotNull(users.brevoSmsSender))) as unknown as Promise<User[]>);
+  async listUsersWithSmsReminders(): Promise<LightUser[]> {
+    const rows = await userRows(db.select(lightUserColumns()).from(users)
+      .where(and(eq(users.smsRemindersEnabled, true), isNotNull(users.brevoApiKey), isNotNull(users.brevoSmsSender))));
     return rows.filter((u) => !!u.brevoApiKey && !!u.brevoSmsSender);
   }
 
@@ -867,9 +901,9 @@ export class DatabaseStorage implements IStorage {
     return rows.filter((a) => a.status === "confirmed" && !!(a.clientPhone || a.clientId) && !a.clientCancelledAt);
   }
 
-  async listUsersWithEmailConfig(): Promise<User[]> {
-    const rows = await userRows(db.select(cronUserColumns()).from(users)
-      .where(and(isNotNull(users.resendApiKey), isNotNull(users.emailFromAddress))) as unknown as Promise<User[]>);
+  async listUsersWithEmailConfig(): Promise<LightUser[]> {
+    const rows = await userRows(db.select(lightUserColumns()).from(users)
+      .where(and(isNotNull(users.resendApiKey), isNotNull(users.emailFromAddress))));
     return rows.filter((u) => !!u.resendApiKey && !!u.emailFromAddress);
   }
 
@@ -963,14 +997,15 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
-   * Profil SEO d'UN praticien, pour le rendu serveur de /p/:slug.
+   * Page publique d'UNE praticienne, pour le rendu serveur de /p/:slug, en une seule lecture du compte.
    * Renvoie undefined si le slug n'existe pas ou si la page est désactivée —
    * l'appelant répond alors 404 (A3), au lieu de servir le SPA en 200.
    */
-  async getSeoProfileBySlug(slug: string): Promise<SeoProfile | undefined> {
+  async getPublicPage(slug: string): Promise<PublicPage | undefined> {
     const u = await this.getUserBySlug(slug);
     if (!u || !u.publicPageEnabled) return undefined;
-    const services = (await this.listCategories(u.id))
+    const categories = await this.listCategories(u.id);
+    const services = categories
       .filter((c) => c.isActive)
       .map((c) => ({
         name: c.name,
@@ -978,7 +1013,7 @@ export class DatabaseStorage implements IStorage {
         priceCents: c.priceCents,
         description: c.description ?? null,
       }));
-    return {
+    const profile: SeoProfile = {
       slug: u.slug,
       name: u.name,
       city: u.city ?? null,
@@ -992,13 +1027,14 @@ export class DatabaseStorage implements IStorage {
       isDemo: Boolean(u.isDemo),
       services,
     };
+    return { user: u, categories, profile };
+  }
+
+  async getSeoProfileBySlug(slug: string): Promise<SeoProfile | undefined> {
+    return (await this.getPublicPage(slug))?.profile;
   }
 
   // Phase 3 Lot 4 — admin
-  async listAllUsers(): Promise<User[]> {
-    return userRows(db.select().from(users).orderBy(desc(users.createdAt)));
-  }
-
   /** Comptes pour l'administration : ni photo, ni logo, ni secret, et les compteurs en trois requêtes. */
   async listUsersForAdmin(limit: number, offset: number): Promise<AdminUserRow[]> {
     const rows: Omit<AdminUserRow, "_stats">[] = await db.select({
@@ -1257,8 +1293,8 @@ export class DatabaseStorage implements IStorage {
    * glissants : l'agenda appelait la route sans paramètres et rapatriait TOUT
    * l'historique à chaque ouverture, pour n'en afficher qu'une semaine.
    */
-  // Chantier C (30/07/2026) : projection — hot path #1 (Agenda, Dashboard, stats,
-  // disponibilité publique). 23 colonnes sélectionnées sur 27 ; voir AppointmentListRow
+  // Chantier C (30/07/2026) : projection — hot path #1 (Agenda, Dashboard, stats).
+  // 23 colonnes sélectionnées sur 27 ; voir AppointmentListRow
   // pour la justification champ par champ. Colonnes exclues (jamais lues par aucun
   // consommateur) : stripeSessionId, googleEventId, depositAmountCents,
   // reviewEmailSentAt, createdAt.
@@ -1322,7 +1358,7 @@ export class DatabaseStorage implements IStorage {
     ));
   }
 
-  /** Variante explicitement NON bornée — export RGPD uniquement. */
+  /** Sans borne de dates et avec toutes les colonnes : à réserver à ce qui relit vraiment tout l'historique. */
   async listAllAppointments(userId: number): Promise<Appointment[]> {
     return db.select().from(appointments).where(eq(appointments.userId, userId));
   }
@@ -1338,25 +1374,19 @@ export class DatabaseStorage implements IStorage {
     return first(db.select().from(appointments).where(eq(appointments.id, id)));
   }
 
-  // Chantier C : consommateur unique google-sync.ts (import Google Calendar), qui compare avant d'écrire.
-  async getAppointmentByGoogleEventId(userId: number, googleEventId: string): Promise<Pick<Appointment, "id" | "userId" | "clientId" | "clientFirstName" | "source" | "location" | "notesBefore" | "status" | "startAt" | "endAt"> | undefined> {
-    return first(
-      db
-        .select({
-          id: appointments.id,
-          userId: appointments.userId,
-          clientId: appointments.clientId,
-          clientFirstName: appointments.clientFirstName,
-          source: appointments.source,
-          location: appointments.location,
-          notesBefore: appointments.notesBefore,
-          status: appointments.status,
-          startAt: appointments.startAt,
-          endAt: appointments.endAt,
-        })
-        .from(appointments)
-        .where(and(eq(appointments.userId, userId), eq(appointments.googleEventId, googleEventId))),
-    );
+  async getAppointmentByGoogleEventId(userId: number, googleEventId: string): Promise<GoogleLinkedAppointment | undefined> {
+    return first(db.select(GOOGLE_LINK_COLUMNS).from(appointments)
+      .where(and(eq(appointments.userId, userId), eq(appointments.googleEventId, googleEventId))));
+  }
+
+  /** Ceux de ces événements Google qui ont déjà leur rendez-vous : une lecture par lot, pas une par événement. */
+  async listAppointmentsByGoogleEventIds(userId: number, ids: string[]): Promise<GoogleLinkedAppointment[]> {
+    const rows: GoogleLinkedAppointment[] = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      rows.push(...await db.select(GOOGLE_LINK_COLUMNS).from(appointments)
+        .where(and(eq(appointments.userId, userId), inArray(appointments.googleEventId, ids.slice(i, i + 500)))));
+    }
+    return rows;
   }
 
   async getAppointmentByConfirmToken(token: string): Promise<Appointment | undefined> {
@@ -1581,11 +1611,6 @@ export class DatabaseStorage implements IStorage {
     return db.select(INVOICE_SUMMARY).from(invoices).where(and(...conds)).orderBy(desc(invoices.issueDate), desc(invoices.id));
   }
 
-  /** Avec l'identité figée de chaque document : export RGPD seulement. */
-  async listInvoicesFull(userId: number): Promise<Invoice[]> {
-    return db.select().from(invoices).where(eq(invoices.userId, userId)).orderBy(desc(invoices.issueDate), desc(invoices.id));
-  }
-
   async listInvoiceNumbers(userId: number, prefix: string): Promise<string[]> {
     const rows: Array<{ number: string }> = await db
       .select({ number: invoices.number })
@@ -1678,7 +1703,8 @@ export class DatabaseStorage implements IStorage {
    * d'historique) ou rattraper une panne de synchro enverrait sinon une demande à chaque invité passé.
    */
   async listAppointmentsForReviewRequest(userId: number, beforeMs: number): Promise<Appointment[]> {
-    const emails = new Map((await this.listClients(userId)).map((c) => [c.id, c.email]));
+    const fiches: Pick<Client, "id" | "email">[] = await db.select({ id: clients.id, email: clients.email }).from(clients).where(eq(clients.userId, userId));
+    const emails = new Map(fiches.map((c) => [c.id, c.email]));
     const personne = (a: Pick<Appointment, "clientId" | "clientEmail">) =>
       ((a.clientId && emails.get(a.clientId)) || a.clientEmail || "").trim().toLowerCase() || `fiche-${a.clientId}`;
 
@@ -2472,11 +2498,6 @@ export class DatabaseStorage implements IStorage {
     return dbInsertReturning<ClientFollowup>(clientFollowups, { ...data, createdAt: Date.now() });
   }
 
-  /** Tout le journal de suivi d'une praticienne (export RGPD). */
-  async listUserFollowups(userId: number): Promise<ClientFollowup[]> {
-    return db.select().from(clientFollowups).where(eq(clientFollowups.userId, userId)).orderBy(clientFollowups.occurredAt);
-  }
-
   async getClientFollowup(id: number): Promise<ClientFollowup | undefined> {
     return first(db.select().from(clientFollowups).where(eq(clientFollowups.id, id)));
   }
@@ -2660,9 +2681,9 @@ export class DatabaseStorage implements IStorage {
   // connexion depuis cutoffMs (last_login_at, sinon created_at pour les comptes
   // antérieurs à la colonne). Le filtre d'accès complet est rejoué en TypeScript
   // par l'appelant (hasFullAccess) — la requête ne fait que dégrossir.
-  async listPurgeCandidates(cutoffMs: number): Promise<User[]> {
+  async listPurgeCandidates(cutoffMs: number): Promise<LightUser[]> {
     const lastSeen = sql<number>`coalesce(${users.lastLoginAt}, ${users.createdAt})`;
-    return userRows(db.select().from(users).where(lte(lastSeen, cutoffMs)));
+    return userRows(db.select(lightUserColumns()).from(users).where(lte(lastSeen, cutoffMs)));
   }
 }
 

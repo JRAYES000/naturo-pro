@@ -11,11 +11,12 @@
  */
 import { storage, serialiserParUser } from "../../storage";
 import { errorSummary } from "../../errors";
-import { sendEmail } from "../../email";
 import { formatPriceCents } from "../../invoices";
 import { reportPaymentIfTransmitted } from "../../einvoicing/service";
 import { renderPractitionerNotice, practitionerDocumentUrl } from "../../public-documents";
-import { getEmailConfigOrSystem } from "./email-sending";
+import { isAwaiting, isInvoice } from "@shared/invoice-amounts";
+import { invoiceClientName } from "@shared/display-name";
+import { sendToPractitioner } from "./email-sending";
 import { settleCreditNotes } from "./invoices";
 
 export type ResultatReglement = "reglee" | "deja_traitee" | "invalide";
@@ -30,12 +31,12 @@ export async function reglerFactureDepuisSession(user: any, session: any, paidAt
   if (!sessionId || !isInvoiceSession(session) || session.payment_status !== "paid") return "invalide";
   const invoiceId = Number(session.metadata.invoiceId);
   const first = await storage.getInvoice(invoiceId);
-  if (!first || first.userId !== user.id || (first.docType || "invoice") !== "invoice") return "invalide";
+  if (!first || first.userId !== user.id || !isInvoice(first)) return "invalide";
 
   // Retour de Stripe et rattrapage peuvent tomber ensemble : l'un après l'autre, sur une facture relue.
   const settled = await serialiserParUser(user.id, async () => {
     const inv = (await storage.getInvoice(invoiceId)) ?? first;
-    const awaiting = inv.status === "issued" || inv.status === "sent";
+    const awaiting = isAwaiting(inv);
     if (!(await storage.markStripeSessionProcessed(user.id, sessionId, null))) {
       // Marqueur posé, facture encore due : l'enregistrement a été coupé en route, à reprendre. Si la
       // facture garde cette session, c'est la praticienne qui a annulé le règlement : on n'y revient pas.
@@ -72,19 +73,13 @@ export async function reglerFactureDepuisSession(user: any, session: any, paidAt
     }).catch(() => undefined);
   }
 
-  const cfg = getEmailConfigOrSystem(user);
-  if (cfg && user.email) {
-    const client = inv.clientCompanyName || `${inv.clientFirstName || ""} ${inv.clientLastName || ""}`.trim() || "Votre cliente";
-    const doublon = inv.status === "issued" || inv.status === "sent" ? null
-      : `Attention : cette facture était déjà « ${inv.status === "paid" ? "payée" : "annulée"} » avant ce paiement. Vérifiez s'il faut rembourser depuis votre tableau de bord Stripe.`;
-    const mail = renderPractitionerNotice({
-      subject: `Facture ${inv.number} réglée en ligne — ${montant}`,
-      lines: [`${client} vient de régler la facture ${inv.number} par carte (${montant}).`, ...(doublon ? [doublon] : [])],
-      linkUrl: practitionerDocumentUrl(user, inv),
-      linkLabel: "Voir la facture",
-    });
-    const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
-    if (!r.ok) console.error(`[stripe-invoice] notification facture=${inv.id} : ${r.error}`);
-  }
+  const doublon = isAwaiting(inv) ? null
+    : `Attention : cette facture était déjà « ${inv.status === "paid" ? "payée" : "annulée"} » avant ce paiement. Vérifiez s'il faut rembourser depuis votre tableau de bord Stripe.`;
+  await sendToPractitioner(user, renderPractitionerNotice({
+    subject: `Facture ${inv.number} réglée en ligne — ${montant}`,
+    lines: [`${invoiceClientName(inv) || "Votre cliente"} vient de régler la facture ${inv.number} par carte (${montant}).`, ...(doublon ? [doublon] : [])],
+    linkUrl: practitionerDocumentUrl(user, inv),
+    linkLabel: "Voir la facture",
+  }), `stripe-invoice facture=${inv.id}`);
   return "reglee";
 }

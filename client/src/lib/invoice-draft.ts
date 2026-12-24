@@ -1,5 +1,6 @@
 // Brouillon de facture : lignes saisies, contrôle avant enregistrement, total affiché.
 // Séparé de la page pour être testé sans DOM.
+import { computeInvoiceTotals, computeItemTotal } from "@shared/invoice-amounts";
 
 export type LineKind = "service" | "goods";
 
@@ -20,8 +21,12 @@ export const newLine = (description = ""): DraftLine => ({ description, quantity
 export const isBlankLine = (l: DraftLine): boolean => !l.description.trim() && !l.unitPriceCents;
 
 /** Pendant la frappe, une quantité vide ou à virgule compte pour 0 : le total ne promet rien de faux. */
-export const lineTotal = (l: DraftLine): number =>
-  Number.isInteger(l.quantity) ? (l.quantity ?? 0) * (l.unitPriceCents ?? 0) : 0;
+const typedAmounts = (l: DraftLine) => ({ quantity: Number.isInteger(l.quantity) ? l.quantity! : 0, unitPriceCents: l.unitPriceCents ?? 0 });
+
+export function lineTotal(l: DraftLine): number {
+  const { quantity, unitPriceCents } = typedAmounts(l);
+  return computeItemTotal(quantity, unitPriceCents);
+}
 
 /**
  * Lignes à enregistrer, et première erreur à corriger. Une ligne chiffrée sans désignation comptait
@@ -46,12 +51,9 @@ export function checkLines(lines: DraftLine[]): { problem: LineProblem | null; i
 
 export type Vat = { vatEnabled: boolean; vatRate: number };
 
-/** Même calcul que le serveur (server/invoices.ts) : TVA arrondie sur le total hors taxes. */
-export function draftTotals(lines: DraftLine[], { vatEnabled, vatRate }: Vat) {
-  const subtotalCents = lines.reduce((sum, l) => sum + lineTotal(l), 0);
-  const vatCents = vatEnabled ? Math.round((subtotalCents * vatRate) / 10000) : 0;
-  return { subtotalCents, vatCents, totalCents: subtotalCents + vatCents, vatEnabled, vatRate };
-}
+/** Même calcul que le serveur. */
+export const draftTotals = (lines: DraftLine[], { vatEnabled, vatRate }: Vat) =>
+  ({ ...computeInvoiceTotals(lines.map(typedAmounts), vatEnabled, vatRate), vatEnabled, vatRate });
 
 /**
  * Régime de TVA d'un document à l'écran : celui de la praticienne tant que rien n'est figé, celui du

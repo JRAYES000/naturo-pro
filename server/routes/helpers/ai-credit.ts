@@ -1,3 +1,6 @@
+import type { Response } from "express";
+import type { AuthedRequest } from "../../auth";
+import { DEMO_REFUSAL, isLockedDemoUser } from "../../demo-guard";
 import { AI_DAILY_LIMIT } from "../../mistral";
 import { storage } from "../../storage";
 import { zonedDateKey } from "../../timezone";
@@ -26,4 +29,16 @@ export async function reserveAiCredit(userId: number): Promise<AiCredit> {
   const ok = (await storage.incrementAiChatUsage(userId, day)) <= AI_DAILY_LIMIT;
   if (!ok) await refund();
   return { ok, refund };
+}
+
+/**
+ * Le même crédit, pris par une route. `null` : la réponse est déjà partie, compte de démonstration ou
+ * limite du jour. Toute route qui appelle l'IA passe par ici, une nouvelle comprise.
+ */
+export async function takeAiCredit(req: AuthedRequest, res: Response): Promise<AiCredit | null> {
+  if (isLockedDemoUser(req.user)) { res.status(403).json(DEMO_REFUSAL); return null; }
+  const credit = await reserveAiCredit(req.userId!);
+  if (credit.ok) return credit;
+  res.status(429).json({ message: AI_LIMIT_MESSAGE });
+  return null;
 }

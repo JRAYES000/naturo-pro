@@ -20,37 +20,8 @@ export interface InvoiceItemDraft {
   unitPriceCents: number;
 }
 
-export interface InvoiceTotals {
-  subtotalCents: number; // HT
-  vatCents: number;
-  totalCents: number; // TTC
-}
-
-/** Calcule les totaux HT/TVA/TTC à partir des lignes. */
-export function computeInvoiceTotals(
-  items: InvoiceItemDraft[],
-  vatEnabled: boolean,
-  vatRate: number, // *100 (ex 2000 = 20%)
-): InvoiceTotals {
-  const subtotalCents = items.reduce((sum, it) => {
-    const qty = Math.max(0, Math.floor(it.quantity || 0));
-    const unit = Math.max(0, Math.floor(it.unitPriceCents || 0));
-    return sum + qty * unit;
-  }, 0);
-  const vatCents = vatEnabled
-    ? Math.round((subtotalCents * Math.max(0, vatRate)) / 10000)
-    : 0;
-  return {
-    subtotalCents,
-    vatCents,
-    totalCents: subtotalCents + vatCents,
-  };
-}
-
-/** Calcule le total HT pour une ligne. */
-export function computeItemTotal(qty: number, unitPriceCents: number): number {
-  return Math.max(0, Math.floor(qty)) * Math.max(0, Math.floor(unitPriceCents));
-}
+// Même calcul que l'écran, qui affiche le total pendant la saisie.
+export { computeInvoiceTotals, computeItemTotal, type InvoiceTotals } from "@shared/invoice-amounts";
 
 /** Snapshot praticienne figé dans la facture (rafraîchi à l'émission). */
 export function buildPractitionerSnapshot(u: User): PractitionerSnapshot {

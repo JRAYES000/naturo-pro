@@ -72,6 +72,9 @@ test("changer l'adresse de sa page : l'ancienne mène toujours à elle, et à pe
   // Sa propriétaire peut y revenir, puis repartir.
   for (const slug of [old, next, old]) assert.equal((await save({ slug })).status, 200);
   assert.equal((await storage.getUserBySlug(next))!.slug, old);
+  const light = (await storage.getUserBySlugLight(next))!;
+  assert.deepEqual([light.id, light.slug, "photoUrl" in light, "billingLogoBase64" in light], [found.id, old, false, false]);
+  assert.equal(await storage.getUserBySlugLight("aucune-page-ici"), undefined);
 });
 
 test("clés Stripe et Resend : chiffrées en base, lisibles par le code, retirées avec null", async () => {

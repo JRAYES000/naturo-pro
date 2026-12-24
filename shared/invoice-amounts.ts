@@ -13,8 +13,30 @@ type Doc = {
 type Receipt = Doc & { paidAt?: number | null };
 type Due = Doc & { prepaidCents?: number | null; creditedInvoiceId?: number | null; id?: number };
 
-const isInvoice = (d: Pick<Doc, "docType">) => (d.docType || "invoice") === "invoice";
-const isAwaiting = (d: Pick<Doc, "status">) => d.status === "issued" || d.status === "sent";
+export const isInvoice = (d: Pick<Doc, "docType">): boolean => (d.docType || "invoice") === "invoice";
+/** Émise et pas encore réglée. */
+export const isAwaiting = (d: Pick<Doc, "status">): boolean => d.status === "issued" || d.status === "sent";
+
+// ── Lignes et totaux ────────────────────────────────────────────────────────
+
+export interface InvoiceTotals {
+  subtotalCents: number; // HT
+  vatCents: number;
+  totalCents: number; // TTC
+}
+
+/** Total hors taxes d'une ligne : quantité entière, jamais négatif. */
+export const computeItemTotal = (qty: number, unitPriceCents: number): number =>
+  Math.max(0, Math.floor(qty)) * Math.max(0, Math.floor(unitPriceCents));
+
+/** Totaux d'un document, TVA arrondie sur le total hors taxes. `vatRate` : 2000 pour 20 %. */
+export function computeInvoiceTotals(
+  items: Array<{ quantity: number; unitPriceCents: number }>, vatEnabled: boolean, vatRate: number,
+): InvoiceTotals {
+  const subtotalCents = items.reduce((sum, it) => sum + computeItemTotal(it.quantity || 0, it.unitPriceCents || 0), 0);
+  const vatCents = vatEnabled ? Math.round((subtotalCents * Math.max(0, vatRate)) / 10000) : 0;
+  return { subtotalCents, vatCents, totalCents: subtotalCents + vatCents };
+}
 
 /** Un avoir vient en déduction du chiffre d'affaires. */
 export function signedTotalCents(d: { docType?: string | null; totalCents: number }): number {

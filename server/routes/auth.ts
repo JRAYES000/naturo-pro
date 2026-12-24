@@ -191,10 +191,12 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     res.json({ ok: true, email: u.pendingEmail || u.email });
   });
 
-  /** Nouveau lien de confirmation, vers l'adresse en attente s'il y en a une. Remplace le précédent. */
+  /** Nouveau lien de confirmation, vers `pendingEmail` s'il y en a une, enregistrée avec lui. Remplace le précédent. */
   async function sendVerifyLink(what: string, u: { id: number; name: string; email: string; pendingEmail: string | null }): Promise<boolean> {
     const token = randomBytes(32).toString("hex");
-    await storage.updateUser(u.id, { emailVerifyToken: token, emailVerifyExpiresAt: Date.now() + VERIFY_LINK_MS } as any);
+    await storage.updateUser(u.id, {
+      pendingEmail: u.pendingEmail, emailVerifyToken: token, emailVerifyExpiresAt: Date.now() + VERIFY_LINK_MS,
+    });
     const opts = { firstName: firstName(u.name), verifyUrl: verifyUrl(token) };
     return sendAccountEmail(what, u.id, u.pendingEmail || u.email,
       u.pendingEmail ? renderEmailChangeEmail(opts) : renderWelcomeVerifyEmail({ ...opts, appUrl: appUrl() }));
@@ -224,7 +226,6 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     if (isProtectedEmail(u.email)) return res.status(403).json({ message: "Ce compte est protégé : son adresse ne change pas ici." });
     if (await storage.getUserByEmail(email)) return res.status(409).json({ message: EMAIL_TAKEN, field: "email" });
 
-    await storage.updateUser(u.id, { pendingEmail: email } as any);
     if (!(await sendVerifyLink("change-email", { ...u, pendingEmail: email }))) {
       await cancelPendingEmail(u.id);
       return res.status(502).json({ message: EMAIL_NOT_SENT });

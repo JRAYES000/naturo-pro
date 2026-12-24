@@ -111,13 +111,6 @@ export function registerEmailTemplateRoutes(app: Express): void {
     }
   });
 
-  /** Texte d'origine, même quand un modèle est enregistré. */
-  app.get("/api/email-templates/:kind/default", requireAuth, async (req: AuthedRequest, res) => {
-    const kind = req.params.kind;
-    if (!isValidKind(kind)) return res.status(400).json({ message: "Modèle inconnu." });
-    res.json(getDefaultTemplate(kind));
-  });
-
   app.put("/api/email-templates/:kind", requireAuth, async (req: AuthedRequest, res) => {
     const kind = req.params.kind;
     if (!isValidKind(kind)) return res.status(400).json({ message: "Modèle inconnu." });

@@ -8,6 +8,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { storage } from "../../storage";
 import { createTestUser, deleteTestUsers, fakeStripe } from "../../test-support";
+import { consultationNotes } from "@shared/schema-active";
 import { isPurgeable, purgeInactiveFreeAccounts, PURGE_INACTIVITY_MS } from "./purge";
 
 after(deleteTestUsers);
@@ -74,7 +75,7 @@ test("purge — factures émises : elles restent, les données de santé partent
   assert.ok((await purgeInactiveFreeAccounts()).ids.includes(u.id));
   assert.equal((await storage.listInvoices(u.id)).length, 1);
   assert.equal((await storage.getInvoiceItems(invoice.id)).length, 1);
-  assert.equal((await storage.listNotesForUser(u.id)).length, 0);
+  assert.equal((await storage.listUserRows(consultationNotes, u.id, 0, 10)).length, 0);
   assert.equal(await storage.getClient(other.id), undefined);
   assert.equal((await storage.getClient(invoiced.id))!.allergies, null);
   const kept = (await storage.getUserById(u.id))!;

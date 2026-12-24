@@ -4,6 +4,7 @@
  */
 import { storage } from "../../storage";
 import { zonedCivilDays, zonedDateKey, zonedTimeToUtc } from "../../timezone";
+import { minutesOf } from "@shared/zoned-time";
 
 // Fenêtre maximale interrogeable en une requête de créneaux. Sans borne,
 // `?to=999999999999999` faisait tourner la boucle jour-par-jour ~11 millions de
@@ -43,11 +44,6 @@ export function isDateBlocked(dateKey: string, blocked: Array<{ startDate: strin
 }
 
 type BlockedPeriod = { startDate: string; endDate: string; startTime?: string | null; endTime?: string | null; weekdays?: string | null };
-
-const minutesOf = (hhmm: string) => {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 60 + (m || 0);
-};
 
 /**
  * Le créneau [startMin, endMin[ (minutes depuis minuit, heure locale) du jour
@@ -136,15 +132,18 @@ export async function creneauxLibres(
   user: any, opts: { from: number; to: number; durationMin: number; exclureApptId?: number },
 ): Promise<Record<string, string[]>> {
   const rules = bookingRules(user);
-  const avail = await storage.listAvailability(user.id);
+  const [avail, occupes, blocked] = await Promise.all([
+    storage.listAvailability(user.id),
+    // Un jour de marge de chaque côté : la fenêtre s'arrête à une heure, le calcul va au bout du jour.
+    storage.listOverlapping(user.id, opts.from - 86400000, opts.to + 86400000),
+    storage.listBlockedDates(user.id),
+  ]);
   if (!avail.length) return {};
-  // Un jour de marge de chaque côté : la fenêtre s'arrête à une heure, le calcul va au bout du jour.
-  const occupes = await storage.listOverlapping(user.id, opts.from - 86400000, opts.to + 86400000);
   return computeSlotsByDay({
     avail,
     busy: occupes.filter((a) => a.id !== opts.exclureApptId).map((a) => [a.startAt, a.endAt] as [number, number]),
     from: opts.from, to: opts.to, durationMin: opts.durationMin,
-    blocked: await storage.listBlockedDates(user.id),
+    blocked,
     minNoticeMs: rules.minNoticeMs, maxAheadMs: rules.maxAheadMs,
   });
 }

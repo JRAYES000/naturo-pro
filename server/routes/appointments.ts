@@ -10,8 +10,9 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage, serialiserParUser } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
+import { isLockedDemoUser } from "../demo-guard";
 import type { Appointment, ConsultationNote, User } from "@shared/schema-active";
-import { appointmentPlace } from "@shared/appointment-place";
+import { NOTE_FIELDS, type NoteField } from "@shared/consultation-note";
 import { appointmentInvoiceAmounts } from "@shared/invoice-amounts";
 import { hasFullAccess } from "@shared/plan-access";
 import { occurrenceStarts } from "@shared/recurrence";
@@ -62,15 +63,10 @@ const createAppointmentSchema = patchAppointmentSchema.omit({ notifyClient: true
 
 const FIN_AVANT_DEBUT = "L'heure de fin doit être après l'heure de début.";
 
-const noteContentSchema = z.object({
-  motif: z.string().nullable().optional(),
-  anamnese: z.string().nullable().optional(),
-  bilan: z.string().nullable().optional(),
-  conseilsAlimentaires: z.string().nullable().optional(),
-  hygieneDeVie: z.string().nullable().optional(),
-  suivi: z.string().nullable().optional(),
-  notesLibres: z.string().nullable().optional(),
-}).strict();
+const noteText = z.string().nullable().optional();
+const noteContentSchema = z.object(
+  Object.fromEntries(NOTE_FIELDS.map((f) => [f, noteText])) as Record<NoteField, typeof noteText>,
+).strict();
 
 /**
  * `base` : rubriques telles que l'appareil les a lues à l'ouverture. Changées depuis par un autre
@@ -144,7 +140,7 @@ async function apresAcceptation(user: User | undefined, appt: Appointment): Prom
     if (fiche) a = (await storage.updateAppointment(a.id, { clientId: fiche.id })) ?? a;
   }
   a = await syncApptAndSave("create", a);
-  if (!user || !a.clientEmail) return { appt: a };
+  if (!user || !a.clientEmail || isLockedDemoUser(user)) return { appt: a };
   const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
   const confirmation = sendBookingConfirmationEmail(user, a, cat).catch((e) => { console.error("[booking-accept]", errorSummary(e)); return false; });
   return { appt: a, confirmation };
@@ -210,8 +206,11 @@ export function registerAppointmentRoutes(app: Express): void {
       return res.status(409).json({ message: conflictMessage(resultat.conflit), conflictId: resultat.conflit.id });
     }
 
+    // Google par petits lots : l'écran attendait douze appels à la suite pour une série de douze séances.
     const crees: Appointment[] = [];
-    for (const a of resultat.crees) crees.push(await syncApptAndSave("create", a));
+    for (let i = 0; i < resultat.crees.length; i += 5) {
+      crees.push(...await Promise.all(resultat.crees.slice(i, i + 5).map((a) => syncApptAndSave("create", a))));
+    }
     res.json(crees.length > 1 ? crees : crees[0]);
   });
   // Lot 5 — isolation : GET détail avec ownership filter
@@ -315,7 +314,7 @@ export function registerAppointmentRoutes(app: Express): void {
     const updated = await storage.updateAppointment(id, { status: "cancelled" } as any);
     const user = await storage.getUserById(req.userId!);
     const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
-    if (user) void sendBookingRefusedEmail(user, a, cat, parsed.data.message).catch((e) => console.error("[booking-refuse]", errorSummary(e)));
+    if (user && !isLockedDemoUser(user)) void sendBookingRefusedEmail(user, a, cat, parsed.data.message).catch((e) => console.error("[booking-refuse]", errorSummary(e)));
     res.json(updated);
   });
 

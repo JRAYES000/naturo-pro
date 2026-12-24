@@ -37,8 +37,8 @@ import { formatPrice } from "@shared/format";
 import { BOOKING_LIMITS } from "@shared/booking-form";
 import type { Appointment, AppointmentCategory } from "@shared/schema-active";
 import { ficheConcordante } from "./booking";
-import { syncApptToGoogle } from "./google-sync";
-import { getClientEmailConfig, getEmailConfigOrSystem, sendBookingConfirmationEmail, sendNewBookingNotificationEmail } from "./email-sending";
+import { syncApptAndSave } from "./google-sync";
+import { getClientEmailConfig, sendBookingConfirmationEmail, sendNewBookingNotificationEmail, sendToPractitioner } from "./email-sending";
 import { isInvoiceSession, reglerFactureDepuisSession } from "./stripe-invoice";
 import { errorSummary } from "../../errors";
 
@@ -66,9 +66,8 @@ const acompteDe = (session: any) => Number(session.metadata?.depositCents) || Nu
  * Aucun remboursement n'est lancé ni promis, c'est à la praticienne d'en décider.
  */
 async function signalerAcompteSansRdv(user: any, session: any, statut: "creneau_pris" | "donnees_invalides"): Promise<void> {
-  const cfg = getEmailConfigOrSystem(user);
   const clientCfg = getClientEmailConfig(user);
-  if (!cfg || !clientCfg) {
+  if (!clientCfg) {
     console.warn(`[stripe-booking] aucune config e-mail — acompte sans rendez-vous non signalé, session=${session.id}`);
     return;
   }
@@ -88,11 +87,12 @@ async function signalerAcompteSansRdv(user: any, session: any, statut: "creneau_
       `Référence Stripe : ${session.payment_intent || session.id}`,
     ];
     const suite = "Aucun rendez-vous n'a été créé et aucun remboursement n'est lancé. Contactez votre cliente pour lui proposer un autre créneau, ou remboursez-la depuis votre tableau de bord Stripe.";
-    const r = await sendEmail(cfg, user.email, sujet,
-      emailShell(sujet, `<h1>Acompte reçu sans rendez-vous</h1><p><strong>${escapeHtml(nom)}</strong> a payé un acompte. ${cause}</p>` +
+    await sendToPractitioner(user, {
+      subject: sujet,
+      html: emailShell(sujet, `<h1>Acompte reçu sans rendez-vous</h1><p><strong>${escapeHtml(nom)}</strong> a payé un acompte. ${cause}</p>` +
         `<div class="info">${lignes.map((l) => `<p>${escapeHtml(l)}</p>`).join("")}</div><p>${suite}</p>`, { footer: FOOTER_SYSTEM }),
-      [`${nom} a payé un acompte. ${cause}`, ...lignes, suite].join("\n"));
-    if (!r.ok) console.error(`[stripe-booking] signalement praticienne, session=${session.id} : ${r.error}`);
+      text: [`${nom} a payé un acompte. ${cause}`, ...lignes, suite].join("\n"),
+    }, `stripe-booking session=${session.id}`);
   }
   if (m.email) {
     const praticienne = user.name || "Votre praticienne";
@@ -174,8 +174,7 @@ export async function creerRdvDepuisSessionPayee(
   }
   if (r.statut !== "cree") return { statut: "deja_traitee" };
 
-  const eventId = await syncApptToGoogle("create", user.id, r.appt);
-  if (eventId) await storage.updateAppointment(r.appt.id, { googleEventId: eventId });
+  await syncApptAndSave("create", r.appt);
   // Relu après Google : le lien de visio vient d'y être écrit, l'e-mail doit le porter.
   const appt = (await storage.getAppointment(r.appt.id)) ?? r.appt;
   if (appt.clientEmail) {
@@ -206,7 +205,7 @@ export async function reconcilierPaiementsStripe(
 
   let praticiens: any[] = [];
   try {
-    praticiens = (await storage.listAllUsers()).filter((u: any) => u.stripeSecretKey);
+    praticiens = await storage.listUsersWithStripeKey();
   } catch (e: any) {
     console.error("[stripe-reconcile] lecture des praticiens:", errorSummary(e));
     return bilan;

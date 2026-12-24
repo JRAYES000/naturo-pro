@@ -1,5 +1,5 @@
 # Inventaire des routes Express — généré par script/routes-inventory.ts
-# 238 routes — trié par (path, method), file-agnostic.
+# 237 routes — trié par (path, method), file-agnostic.
 # Le diff de ce fichier doit rester STRICTEMENT VIDE à travers le split de routes.ts.
 
 GET     /api/admin/analytics                               [requireAuth, requireAdmin]  (anonymous)
@@ -138,7 +138,6 @@ GET     /api/email-templates                               [requireAuth]  (anony
 DELETE  /api/email-templates/:kind                         [requireAuth]  (anonymous)
 GET     /api/email-templates/:kind                         [requireAuth]  (anonymous)
 PUT     /api/email-templates/:kind                         [requireAuth]  (anonymous)
-GET     /api/email-templates/:kind/default                 [requireAuth]  (anonymous)
 POST    /api/email-templates/:kind/preview                 [requireAuth]  (anonymous)
 GET     /api/email-templates/relance/automation            [requireAuth]  (anonymous)
 PUT     /api/email-templates/relance/automation            [requireAuth]  (anonymous)

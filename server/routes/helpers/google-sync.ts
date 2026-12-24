@@ -25,7 +25,7 @@ export const RAPPELS_A_ZERO = {
 /** Google refuse le jeton : sans ce marqueur, l'interface affiche « Connecté » alors que plus rien ne passe. */
 async function marquerAccesRefuse(userId: number, jetonLu: string, tokens: GoogleTokens): Promise<void> {
   // Relecture avant écriture : la praticienne vient peut-être de se reconnecter.
-  const actuel = await storage.getUserById(userId);
+  const actuel = await storage.getSessionUser(userId);
   if (actuel?.googleCalendarToken === jetonLu) {
     await storage.updateUser(userId, { googleCalendarToken: JSON.stringify({ ...tokens, revoked_at: Date.now() }) });
   }
@@ -48,7 +48,7 @@ export async function syncApptToGoogle(
   if (appt?.source === "google") return undefined; // imported events are read-only locally
   const retirer = op === "delete" || appt.status === "cancelled";
   if (retirer ? !appt.googleEventId : appt.status === "pending") return undefined;
-  const u = await storage.getUserById(userId);
+  const u = await storage.getSessionUser(userId);
   const tokens = jetonGoogleActif(u?.googleCalendarToken);
   if (!u || !tokens) return undefined;
 
@@ -192,7 +192,7 @@ const HEURE = 3600000;
  */
 async function importer(userId: number, lister: typeof listEventsFromCalendar): Promise<ImportStats> {
   const stats: ImportStats = { created: 0, updated: 0, deleted: 0, skipped: 0, total: 0, status: "ok" };
-  const u = await storage.getUserById(userId);
+  const u = await storage.getSessionUser(userId);
   const tokens = jetonGoogleActif(u?.googleCalendarToken);
   if (!u || !tokens) return { ...stats, status: "acces_refuse" };
 
@@ -218,10 +218,12 @@ async function importer(userId: number, lister: typeof listEventsFromCalendar): 
 
   // Build set of remote event ids for delete-detection
   const remoteIds = new Set(events.map(e => e.id));
+  const connus = new Map((await storage.listAppointmentsByGoogleEventIds(userId, Array.from(remoteIds))).map((a) => [a.googleEventId, a]));
 
   const importerEvenement = async (ev: GoogleEventLite): Promise<void> => {
     const location = ev.location ? ev.location.slice(0, 512) : null; // taille de la colonne
-    const existing = await storage.getAppointmentByGoogleEventId(userId, ev.id);
+    // Relu à l'unité s'il manque : une réservation a pu partir vers Google pendant l'import.
+    const existing = connus.get(ev.id) ?? await storage.getAppointmentByGoogleEventId(userId, ev.id);
     if (existing) {
       // Né dans l'application : c'est elle qui fait foi.
       if (existing.source !== "google") { stats.skipped++; return; }

@@ -7,7 +7,7 @@ import { retrieveRelevantChunks } from "../rag";
 import { streamContentStudio, streamContentRewrite, REWRITE_ACTIONS, suggestContentAngles, structureCarouselSlides, buildBackgroundPrompt, type Channel, type ContentFormat } from "../social-content";
 import { errorSummary } from "../errors";
 import { generateBackgroundImage } from "../openrouter-image";
-import { AI_LIMIT_MESSAGE, reserveAiCredit, type AiCredit } from "./helpers/ai-credit";
+import { takeAiCredit, type AiCredit } from "./helpers/ai-credit";
 import { zodMessage } from "../zod-message";
 import type { User } from "@shared/schema";
 
@@ -118,8 +118,8 @@ export function registerContentRoutes(app: Express): void {
     if (!p.success) return res.status(400).json(zodMessage(p.error, LABELS));
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(404).json({ message: "Compte introuvable" });
-    const credit = await reserveAiCredit(req.userId!);
-    if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
+    const credit = await takeAiCredit(req, res);
+    if (!credit) return;
     const { angles, generated } = await suggestContentAngles(p.data.themes, { name: user.name });
     if (!generated) await credit.refund();
     res.json({ angles });
@@ -135,8 +135,8 @@ export function registerContentRoutes(app: Express): void {
     const signal = abortOnClose(res);
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(404).json({ message: "Compte introuvable" });
-    const credit = await reserveAiCredit(user.id);
-    if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
+    const credit = await takeAiCredit(req, res);
+    if (!credit) return;
 
     const contextChunks = await retrieveRelevantChunks(topic).then((found) => found.map((r) => r.content), (e) => {
       console.warn("[rag]", errorSummary(e));
@@ -159,8 +159,8 @@ export function registerContentRoutes(app: Express): void {
     const signal = abortOnClose(res);
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(404).json({ message: "Compte introuvable" });
-    const credit = await reserveAiCredit(user.id);
-    if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
+    const credit = await takeAiCredit(req, res);
+    if (!credit) return;
 
     await sendStream(res, credit, signal, streamContentRewrite({
       channel: p.data.channel as Channel, format: p.data.format as ContentFormat,
@@ -178,8 +178,8 @@ export function registerContentRoutes(app: Express): void {
 
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(404).json({ message: "Compte introuvable" });
-    const credit = await reserveAiCredit(user.id);
-    if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
+    const credit = await takeAiCredit(req, res);
+    if (!credit) return;
 
     const [deck, background] = await Promise.all([
       structureCarouselSlides(p.data.text),

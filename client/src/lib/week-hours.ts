@@ -1,4 +1,6 @@
 /** Semaine type de la page Disponibilités : comparaison avec l'enregistré, erreurs de saisie. */
+import { minutesOf } from "@shared/zoned-time";
+
 export type DraftSlot = { dayOfWeek: number; startTime: string; endTime: string };
 
 export const DAYS = [
@@ -39,7 +41,5 @@ export function weekErrors(week: DraftSlot[]): Map<number, string> {
 }
 
 /** Plus longue plage de la semaine, en minutes : au-delà, une prestation n'a aucun créneau. */
-export function longestSlotMinutes(week: DraftSlot[]): number {
-  const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
-  return week.reduce((max, s) => Math.max(max, minutes(s.endTime) - minutes(s.startTime)), 0);
-}
+export const longestSlotMinutes = (week: DraftSlot[]): number =>
+  week.reduce((max, s) => Math.max(max, minutesOf(s.endTime) - minutesOf(s.startTime)), 0);

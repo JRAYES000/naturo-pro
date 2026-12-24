@@ -3,20 +3,21 @@
  *
  * Réserver, déplacer et annuler sortent de routes/public.ts pour être testés sans navigateur.
  * Règle commune : contrôle et écriture se font dans `serialiserParUser`, Google et les e-mails
- * après, hors de la file (elle n'est pas réentrante, et un service lent la bloquerait).
+ * après, hors de la file : un service lent la bloquerait pour toutes les demandes suivantes.
  */
 import { storage, serialiserParUser } from "../../storage";
-import { renderClientCancellationEmail, formatRdvDate, sendEmail } from "../../email";
+import { renderClientCancellationEmail, formatRdvDate } from "../../email";
+import { appointmentMinutes } from "../../email-templates/appointment-vars";
 import { emailButtons, emailShell, FOOTER_SYSTEM } from "../../email-templates/defaults";
 import { escapeHtml } from "../../html-shell";
 import { formatPrice } from "@shared/format";
 import { samePerson } from "@shared/same-person";
 import type { Appointment, AppointmentCategory, Client } from "@shared/schema-active";
 import { bookingRules, creneauProposable } from "./booking-slots";
-import { syncApptToGoogle } from "./google-sync";
+import { RAPPELS_A_ZERO, syncApptAndSave } from "./google-sync";
 import { retirerDeGoogle } from "./google-retrait";
 import {
-  getEmailConfigOrSystem, sendBookingCancellationEmail, sendBookingConfirmationEmail, sendBookingPendingEmail,
+  sendBookingCancellationEmail, sendBookingConfirmationEmail, sendBookingPendingEmail, sendToPractitioner,
 } from "./email-sending";
 import { errorSummary } from "../../errors";
 
@@ -29,14 +30,6 @@ export async function ficheConcordante(
 ): Promise<Client | null> {
   const fiche = saisie.email ? await storage.findClientByEmail(userId, saisie.email) : undefined;
   return fiche && samePerson(fiche, saisie) ? fiche : null;
-}
-
-/** Durée du rendez-vous lui-même ; celle de la prestation n'est qu'un repli. */
-export function dureeRdv(
-  appt: { startAt: number; endAt?: number | null }, cat?: { durationMinutes: number } | null,
-): number {
-  const propre = Math.round(((appt.endAt ?? 0) - appt.startAt) / 60000);
-  return propre > 0 ? propre : cat?.durationMinutes ?? 60;
 }
 
 /**
@@ -82,7 +75,7 @@ export async function deplacerRdv(user: any, apptId: number, newStartMs: number,
     if (!avant || estAnnule(avant)) return { statut: "annule" };
     if (avant.startAt === newStartMs) return { statut: "inchange", appt: avant };
     const cat = avant.categoryId ? await storage.getCategory(avant.categoryId) : null;
-    const duree = dureeRdv(avant, cat);
+    const duree = appointmentMinutes(avant, cat);
     if (!(await creneauProposable(user, newStartMs, duree, avant.id))) return { statut: "creneau_pris" };
 
     const aValider = bookingRules(user).requiresApproval || avant.status === "pending";
@@ -91,21 +84,16 @@ export async function deplacerRdv(user: any, apptId: number, newStartMs: number,
       status: aValider ? "pending" : "confirmed",
       // L'expiration d'une demande sans réponse se compte à partir du nouvel horaire demandé.
       ...(aValider ? { pendingSince: Date.now() } : {}),
-      confirmToken: null, clientConfirmedAt: null,
-      reminderSent: false, reminderSentAt: null, smsReminderSentAt: null,
+      ...RAPPELS_A_ZERO,
     });
     return appt ? { statut: "deplace", appt, avant } : { statut: "annule" };
   });
   if (r.statut !== "deplace") return r;
 
   const aValider = r.appt.status === "pending";
-  if (aValider) {
-    // Rien dans Google Agenda tant que la demande n'est pas acceptée.
-    await retirerDeGoogle(user.id, r.appt);
-  } else {
-    const eventId = await syncApptToGoogle("update", user.id, r.appt);
-    if (eventId && eventId !== r.appt.googleEventId) await storage.updateAppointment(r.appt.id, { googleEventId: eventId });
-  }
+  // Rien dans Google Agenda tant que la demande n'est pas acceptée.
+  if (aValider) await retirerDeGoogle(user.id, r.appt);
+  else await syncApptAndSave("update", r.appt);
   // Relu après Google : le lien de visio vient d'y être écrit, l'e-mail doit le porter.
   const appt = (await storage.getAppointment(r.appt.id)) ?? r.appt;
   const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
@@ -115,24 +103,21 @@ export async function deplacerRdv(user: any, apptId: number, newStartMs: number,
     void envoi.catch((e) => console.error("[reschedule][confirm]", errorSummary(e)));
   }
   try {
-    const cfg = getEmailConfigOrSystem(user);
-    if (cfg && user.email) {
-      const nom = await nomCliente(appt);
-      const sujet = aValider ? `Report à valider — ${nom}` : `Rendez-vous reporté — ${nom}`;
-      const lien = `${appUrl}/#/app/agenda`;
-      const ancien = formatRdvDate(r.avant.startAt), nouveau = formatRdvDate(appt.startAt);
-      const phrase = aValider ? "demande à déplacer son rendez-vous." : "a déplacé son rendez-vous.";
-      const suite = aValider ? "Sans réponse de votre part sous 48 h, la demande expire. L'ancien créneau est déjà libéré." : "";
-      await sendEmail(
-        cfg, user.email, sujet,
-        emailShell(sujet, `<h1>${aValider ? "Report à valider" : "Rendez-vous reporté"}</h1>` +
-          `<p><strong>${escapeHtml(nom)}</strong> ${phrase}</p>` +
-          `<div class="info"><p><strong>Nouveau créneau</strong> : ${escapeHtml(nouveau)}</p><p><strong>Ancien créneau</strong> : ${escapeHtml(ancien)}</p></div>` +
-          (suite ? `<p>${suite}</p>` : "") +
-          emailButtons({ href: lien, label: aValider ? "Voir la demande" : "Ouvrir mon agenda" }), { footer: FOOTER_SYSTEM }),
-        `${nom} ${phrase}\nNouveau créneau : ${nouveau}\nAncien créneau : ${ancien}\n${suite ? `${suite}\n` : ""}${lien}`,
-      );
-    }
+    const nom = await nomCliente(appt);
+    const subject = aValider ? `Report à valider — ${nom}` : `Rendez-vous reporté — ${nom}`;
+    const lien = `${appUrl}/#/app/agenda`;
+    const ancien = formatRdvDate(r.avant.startAt), nouveau = formatRdvDate(appt.startAt);
+    const phrase = aValider ? "demande à déplacer son rendez-vous." : "a déplacé son rendez-vous.";
+    const suite = aValider ? "Sans réponse de votre part sous 48 h, la demande expire. L'ancien créneau est déjà libéré." : "";
+    await sendToPractitioner(user, {
+      subject,
+      html: emailShell(subject, `<h1>${aValider ? "Report à valider" : "Rendez-vous reporté"}</h1>` +
+        `<p><strong>${escapeHtml(nom)}</strong> ${phrase}</p>` +
+        `<div class="info"><p><strong>Nouveau créneau</strong> : ${escapeHtml(nouveau)}</p><p><strong>Ancien créneau</strong> : ${escapeHtml(ancien)}</p></div>` +
+        (suite ? `<p>${suite}</p>` : "") +
+        emailButtons({ href: lien, label: aValider ? "Voir la demande" : "Ouvrir mon agenda" }), { footer: FOOTER_SYSTEM }),
+      text: `${nom} ${phrase}\nNouveau créneau : ${nouveau}\nAncien créneau : ${ancien}\n${suite ? `${suite}\n` : ""}${lien}`,
+    }, "reschedule");
   } catch (e: any) {
     console.error("[reschedule][email]", errorSummary(e));
   }
@@ -156,14 +141,10 @@ export async function annulerRdvParCliente(user: any, apptId: number, appUrl: st
       ? `Vous aviez versé un acompte de ${formatPrice(acompte)}. Pour savoir ce qu'il devient, contactez ${user.name || "votre praticienne"}.`
       : undefined);
 
-    const cfg = getEmailConfigOrSystem(user);
-    if (cfg && user.email) {
-      const notif = renderClientCancellationEmail({
-        practitionerFirstName: (user.name || user.email).split(" ")[0],
-        clientName: await nomCliente(appt), rdvDateText: formatRdvDate(appt.startAt), appUrl, depositCents: acompte,
-      });
-      await sendEmail(cfg, user.email, notif.subject, notif.html, notif.text);
-    }
+    await sendToPractitioner(user, renderClientCancellationEmail({
+      practitionerFirstName: (user.name || user.email || "").split(" ")[0],
+      clientName: await nomCliente(appt), rdvDateText: formatRdvDate(appt.startAt), appUrl, depositCents: acompte,
+    }), "manage/cancel-notify");
   } catch (e: any) {
     console.error("[manage/cancel-notify]", errorSummary(e));
   }
@@ -195,7 +176,6 @@ export async function reserver(user: any, cat: AppointmentCategory, d: DemandeRe
   // Le lien de gestion existe dès la réservation, même si aucun e-mail ne peut partir.
   await storage.ensureCancelToken(cree.id).catch((e) => console.warn("[booking] ensureCancelToken:", errorSummary(e)));
   // Une demande à valider n'apparaît dans Google Agenda qu'une fois acceptée.
-  const eventId = aValider ? null : await syncApptToGoogle("create", user.id, cree);
-  if (eventId) await storage.updateAppointment(cree.id, { googleEventId: eventId });
+  if (!aValider) await syncApptAndSave("create", cree);
   return (await storage.getAppointment(cree.id)) ?? cree;
 }

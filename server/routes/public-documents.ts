@@ -15,18 +15,18 @@
 import type { Express, Response } from "express";
 import { storage } from "../storage";
 import { errorSummary } from "../errors";
-import { sendEmail } from "../email";
 import { generateInvoicePdf, buildPractitionerSnapshot, type PractitionerSnapshot } from "../invoices";
 import { createCheckoutSession, retrieveCheckoutSession } from "../stripe";
 import {
   renderPublicDocumentPage, renderUnavailablePage, renderUnsubscribePage, renderPractitionerNotice,
   quoteState, quoteVersion, invoicePayable, publiclyVisible, pageNotice, practitionerDocumentUrl, type PageNotice,
 } from "../public-documents";
+import { invoiceClientName } from "@shared/display-name";
 import { dueCents } from "@shared/invoice-amounts";
 import { hasFullAccess } from "@shared/plan-access";
 import { creditedCentsOf } from "./helpers/invoices";
 import { reglerFactureDepuisSession } from "./helpers/stripe-invoice";
-import { getEmailConfigOrSystem } from "./helpers/email-sending";
+import { sendToPractitioner } from "./helpers/email-sending";
 import { appUrl } from "../app-url";
 import type { Invoice } from "@shared/schema-active";
 
@@ -60,14 +60,11 @@ async function load(token: string) {
 
 const practitionerName = (snap: PractitionerSnapshot, user: any) => snap.companyName || snap.name || user?.name || "Votre praticienne";
 
-async function notifyDocumentEvent(user: any, subject: string, lines: string[], inv: Invoice) {
-  const cfg = getEmailConfigOrSystem(user);
-  if (!cfg || !user?.email) return;
-  const invoiceId = inv.id;
-  const mail = renderPractitionerNotice({ subject, lines, linkUrl: practitionerDocumentUrl(user, inv), linkLabel: "Voir le document" });
-  const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
-  if (!r.ok) console.error(`[public-doc] notification document=${invoiceId} : ${r.error}`);
-}
+const notifyDocumentEvent = (user: any, subject: string, lines: string[], inv: Invoice) =>
+  sendToPractitioner(
+    user, renderPractitionerNotice({ subject, lines, linkUrl: practitionerDocumentUrl(user, inv), linkLabel: "Voir le document" }),
+    `public-doc document=${inv.id}`,
+  );
 
 export function registerPublicDocumentRoutes(app: Express): void {
   app.get("/api/public/doc/:token", async (req, res) => {
@@ -144,7 +141,7 @@ export function registerPublicDocumentRoutes(app: Express): void {
     if (inv.clientId) {
       await storage.createClientFollowup({ userId: user.id, clientId: inv.clientId, kind: "note", content: `Devis ${inv.number} refusé en ligne${reason ? ` : « ${reason} »` : "."}`, occurredAt: now }).catch(() => undefined);
     }
-    const client = inv.clientCompanyName || `${inv.clientFirstName || ""} ${inv.clientLastName || ""}`.trim() || "Votre cliente";
+    const client = invoiceClientName(inv) || "Votre cliente";
     void notifyDocumentEvent(user, `Devis ${inv.number} refusé`, [
       `${client} a refusé le devis ${inv.number}.`,
       ...(reason ? [`Motif : « ${reason} »`] : []),

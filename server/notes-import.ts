@@ -8,10 +8,9 @@
  * suivi, notes libres), SANS rien inventer. Elle relit et corrige avant
  * l'enregistrement. Fonctions de préparation et de validation pures, testées.
  */
-export const NOTES_IMPORT_MAX_CHARS = 40_000;
+import { NOTE_FIELDS, type NoteField } from "@shared/consultation-note";
 
-export const NOTE_FIELDS = ["motif", "anamnese", "bilan", "conseilsAlimentaires", "hygieneDeVie", "suivi", "notesLibres"] as const;
-export type NoteField = typeof NOTE_FIELDS[number];
+export const NOTES_IMPORT_MAX_CHARS = 40_000;
 
 export type ImportedConsultation = { date: string | null } & Record<NoteField, string>;
 

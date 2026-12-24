@@ -12,6 +12,7 @@ import { zonedDateKey } from "./timezone";
 import { escapeHtml as esc, htmlPage, notice } from "./html-shell";
 import { emailButtons, emailShell, FOOTER_SYSTEM } from "./email-templates/defaults";
 import { formatDateCabinet } from "@shared/format";
+import { invoiceClientName } from "@shared/display-name";
 import { dueCents } from "@shared/invoice-amounts";
 import { hasFullAccess, type PlanFields } from "@shared/plan-access";
 import { appUrl } from "./app-url";
@@ -169,7 +170,7 @@ export function renderPublicDocumentPage(opts: {
   const now = opts.now ?? Date.now();
   const kind = doc.docType === "devis" ? "devis" : doc.docType === "avoir" ? "avoir" : "facture";
   const label = kind === "devis" ? "Devis" : kind === "avoir" ? "Avoir" : "Facture";
-  const client = doc.clientCompanyName || `${doc.clientFirstName || ""} ${doc.clientLastName || ""}`.trim();
+  const client = invoiceClientName(doc);
   const base = `/api/public/doc/${encodeURIComponent(token)}`;
   const contactText = opts.practitionerEmail || opts.practitionerPhone;
   const contact = contactText ? ` (${esc(contactText)})` : "";

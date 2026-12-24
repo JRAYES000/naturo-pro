@@ -15,9 +15,6 @@ export function filtersFromIntent(filter: string | null): InvoiceFilters {
   return NO_FILTERS;
 }
 
-export const clientOf = (i: InvoiceRow): string =>
-  i.clientCompanyName || `${i.clientFirstName || ""} ${i.clientLastName || ""}`.trim();
-
 export type ListedInvoice = InvoiceRow & { creditedCents: number; lateDays: number; payable: boolean };
 
 /** Chaque document avec ses avoirs, son retard et ce qui peut s'encaisser ou se rembourser. */

@@ -11,7 +11,8 @@
  * (un webhook Stripe peut être rejoué).
  */
 import { storage } from "./storage";
-import { sendEmail, getSystemEmailConfig } from "./email";
+import { getSystemEmailConfig } from "./email";
+import { sendToPractitioner } from "./routes/helpers/email-sending";
 import { getSubscriptionConfig, createCustomerCredit } from "./stripe-subscription";
 import { renderPractitionerNotice } from "./public-documents";
 import { appUrl } from "./app-url";
@@ -54,11 +55,9 @@ function rewardMessage(r: GrantResult, quoi: string): string {
 }
 
 async function notify(user: any, lines: string[]) {
-  const cfg = getSystemEmailConfig();
-  if (!cfg || !user?.email || !lines.length) return;
+  if (!lines.length) return;
   const mail = renderPractitionerNotice({ subject: "Un mois offert grâce au parrainage", lines, linkUrl: `${appUrl()}/?section=compte#/app/settings`, linkLabel: "Voir mon parrainage" });
-  const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
-  if (!r.ok) console.error(`[parrainage] email non envoyé user=${user.id} : ${r.error}`);
+  await sendToPractitioner(user, mail, "parrainage", getSystemEmailConfig());
 }
 
 /**

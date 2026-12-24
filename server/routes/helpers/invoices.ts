@@ -15,12 +15,12 @@ import {
 } from "../../invoices";
 import { provisionalNumber, clientKind } from "../../einvoicing/document";
 import { sirenFrom, siretFrom, normalizeVatNumber } from "../../einvoicing/identifiers";
-import { appointmentInvoiceAmounts, creditedByInvoice } from "@shared/invoice-amounts";
+import { appointmentInvoiceAmounts, creditedByInvoice, isAwaiting, isInvoice } from "@shared/invoice-amounts";
 import type { Client, Invoice } from "@shared/schema-active";
 
 /** Cumul des avoirs émis sur une facture. */
 export async function creditedCentsOf(inv: Pick<Invoice, "id" | "docType">): Promise<number> {
-  if ((inv.docType || "invoice") !== "invoice") return 0;
+  if (!isInvoice(inv)) return 0;
   return creditedByInvoice(await storage.listCreditNotes(inv.id)).get(inv.id) || 0;
 }
 
@@ -29,9 +29,9 @@ export async function creditedCentsOf(inv: Pick<Invoice, "id" | "docType">): Pro
  * imputés le même jour. Sans cela, le chiffre d'affaires compterait la facture entière.
  */
 export async function settleCreditNotes(inv: Invoice): Promise<void> {
-  if ((inv.docType || "invoice") !== "invoice" || inv.status !== "paid") return;
+  if (!isInvoice(inv) || inv.status !== "paid") return;
   for (const c of await storage.listCreditNotes(inv.id)) {
-    if (c.status !== "issued" && c.status !== "sent") continue;
+    if (!isAwaiting(c)) continue;
     await storage.updateInvoice(c.id, { status: "paid", paidAt: inv.paidAt, paymentMethod: inv.paymentMethod } as any);
   }
 }

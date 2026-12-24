@@ -5,11 +5,13 @@
  * comportement strictement identique (mêmes codes HTTP, mêmes messages, même ordre).
  */
 
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
+import { recordEvent } from "../analytics";
 import { zodMessage } from "../zod-message";
+import { FREE_CATEGORY_LIMIT, hasFullAccess } from "@shared/plan-access";
 import { insertCategorySchema } from "@shared/schema-active";
 
 // Limite les champs modifiables via PATCH, empêchant un attaquant de transférer
@@ -28,6 +30,20 @@ export const patchCategorySchema = z.object({
 const LABELS = {
   name: "Nom de la prestation", description: "Description", durationMinutes: "Durée", priceCents: "Tarif", color: "Couleur", location: "Lieu",
 };
+
+/** Socle gratuit : une seule prestation active (décision 5). Au-delà, répond 402 et rend `true`. */
+async function overFreeLimit(req: AuthedRequest, res: Response): Promise<boolean> {
+  if (!req.user || hasFullAccess(req.user)) return false;
+  const active = (await storage.listCategories(req.userId!)).filter((c) => c.isActive).length;
+  if (active < FREE_CATEGORY_LIMIT) return false;
+  recordEvent(req.userId!, "paid_feature_blocked", { feature: "categories", path: req.path, method: req.method });
+  res.status(402).json({
+    message: `Le compte gratuit inclut ${FREE_CATEGORY_LIMIT} prestation active. Passez à Naturo Pro (19 €/mois) pour en proposer d'autres.`,
+    code: "PLAN_UPGRADE_REQUIRED",
+    feature: "categories",
+  });
+  return true;
+}
 
 export function registerCategoryRoutes(app: Express): void {
   app.get("/api/categories", requireAuth, async (req: AuthedRequest, res) => {
@@ -48,6 +64,7 @@ export function registerCategoryRoutes(app: Express): void {
   }).passthrough();
 
   app.post("/api/categories", requireAuth, async (req: AuthedRequest, res) => {
+    if (await overFreeLimit(req, res)) return;
     const bounds = createBoundsSchema.safeParse(req.body ?? {});
     if (!bounds.success) {
       return res.status(400).json(zodMessage(bounds.error, LABELS));
@@ -61,6 +78,8 @@ export function registerCategoryRoutes(app: Express): void {
     const id = Number(req.params.id);
     const cat = await storage.getCategory(id);
     if (!cat || cat.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
+    // La limite ne joue qu'à la réactivation : les prestations déjà actives restent modifiables.
+    if (req.body?.isActive === true && !cat.isActive && (await overFreeLimit(req, res))) return;
     const parsed = patchCategorySchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const c = await storage.updateCategory(id, parsed.data);

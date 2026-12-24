@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { atCity } from "./display-name";
+import { atCity, invoiceClientName } from "./display-name";
+
+test("destinataire d'un document : la société, sinon la personne, sinon rien", () => {
+  assert.equal(invoiceClientName({ clientCompanyName: "SARL Tilleul", clientFirstName: "Julie", clientLastName: "Martin" }), "SARL Tilleul");
+  assert.equal(invoiceClientName({ clientFirstName: "Julie", clientLastName: null }), "Julie");
+  assert.equal(invoiceClientName({}), "");
+});
 
 test("atCity : l'article d'une ville se contracte, sauf « La » et « L' »", () => {
   assert.equal(atCity("lyon"), "à Lyon");

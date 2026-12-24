@@ -4,6 +4,7 @@ import { Link, useLocation } from "wouter";
 import { Download, FileDown, FileText, Inbox, MoreHorizontal, Plus, Receipt, Send } from "lucide-react";
 import { isSettledByCredit, outstandingCents, receiptsIn, receivedCents, refundsDueCents, signedTotalCents } from "@shared/invoice-amounts";
 import { yearOf, yearRange } from "@shared/cabinet-period";
+import { invoiceClientName } from "@shared/display-name";
 import { AppLayout } from "@/components/AppLayout";
 import type { EInvoicingStatusData } from "@/components/EInvoicingStatus";
 import { EmptyState } from "@/components/EmptyState";
@@ -29,7 +30,7 @@ import { useAuth } from "@/lib/auth";
 import { fromDateInput, invalidateBilling, toDateInput } from "@/lib/invoicing";
 import { formatDateCabinet, formatPrice } from "@/lib/format";
 import {
-  clientOf, filtersFromIntent, matchesFilters, NO_FILTERS, statusDisplay, withBalances, type InvoiceRow, type ListedInvoice,
+  filtersFromIntent, matchesFilters, NO_FILTERS, statusDisplay, withBalances, type InvoiceRow, type ListedInvoice,
 } from "@/lib/invoices-list";
 import { apiRequest } from "@/lib/queryClient";
 import { consumeIntent } from "@/lib/url-intent";
@@ -98,7 +99,7 @@ function MobileInvoiceCard(props: RowProps) {
         <p className="shrink-0 font-bold tabular-nums text-heading">{formatPrice(signedTotalCents(inv))}</p>
       </div>
       <p className="mt-0.5 text-sm text-muted-foreground [overflow-wrap:anywhere]">
-        {clientOf(inv) || "Sans nom"} · {isDraftNumber(inv.number) ? "non émise" : formatDateCabinet(inv.issueDate)}
+        {invoiceClientName(inv) || "Sans nom"} · {isDraftNumber(inv.number) ? "non émise" : formatDateCabinet(inv.issueDate)}
       </p>
       <div className="-mb-2 flex flex-wrap items-center gap-x-2">
         <InvoiceState inv={inv} />
@@ -143,7 +144,7 @@ function PaymentDialog({ inv, onClose }: { inv: ListedInvoice; onClose: () => vo
         <DialogHeader>
           <DialogTitle>{payLabel(inv)}</DialogTitle>
           <DialogDescription>
-            {docLabel(inv)}{clientOf(inv) ? `, ${clientOf(inv)}` : ""} : {formatPrice(Math.abs(inv.totalCents))}.
+            {docLabel(inv)}{invoiceClientName(inv) ? `, ${invoiceClientName(inv)}` : ""} : {formatPrice(Math.abs(inv.totalCents))}.
             {draft && " La facture reçoit son numéro définitif et ne pourra plus être modifiée."}
             {inv.einvoiceExternalId && inv.docType !== "avoir" && " L'encaissement sera aussi déclaré à la plateforme agréée."}
           </DialogDescription>
@@ -356,7 +357,7 @@ function InvoicesPage() {
                           </span>
                         </td>
                         <td className="whitespace-nowrap text-muted-foreground">{isDraftNumber(inv.number) ? "Non émise" : formatDateCabinet(inv.issueDate)}</td>
-                        <td className="[overflow-wrap:anywhere]">{clientOf(inv) || <span className="text-muted-foreground">Sans nom</span>}</td>
+                        <td className="[overflow-wrap:anywhere]">{invoiceClientName(inv) || <span className="text-muted-foreground">Sans nom</span>}</td>
                         <td className="whitespace-nowrap text-right font-bold">{formatPrice(signedTotalCents(inv))}</td>
                         <td><InvoiceState inv={inv} /></td>
                         <td className="whitespace-nowrap py-1.5 text-right"><RowAction inv={inv} {...rowProps} /></td>

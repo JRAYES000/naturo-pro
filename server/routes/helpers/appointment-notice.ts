@@ -8,6 +8,7 @@ import { storage } from "../../storage";
 import { sendEmail, formatRdvDate } from "../../email";
 import { errorSummary } from "../../errors";
 import { escapeHtml } from "../../html-shell";
+import { isLockedDemoUser } from "../../demo-guard";
 import { appointmentVars, manageLink } from "../../email-templates/appointment-vars";
 import { emailButtons, emailShell } from "../../email-templates/defaults";
 import { appointmentIcsAttachment, getClientEmailConfig, sendBookingCancellationEmail } from "./email-sending";
@@ -41,7 +42,7 @@ export function renderMovedEmail(d: {
 export async function notifyClientOfChange(
   kind: "cancelled" | "moved", user: User, before: Appointment, after: Appointment,
 ): Promise<boolean> {
-  if (!noticePossible(kind === "moved" ? after : before)) return false;
+  if (isLockedDemoUser(user) || !noticePossible(kind === "moved" ? after : before)) return false;
   try {
     const cat = after.categoryId ? await storage.getCategory(after.categoryId) : null;
     // La cliente connaît l'ancienne date : c'est elle que l'annulation cite.

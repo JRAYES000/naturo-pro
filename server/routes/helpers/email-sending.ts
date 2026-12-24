@@ -46,6 +46,19 @@ export function getEmailConfigOrSystem(u: any): EmailConfig | null {
   return getEmailConfigForUser(u) ?? getSystemEmailConfig();
 }
 
+/**
+ * E-mail à la praticienne. Un échec est journalisé, jamais bloquant ; rien sans adresse ni configuration.
+ * `cfg` : `getSystemEmailConfig()` pour un message de l'application elle-même.
+ */
+export async function sendToPractitioner(
+  user: any, mail: { subject: string; html: string; text: string }, tag: string, cfg = getEmailConfigOrSystem(user),
+): Promise<void> {
+  if (!user?.email) return;
+  if (!cfg) return console.warn(`[${tag}] aucune configuration d'envoi, user=${user.id}`);
+  const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
+  if (!r.ok) console.error(`[${tag}] échec user=${user.id} : ${r.error}`);
+}
+
 /** Fichier agenda d'un rendez-vous, ou son retrait. `manageUrl` : le lien pour déplacer ou annuler, réservé à la cliente. */
 export function appointmentIcs(
   user: any, appt: any, cat: any, opts: { cancelled?: boolean; attendeeName?: string; attendeeEmail?: string; manageUrl?: string } = {},
@@ -171,14 +184,8 @@ export async function sendNewBookingNotificationEmail(
   cat: any,
   opts?: { depositCents?: number | null; depositNotRequested?: boolean },
 ): Promise<void> {
-  if (!user?.email) return;
-  const cfg = getEmailConfigOrSystem(user);
-  if (!cfg) {
-    console.warn(`[booking-notif] aucune configuration d'envoi, rdv=${appt.id}`);
-    return;
-  }
   const place = appointmentPlace(appt.location || cat?.location, user, "praticienne");
-  const { subject, html, text } = !user.emailVerifiedAt ? renderUnverifiedBookingNotification({
+  const mail = !user.emailVerifiedAt ? renderUnverifiedBookingNotification({
     rdvDateText: formatRdvDate(appt.startAt), pending: appt.status === "pending",
   }) : renderNewBookingNotification({
     place: place.label,
@@ -192,8 +199,7 @@ export async function sendNewBookingNotificationEmail(
     pending: appt.status === "pending",
     depositNotRequested: opts?.depositNotRequested,
   });
-  const r = await sendEmail(cfg, user.email, subject, html, text);
-  if (!r.ok) console.error(`[booking-notif] échec user=${user.id} rdv=${appt.id} : ${r.error}`);
+  await sendToPractitioner(user, mail, `booking-notif rdv=${appt.id}`);
 }
 
 /**

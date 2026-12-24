@@ -469,9 +469,14 @@ describe("routes publiques en production", () => {
       "ancien-nom": profile({ slug: "marie" }),
       svg: profile({ slug: "svg", photoUrl: "data:image/svg+xml;base64,PHN2Zz4=" }),
     };
-    mock.method(storage, "getSeoProfileBySlug", async (slug: string) => {
+    const lire = async (slug: string) => {
       if (slug === "panne") throw new Error("base injoignable");
       return fiches[slug];
+    };
+    mock.method(storage, "getSeoProfileBySlug", lire);
+    mock.method(storage, "getPublicPage", async (slug: string) => {
+      const p = await lire(slug);
+      return p && { profile: p, user: { ...p, specialties: JSON.stringify(p.specialties) }, categories: [] };
     });
     mock.method(storage, "listPublicProfilesForSeo", async () => [profile()]);
     mock.method(console, "error", () => {});

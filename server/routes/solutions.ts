@@ -12,7 +12,7 @@ import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { errorSummary } from "../errors";
 import { completeJson } from "../mistral";
-import { AI_LIMIT_MESSAGE, reserveAiCredit } from "./helpers/ai-credit";
+import { takeAiCredit } from "./helpers/ai-credit";
 import { SOLUTION_CATEGORIES, SAFETY_KEYS, serializeSafety, serializeList } from "@shared/solutions";
 import { buildSolutionDraftMessages, parseSolutionDraft } from "../solutions-ai";
 import { zodMessage } from "../zod-message";
@@ -69,8 +69,8 @@ export function registerSolutionRoutes(app: Express): void {
   app.post("/api/solutions/ai-draft", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = draftBodySchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Indiquez le nom de la solution." });
-    const credit = await reserveAiCredit(req.userId!);
-    if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
+    const credit = await takeAiCredit(req, res);
+    if (!credit) return;
     try {
       const raw = await completeJson(buildSolutionDraftMessages(parsed.data.name, parsed.data.category), { maxTokens: 1200 });
       const draft = parseSolutionDraft(raw);

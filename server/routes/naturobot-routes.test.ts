@@ -23,6 +23,8 @@ const realKey = process.env.OPENROUTER_API_KEY;
 let server: Server;
 let base = "";
 let userId = 0;
+/** Compte de la session, quand un test en a besoin. */
+let sessionUser: Record<string, unknown> | undefined;
 
 type Reply = (body: any, init: any) => Response | Promise<Response>;
 let chat: Reply;
@@ -52,7 +54,7 @@ before(async () => {
   } as any)).id;
   const app = express();
   app.use(express.json({ limit: "8mb" }));
-  app.use((req: any, _res, next) => { req.userId = userId; next(); });
+  app.use((req: any, _res, next) => { req.userId = userId; req.user = sessionUser; next(); });
   registerDiscussionRoutes(app);
   registerContentRoutes(app);
   registerAssistantAdminRoutes(app);
@@ -209,6 +211,22 @@ test("crédit : la limite tient sous des demandes simultanées, et se rend une s
   assert.equal((await call("POST", "/api/content/suggest", { themes: ["Sommeil"] })).status, 429);
   for (const c of credits) { await c.refund(); await c.refund(); }
   assert.equal(await used(), start);
+});
+
+test("compte de démonstration en production : aucun appel à l'IA, aucun crédit pris", async () => {
+  const [avant, credits] = [process.env.NODE_ENV, await used()];
+  sent = [];
+  sessionUser = { id: userId, isDemo: true };
+  process.env.NODE_ENV = "production";
+  try {
+    const r = await call("POST", "/api/content/suggest", { themes: ["Sommeil"] });
+    assert.equal(r.status, 403);
+    assert.equal((await r.json()).code, "DEMO_ACCOUNT");
+  } finally {
+    sessionUser = undefined;
+    if (avant === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = avant;
+  }
+  assert.deepEqual([sent.length, await used()], [0, credits]);
 });
 
 test("Studio : texte coupé en route, la connexion est rompue ; rien produit, crédit rendu", async (t) => {

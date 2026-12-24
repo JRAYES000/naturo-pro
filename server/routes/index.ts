@@ -18,7 +18,7 @@ import { storage } from "../storage";
 import { attachUser, type AuthedRequest } from "../auth";
 import { readLargeBody } from "../body-limits";
 import { demoGuard } from "../demo-guard";
-import { hasFullAccess, isPaidRequest, FREE_CATEGORY_LIMIT, paidFeatureFromPath } from "@shared/plan-access";
+import { hasFullAccess, isPaidRequest, paidFeatureFromPath } from "@shared/plan-access";
 import { recordEvent } from "../analytics";
 import { startCrons } from "./cron";
 import { registerBillingRoutes } from "./billing";
@@ -71,6 +71,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   const BASE_DOMAIN = (process.env.BASE_DOMAIN || "app.ecole-naturo.fr").toLowerCase();
   const IP_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
   app.use(async (req: AuthedRequest, _res, next) => {
+    // Un script ou une police est le même pour toutes : inutile de chercher à qui est la page.
+    if (/^\/(assets|fonts)\//.test(req.path)) return next();
     try {
       const host = (req.hostname || "").toLowerCase();
       if (!host || host === BASE_DOMAIN || host === "localhost" || IP_RE.test(host)) {
@@ -82,7 +84,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       if (!sub || sub === "www") return next();
       // Pas de sous-sous-domaine pour le moment ({foo}.{slug}.app… → on ignore).
       if (sub.includes(".")) return next();
-      const u = await storage.getUserBySlug(sub);
+      const u = await storage.getUserBySlugLight(sub);
       if (u && u.publicPageEnabled) {
         req.tenantUserId = u.id;
         req.tenantSlug = u.slug;
@@ -119,32 +121,15 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!p.startsWith("/api/")) return next();
     try {
       const u = req.user ?? (await storage.getUserById(req.userId));
-      if (u && !hasFullAccess(u)) {
-        if (isPaidRequest(req.method, p)) {
-          const feature = paidFeatureFromPath(p);
-          // Les lectures partent toutes seules à l'ouverture d'une page : elles ne disent pas une envie.
-          if (req.method !== "GET") recordEvent(u.id, "paid_feature_blocked", { feature, path: p, method: req.method });
-          return res.status(402).json({
-            message: "Cette fonctionnalité fait partie de l'abonnement Naturo Pro (19 €/mois). Votre compte gratuit garde l'agenda, la page de réservation et les coordonnées de vos clientes.",
-            code: "PLAN_UPGRADE_REQUIRED",
-            feature,
-          });
-        }
-        // Cap du socle gratuit : une seule prestation active (décision 5). En modification, il ne
-        // joue que si la prestation passe d'inactive à active : les autres restent modifiables.
-        const patched = req.method === "PATCH" && req.body?.isActive === true && p.match(/^\/api\/categories\/(\d+)$/);
-        if (patched || (req.method === "POST" && p === "/api/categories")) {
-          const existing = await storage.listCategories(u.id);
-          const alreadyActive = patched && existing.some((c) => c.id === Number(patched[1]) && c.isActive);
-          if (!alreadyActive && existing.filter((c) => c.isActive).length >= FREE_CATEGORY_LIMIT) {
-            recordEvent(u.id, "paid_feature_blocked", { feature: "categories", path: p, method: req.method });
-            return res.status(402).json({
-              message: `Le compte gratuit inclut ${FREE_CATEGORY_LIMIT} prestation active. Passez à Naturo Pro (19 €/mois) pour en proposer d'autres.`,
-              code: "PLAN_UPGRADE_REQUIRED",
-              feature: "categories",
-            });
-          }
-        }
+      if (u && !hasFullAccess(u) && isPaidRequest(req.method, p)) {
+        const feature = paidFeatureFromPath(p);
+        // Les lectures partent toutes seules à l'ouverture d'une page : elles ne disent pas une envie.
+        if (req.method !== "GET") recordEvent(u.id, "paid_feature_blocked", { feature, path: p, method: req.method });
+        return res.status(402).json({
+          message: "Cette fonctionnalité fait partie de l'abonnement Naturo Pro (19 €/mois). Votre compte gratuit garde l'agenda, la page de réservation et les coordonnées de vos clientes.",
+          code: "PLAN_UPGRADE_REQUIRED",
+          feature,
+        });
       }
     } catch (e: any) {
       console.error("[plan-guard]", errorSummary(e));

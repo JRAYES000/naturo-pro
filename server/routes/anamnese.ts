@@ -13,7 +13,7 @@ import { requireAuth, type AuthedRequest } from "../auth";
 import { scoreAnswers } from "../portal";
 import { genToken } from "./helpers/tokens";
 import { SYSTEM_PROMPT, completeText } from "../mistral";
-import { AI_LIMIT_MESSAGE, reserveAiCredit, type AiCredit } from "./helpers/ai-credit";
+import { takeAiCredit, type AiCredit } from "./helpers/ai-credit";
 import { programmeFromMarkdown } from "./helpers/programme-bridge";
 import { recordEvent } from "../analytics";
 import { sendEmail, sendErrorMessage } from "../email";
@@ -441,7 +441,7 @@ export function registerAnamneseRoutes(app: Express): void {
   // Le programme est créé en BROUILLON : la praticienne relit et ajuste avant
   // tout envoi (même logique de validation humaine que le pont Naturobot).
   app.post("/api/anamnesis-responses/:id/generate-programme", requireAuth, async (req: AuthedRequest, res) => {
-    let credit: AiCredit | undefined;
+    let credit: AiCredit | null = null;
     try {
       const resp = await ownResponse(req);
       if (!resp) return res.status(404).json({ message: "Réponse introuvable" });
@@ -449,8 +449,8 @@ export function registerAnamneseRoutes(app: Express): void {
         return res.status(400).json({ message: "Ce questionnaire n'a pas encore été rempli par la cliente." });
       }
 
-      credit = await reserveAiCredit(req.userId!);
-      if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
+      credit = await takeAiCredit(req, res);
+      if (!credit) return;
 
       const tpl = await templateOf(resp);
       const client = await ownClient(req.userId!, resp.clientId);

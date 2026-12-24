@@ -9,7 +9,7 @@ import {
   buildClientContext, buildSources, feedbackByMessage, ragQuery, searchSnippet, truncateUtf8, NATUROBOT_FEEDBACK_EVENT,
 } from "../naturobot";
 import { errorSummary } from "../errors";
-import { AI_LIMIT_MESSAGE, aiUsageDay, reserveAiCredit } from "./helpers/ai-credit";
+import { aiUsageDay, takeAiCredit } from "./helpers/ai-credit";
 import { zodMessage } from "../zod-message";
 import { CHAT_MAX_CHARS, CHAT_TOO_LONG_MESSAGE, DISCUSSION_DEFAULT_TITLE } from "@shared/naturobot";
 import type { AiDiscussion } from "@shared/schema";
@@ -208,8 +208,8 @@ async function streamReply(req: AuthedRequest, res: Response, d: AiDiscussion, u
   res.on("close", () => { if (!res.writableEnded) abort.abort(); });
 
   const userId = req.userId!;
-  const credit = await reserveAiCredit(userId);
-  if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
+  const credit = await takeAiCredit(req, res);
+  if (!credit) return;
 
   const prior = (await storage.listDiscussionMessages(d.id, CONTEXT_LIMIT)).filter((m) => !replaceIds.includes(m.id));
   const history: ChatTurn[] = prior.map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));

@@ -23,7 +23,7 @@ import express from 'express';
 import type { Express, NextFunction, Request, Response } from 'express';
 import fs from "node:fs";
 import path from "node:path";
-import { storage } from "./storage";
+import { storage, type PublicPage } from "./storage";
 import { appUrl } from "./app-url";
 import type { AuthedRequest } from "./auth";
 import { errorSummary } from "./errors";
@@ -138,7 +138,6 @@ export function publicDataScript(profile: ReturnType<typeof publicProfile>): str
  * `noindex` force cette exclusion pour les pages qui en dépendent (réservation).
  */
 export function buildSeoHead(p: SeoProfile, url: string, canonical: string, { noindex = false } = {}): string {
-  const name = titleCase(p.name);
   const title = profileTitle(p.name, p.city);
   const desc = buildMetaDescription(p);
   const img = shareImage(p, new URL(canonical).origin);
@@ -399,7 +398,9 @@ const sendHtml = (res: Response, html: string, status = 200) =>
  */
 export function registerSeoRoutes(app: Express, clientDir?: string) {
   const isProd = process.env.NODE_ENV === "production";
-  const template = () => fs.readFileSync(path.resolve(clientDir ?? builtClientDir(), "index.html"), "utf-8");
+  // Lu à la première page servie : en développement, ce fichier n'existe pas.
+  let indexHtml: string | undefined;
+  const template = () => (indexHtml ??= fs.readFileSync(path.resolve(clientDir ?? builtClientDir(), "index.html"), "utf-8"));
   const queryOf = (req: Request) => {
     const mark = req.originalUrl.indexOf("?");
     return mark === -1 ? "" : req.originalUrl.slice(mark);
@@ -494,10 +495,9 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
    * Servie IDENTIQUEMENT aux humains et aux robots : plus de détection de user-agent, qui
    * s'était révélée peu fiable.
    */
-  const sendProfile = async (res: Response, next: NextFunction, p: SeoProfile, bookingPath?: string) => {
+  const sendProfile = (res: Response, next: NextFunction, { user, categories, profile: p }: PublicPage, bookingPath?: string) => {
     const canonical = canonicalProfileUrl(appUrl(), p.slug);
-    const u = await storage.getUserBySlug(p.slug);
-    const data = u ? `\n    ${publicDataScript(publicProfile(u, await storage.listCategories(u.id)))}` : "";
+    const data = `\n    ${publicDataScript(publicProfile(user, categories))}`;
     // og:url garde l'adresse de réservation : Facebook ouvre celle-là, pas la canonique.
     const seoHead = buildSeoHead(p, bookingPath ? `${appUrl()}${bookingPath}` : canonical, canonical, { noindex: !!bookingPath }) + data;
     const seoBody = bookingPath ? "" : renderProfileBody(p);
@@ -530,8 +530,8 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
     if (req.tenantNotFound && isProd) return sendHtml(res, applyNoindex(template()), 404);
     if (req.tenantSlug) {
       try {
-        const p = await storage.getSeoProfileBySlug(req.tenantSlug);
-        return p ? await sendProfile(res, next, p) : next();
+        const page = await storage.getPublicPage(req.tenantSlug);
+        return page ? sendProfile(res, next, page) : next();
       } catch (e) {
         return sendUnavailable(req, res, next, e);
       }
@@ -567,13 +567,13 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
   app.get(["/p/:slug", "/p/:slug/book", "/p/:slug/book/:catId"], async (req: Request<{ slug: string; catId?: string }>, res, next) => {
     try {
       const { slug, catId } = req.params;
-      const p = await storage.getSeoProfileBySlug(slug);
-      if (!p || (catId && !/^\d+$/.test(catId))) return next(); // adresse inconnue → 404 par le catch-all (A3)
+      const page = await storage.getPublicPage(slug);
+      if (!page || (catId && !/^\d+$/.test(catId))) return next(); // adresse inconnue → 404 par le catch-all (A3)
       const booking = /^\/p\/[^/]+\/book(\/|$)/.test(req.path);
-      const target = `/p/${p.slug}${booking ? "/book" : ""}${catId ? `/${catId}` : ""}`;
+      const target = `/p/${page.profile.slug}${booking ? "/book" : ""}${catId ? `/${catId}` : ""}`;
       // Ancienne adresse d'une praticienne qui en a changé, ou casse différente.
-      if (p.slug !== slug) return res.redirect(301, `${target}${queryOf(req)}`);
-      await sendProfile(res, next, p, booking ? target : undefined);
+      if (page.profile.slug !== slug) return res.redirect(301, `${target}${queryOf(req)}`);
+      sendProfile(res, next, page, booking ? target : undefined);
     } catch (e) {
       sendUnavailable(req, res, next, e);
     }
@@ -589,6 +589,8 @@ export function serveStatic(app: Express, clientDir = builtClientDir()) {
       `Could not find the build directory: ${clientDir}, make sure to build the client first`,
     );
   }
+  const html = fs.readFileSync(indexPath, "utf-8");
+  const hiddenHtml = applyNoindex(html);
 
   // Assets Vite (JS/CSS) : le nom de fichier contient un hash de contenu — un
   // changement de contenu produit toujours un nouveau nom. Cache long-terme sûr
@@ -611,8 +613,7 @@ export function serveStatic(app: Express, clientDir = builtClientDir()) {
   // Les écrans de l'application sont en 200 mais hors index (décision de Julien,
   // 16/09/2026) : ils ne répondent à aucune recherche.
   app.use("/{*path}", (req: Request, res: Response) => {
-    const html = fs.readFileSync(indexPath, "utf-8");
     const clean = cleanPath(req.originalUrl);
-    sendHtml(res, INDEXABLE_PATHS.has(clean) ? html : applyNoindex(html), isSpaPath(clean) ? 200 : 404);
+    sendHtml(res, INDEXABLE_PATHS.has(clean) ? html : hiddenHtml, isSpaPath(clean) ? 200 : 404);
   });
 }

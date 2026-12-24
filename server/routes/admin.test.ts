@@ -71,14 +71,16 @@ test("changer la formule : un abonnement Stripe en cours ne repasse ni en essai 
   assert.equal((await call("PATCH", `/api/admin/users/${u.id}`, { plan: "suspended" })).status, 200);
 });
 
-test("liste des comptes : compteurs justes, ni photo ni secret, total complet", async () => {
+test("liste des comptes : compteurs justes, ni photo ni secret, total complet", async (t) => {
+  // Les autres fichiers de test créent des comptes en même temps : le total réel bouge entre deux lectures.
+  t.mock.method(storage, "countUsers", async () => 4321);
   const u = await mk("liste", { plan: "free" });
   await storage.createClient(u.id, { firstName: "A", lastName: "B" } as any);
   const r = await call("GET", "/api/admin/users?limit=500");
   const row = r.body.users.find((x: any) => x.id === u.id);
   assert.deepEqual(row._stats, { appointments: 0, clients: 1, invoices: 0 });
   assert.equal("photoUrl" in row || "passwordHash" in row, false);
-  assert.equal(r.body.total, await storage.countUsers());
+  assert.equal(r.body.total, 4321);
   assert.equal((await call("GET", "/api/admin/users?limit=1")).body.users.length, 1);
 });
 

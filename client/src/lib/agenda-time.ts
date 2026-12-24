@@ -5,7 +5,7 @@
  * locale est celle de Paris, et on fait le chemin inverse sur ce qu'il rend. Depuis La Réunion,
  * un rendez-vous saisi à 10:00 partait à 7:00 dans l'e-mail de la cliente.
  */
-import { zonedDateKey, zonedParts, zonedTimeKey, zonedTimeToUtc } from "@shared/zoned-time";
+import { minutesOf, zonedDateKey, zonedParts, zonedTimeKey, zonedTimeToUtc } from "@shared/zoned-time";
 
 export { zonedDateKey as dateKey, zonedTimeKey as timeKey };
 
@@ -49,8 +49,7 @@ export const firstOpening = (day: number, slots: Slot[]): string =>
 export function dayBounds(slots: Slot[], appts: { status?: string | null; source?: string | null; startAt: number; endAt: number }[]): { min: Date; max: Date } {
   let min = 7 * 60, max = 21 * 60;
   const include = (start: string, end: string) => {
-    const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
-    const from = minutes(start), to = minutes(end);
+    const from = minutesOf(start), to = minutesOf(end);
     min = Math.min(min, from);
     // Une séance qui passe minuit va jusqu'au bas de la journée.
     max = Math.max(max, to <= from ? DAY / MINUTE : to);

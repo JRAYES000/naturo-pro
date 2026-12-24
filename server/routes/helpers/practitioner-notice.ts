@@ -2,11 +2,12 @@
  * Prévient la praticienne qu'une cliente a écrit quelque chose pour elle. Rien de santé dans
  * l'e-mail : ni la réponse, ni la remarque, seulement où la lire.
  */
-import { getSystemEmailConfig, sendEmail } from "../../email";
+import { getSystemEmailConfig } from "../../email";
 import { errorSummary } from "../../errors";
 import { renderPractitionerNotice } from "../../public-documents";
 import { appUrl } from "../../app-url";
 import { storage } from "../../storage";
+import { sendToPractitioner } from "./email-sending";
 
 type NoticeKind = "questionnaire" | "releve";
 
@@ -22,11 +23,9 @@ export function renderClientActivityNotice(kind: NoticeKind, clientName: string,
 /** Sans attendre ni faire échouer la réponse à la cliente. */
 export function notifyPractitioner(userId: number, clientId: number | null, kind: NoticeKind): void {
   void (async () => {
-    const [user, client, cfg] = [await storage.getUserById(userId), clientId ? await storage.getClient(clientId) : null, getSystemEmailConfig()];
-    if (!user?.email || !cfg) return;
+    const [user, client] = await Promise.all([storage.getSessionUser(userId), clientId ? storage.getClient(clientId) : null]);
     const url = `${appUrl()}/#${client ? `/app/clients/${client.id}` : "/app/anamnese"}`;
     const mail = renderClientActivityNotice(kind, client ? `${client.firstName} ${client.lastName}`.trim() : "", url);
-    const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
-    if (!r.ok) console.error(`[notice] user=${userId} ${kind} : ${r.error}`);
+    await sendToPractitioner(user, mail, `notice ${kind}`, getSystemEmailConfig());
   })().catch((e) => console.error(`[notice] user=${userId} ${kind} :`, errorSummary(e)));
 }

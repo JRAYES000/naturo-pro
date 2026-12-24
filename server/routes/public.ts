@@ -24,8 +24,9 @@ import { appointmentPayment } from "@shared/appointment-payment";
 import { bookingContactSchema, homeLocation } from "@shared/booking-form";
 import { formatPrice } from "@shared/format";
 import type { Appointment, AppointmentCategory } from "@shared/schema-active";
+import { appointmentMinutes, manageLink, managePath } from "../email-templates/appointment-vars";
 import { appointmentIcs, getEmailConfigOrSystem, sendBookingConfirmationEmail, sendNewBookingNotificationEmail, sendBookingPendingEmail } from "./helpers/email-sending";
-import { acompteDemande, acompteEncaisse, annulerRdvParCliente, deplacerRdv, dureeRdv, estAnnule, reserver } from "./helpers/booking";
+import { acompteDemande, acompteEncaisse, annulerRdvParCliente, deplacerRdv, estAnnule, reserver } from "./helpers/booking";
 import { bookingRules, clampSlotWindow, creneauProposable, creneauxLibres } from "./helpers/booking-slots";
 import { creerRdvDepuisSessionPayee } from "./helpers/stripe-booking";
 import { escapeHtmlMin, htmlFeedbackPage, type FeedbackAction } from "./helpers/html";
@@ -61,7 +62,8 @@ export function publicProfile(u: any, categories: AppointmentCategory[]) {
 const placeOf = (appt: { location?: string | null }, cat: { location?: string | null } | null | undefined, u: any) =>
   appointmentPlace(appt.location || cat?.location, u ?? {});
 
-const manageLink = (token: string) => `/#/manage/${encodeURIComponent(token)}`;
+const sendPage = (res: Response, status: number, ...args: Parameters<typeof htmlFeedbackPage>) =>
+  res.status(status).type("html").send(htmlFeedbackPage(...args));
 
 /** Une page de retour a toujours une issue : reprendre rendez-vous, ou à défaut l'accueil. */
 const bookAgain = (u: { slug?: string | null; publicPageEnabled?: boolean | null } | null | undefined, secondary = false): FeedbackAction =>
@@ -88,7 +90,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
 
   // Créneaux libres entre from et to (ms)
   app.get("/api/public/:slug/availability", async (req, res) => {
-    const u = await storage.getUserBySlug(req.params.slug);
+    const u = await storage.getUserBySlugLight(req.params.slug);
     if (!u || !u.publicPageEnabled) return res.status(404).json({ message: "Page introuvable" });
     // `?from=` (vide) vaut « absent » : Number("") donnerait 0, donc une fenêtre en 1970.
     const { from, to } = clampSlotWindow(
@@ -171,20 +173,18 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
       // L'écran n'annonce un e-mail que si un envoi est possible.
       emailConfigured: !!getEmailConfigOrSystem(u),
       pending: rules.requiresApproval,
-      manageUrl: appt.cancelToken ? manageLink(appt.cancelToken) : null,
+      manageUrl: appt.cancelToken ? managePath(appt.cancelToken) : null,
     });
   });
 
   // ── Retour de paiement Stripe (acompte) ──────────────────────────────────────
   // Le rendez-vous naît ici ou, si l'onglet est fermé, dans le rattrapage : même fonction.
   app.get("/api/public/pay/success", async (req, res) => {
-    const page = (status: number, ...args: Parameters<typeof htmlFeedbackPage>) =>
-      res.status(status).type("html").send(htmlFeedbackPage(...args));
     const userId = Number(req.query.u);
     const sessionId = String(req.query.session_id || "");
     const u = userId && sessionId ? await storage.getUserById(userId) : undefined;
     if (!u || !u.stripeSecretKey) {
-      return page(400, "error", "Lien de retour incomplet",
+      return sendPage(res, 400, "error", "Lien de retour incomplet",
         "Si vous venez de payer, votre paiement est enregistré : ne payez pas une seconde fois et contactez votre praticienne.", [bookAgain(u, true)]);
     }
     const nom = escapeHtmlMin(u.name);
@@ -192,16 +192,16 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     // Affiche ce qui existe vraiment : un rendez-vous supprimé ou annulé n'est pas « confirmé ».
     const afficher = async (appt: Appointment | undefined) => {
       if (!appt || estAnnule(appt)) {
-        return page(200, "warning", "Paiement reçu, rendez-vous non enregistré",
+        return sendPage(res, 200, "warning", "Paiement reçu, rendez-vous non enregistré",
           `Votre paiement est bien arrivé, mais aucun rendez-vous n'est réservé à votre nom. Contactez ${nom} avant de reprendre un créneau, et ne payez pas une seconde fois.`,
           [bookAgain(u, true)]);
       }
       const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
       const token = await storage.ensureCancelToken(appt.id);
-      return page(200, "success", "Votre rendez-vous est confirmé",
+      return sendPage(res, 200, "success", "Votre rendez-vous est confirmé",
         `<strong>${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong><br>${escapeHtmlMin(placeOf(appt, cat, u).label)}<br>avec ${nom}</p>` +
           `<p>Votre acompte${acompteEncaisse(appt) ? ` de ${formatPrice(acompteEncaisse(appt))}` : ""} est bien reçu.`,
-        [{ href: manageLink(token), label: "Gérer mon rendez-vous" }]);
+        [{ href: managePath(token), label: "Gérer mon rendez-vous" }]);
     };
 
     const already = await storage.getAppointmentByStripeSessionId(sessionId);
@@ -209,12 +209,12 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
 
     const session = await retrieveCheckoutSession(u.stripeSecretKey, sessionId);
     if (!session) {
-      return page(502, "warning", "Vérification du paiement en cours",
+      return sendPage(res, 502, "warning", "Vérification du paiement en cours",
         `Votre paiement est peut-être passé. <strong>Ne payez pas une seconde fois.</strong> Si vous ne recevez pas de confirmation dans l'heure, contactez ${nom}.`,
         [{ href: req.originalUrl, label: "Vérifier à nouveau" }]);
     }
     if (session.payment_status !== "paid") {
-      return page(200, "warning", "Paiement non finalisé",
+      return sendPage(res, 200, "warning", "Paiement non finalisé",
         "Rien n'a été confirmé par la banque et votre créneau n'est pas réservé.", [bookAgain(u)]);
     }
 
@@ -224,12 +224,12 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     } catch (e: any) {
       // Session non marquée : le rattrapage réessaie toutes les 30 minutes.
       console.error("[pay/success] création du rendez-vous:", errorSummary(e));
-      return page(503, "warning", "Paiement reçu, confirmation en cours",
+      return sendPage(res, 503, "warning", "Paiement reçu, confirmation en cours",
         "Votre paiement est bien arrivé. L'enregistrement du rendez-vous prend un peu plus de temps que prévu. <strong>Ne payez pas une seconde fois.</strong>",
         [{ href: req.originalUrl, label: "Actualiser" }]);
     }
     if (r.statut === "creneau_pris" || r.statut === "donnees_invalides") {
-      return page(200, "warning", r.statut === "creneau_pris" ? "Ce créneau n'est plus libre" : "Cette prestation n'est plus proposée",
+      return sendPage(res, 200, "warning", r.statut === "creneau_pris" ? "Ce créneau n'est plus libre" : "Cette prestation n'est plus proposée",
         `Votre paiement de ${formatPrice(Number(session.amount_total) || Number(session.metadata?.depositCents) || 0)} est arrivé, mais votre rendez-vous n'est pas réservé. ` +
           `${nom} est prévenue et s'en occupe avec vous. Ne payez pas une seconde fois.`,
         [bookAgain(u, true)]);
@@ -240,35 +240,33 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
   app.get("/api/public/pay/cancel", async (req, res) => {
     const u = req.query.slug ? await storage.getUserBySlug(String(req.query.slug)) : undefined;
     const cat = Number(req.query.cat);
-    res.type("html").send(htmlFeedbackPage("warning", "Paiement interrompu",
+    sendPage(res, 200, "warning", "Paiement interrompu",
       "Rien n'a été débité et le créneau n'est pas réservé.",
-      [u?.publicPageEnabled ? { href: `/p/${u.slug}/book${Number.isInteger(cat) && cat > 0 ? `/${cat}` : ""}`, label: "Reprendre ma réservation" } : bookAgain(null)]));
+      [u?.publicPageEnabled ? { href: `/p/${u.slug}/book${Number.isInteger(cat) && cat > 0 ? `/${cat}` : ""}`, label: "Reprendre ma réservation" } : bookAgain(null)]);
   });
 
   // ─── Présence confirmée par la cliente ──────────────────────────────────────
   // Les messageries ouvrent seules les liens des e-mails pour les analyser : la visite affiche la
   // question, seul le bouton (POST) confirme. Même principe que l'annulation, plus bas.
   const confirmation = async (token: string, confirmer: boolean, res: Response) => {
-    const page = (status: number, ...args: Parameters<typeof htmlFeedbackPage>) =>
-      res.status(status).type("html").send(htmlFeedbackPage(...args));
     let appt = await storage.getAppointmentByConfirmToken(token);
     if (!appt) {
-      return page(404, "error", "Ce lien n'est plus valable",
+      return sendPage(res, 404, "error", "Ce lien n'est plus valable",
         "Votre rendez-vous a peut-être été déplacé depuis cet e-mail. Ouvrez le message le plus récent, ou contactez votre praticienne.", [bookAgain(null)]);
     }
     const u = await storage.getUserById(appt.userId);
     const date = `<strong>${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong>`;
-    if (estAnnule(appt)) return page(200, "warning", "Ce rendez-vous est annulé", `Le rendez-vous du ${date} n'est plus prévu.`, [bookAgain(u)]);
-    if (appt.startAt < Date.now()) return page(200, "info", "Ce rendez-vous est passé", `Il était prévu le ${date}.`, [bookAgain(u)]);
+    if (estAnnule(appt)) return sendPage(res, 200, "warning", "Ce rendez-vous est annulé", `Le rendez-vous du ${date} n'est plus prévu.`, [bookAgain(u)]);
+    if (appt.startAt < Date.now()) return sendPage(res, 200, "info", "Ce rendez-vous est passé", `Il était prévu le ${date}.`, [bookAgain(u)]);
     if (confirmer && !appt.clientConfirmedAt) {
       appt = (await storage.updateAppointment(appt.id, { clientConfirmedAt: Date.now() })) ?? appt;
     }
-    const gerer = { href: manageLink(await storage.ensureCancelToken(appt.id)), label: "Déplacer ou annuler", secondary: true };
+    const gerer = { href: managePath(await storage.ensureCancelToken(appt.id)), label: "Déplacer ou annuler", secondary: true };
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
     const detail = `${date}<br>${escapeHtmlMin(placeOf(appt, cat, u).label)}${u ? `<br>avec ${escapeHtmlMin(u.name)}` : ""}`;
     return appt.clientConfirmedAt
-      ? page(200, "success", "Votre venue est confirmée", detail, [gerer])
-      : page(200, "info", "Serez-vous présente ?", detail,
+      ? sendPage(res, 200, "success", "Votre venue est confirmée", detail, [gerer])
+      : sendPage(res, 200, "info", "Serez-vous présente ?", detail,
         [{ href: `/api/rdv/confirm/${encodeURIComponent(token)}`, label: "Je confirme ma venue", post: true }, gerer]);
   };
   app.get("/api/rdv/confirm/:token", ctx.bookingLimiter, (req, res) => confirmation(String(req.params.token), false, res));
@@ -283,18 +281,18 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     const token = req.params.token;
     const appt = await storage.getAppointmentByCancelToken(token);
     if (!appt) {
-      return res.status(404).type("html").send(htmlFeedbackPage("error", "Ce lien n'est pas valable",
-        "Vérifiez que le lien est complet, ou contactez votre praticienne pour annuler.", [bookAgain(null)]));
+      return sendPage(res, 404, "error", "Ce lien n'est pas valable",
+        "Vérifiez que le lien est complet, ou contactez votre praticienne pour annuler.", [bookAgain(null)]);
     }
     const u = await storage.getUserById(appt.userId);
     const date = `<strong>${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong>`;
     if (estAnnule(appt)) {
-      return res.type("html").send(htmlFeedbackPage("warning", "Ce rendez-vous est déjà annulé",
-        `Le rendez-vous du ${date} n'est plus prévu. Si c'est une erreur, contactez votre praticienne.`, [bookAgain(u)]));
+      return sendPage(res, 200, "warning", "Ce rendez-vous est déjà annulé",
+        `Le rendez-vous du ${date} n'est plus prévu. Si c'est une erreur, contactez votre praticienne.`, [bookAgain(u)]);
     }
-    return res.type("html").send(htmlFeedbackPage("info", "Annuler ou déplacer votre rendez-vous",
+    return sendPage(res, 200, "info", "Annuler ou déplacer votre rendez-vous",
       `Votre rendez-vous du ${date} est toujours prévu. Choisissez à l'étape suivante : l'annuler ou le déplacer.`,
-      [{ href: manageLink(token), label: "Gérer mon rendez-vous" }]));
+      [{ href: managePath(token), label: "Gérer mon rendez-vous" }]);
   });
 
   // ────── Gestion du rendez-vous par la cliente ───────────────────────────────
@@ -334,7 +332,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
         id: appt.id,
         startAt: appt.startAt,
         endAt: appt.endAt,
-        duration: dureeRdv(appt, cat),
+        duration: appointmentMinutes(appt, cat),
         categoryName: cat?.name ?? null,
         status: cancelled ? "cancelled" : appt.status || "confirmed",
         cancelledBy: !cancelled ? null : appt.clientCancelledAt ? "client" : "practitioner",
@@ -367,7 +365,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     if (!appt || !u || estAnnule(appt) || appt.status === "pending") return res.status(404).json({ message: "Lien invalide ou expiré" });
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
     res.type("text/calendar").set("Content-Disposition", 'attachment; filename="rendez-vous.ics"')
-      .send(appointmentIcs(u, appt, cat, { manageUrl: `${APP_URL}${manageLink(req.params.token)}` }));
+      .send(appointmentIcs(u, appt, cat, { manageUrl: manageLink(req.params.token) }));
   });
 
   app.post("/api/public/manage/:token/cancel", async (req, res) => {
@@ -382,12 +380,12 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
   /** Créneaux libres chez la même praticienne. from et to : YYYY-MM-DD, 7 jours à partir d'aujourd'hui sinon. */
   app.get("/api/public/manage/:token/slots", async (req, res) => {
     const appt = await storage.getAppointmentByCancelToken(req.params.token);
-    const u = appt && (await storage.getUserById(appt.userId));
+    const u = appt && (await storage.getSessionUser(appt.userId));
     if (!appt || !u) return res.status(404).json({ message: "Lien invalide ou expiré" });
     if (estAnnule(appt)) return res.status(409).json({ message: "Ce rendez-vous est déjà annulé", code: "ALREADY_CANCELLED" });
 
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-    const durationMin = dureeRdv(appt, cat);
+    const durationMin = appointmentMinutes(appt, cat);
     const { from, to } = clampSlotWindow(
       req.query.from ? new Date(String(req.query.from)).getTime() : NaN,
       req.query.to ? new Date(String(req.query.to)).getTime() : NaN,

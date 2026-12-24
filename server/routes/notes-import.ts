@@ -14,18 +14,14 @@ import { errorSummary } from "../errors";
 import { completeJson } from "../mistral";
 import { extractText } from "../pdf";
 import { zonedDateKey, zonedTimeToUtc } from "../timezone";
-import { AI_LIMIT_MESSAGE, aiUsageDay, reserveAiCredit } from "./helpers/ai-credit";
-import { buildNotesImportMessages, parseImportedConsultations, NOTE_FIELDS, NOTES_IMPORT_MAX_CHARS } from "../notes-import";
+import { NOTE_FIELDS, noteHasContent, type NoteField } from "@shared/consultation-note";
+import { aiUsageDay, takeAiCredit } from "./helpers/ai-credit";
+import { buildNotesImportMessages, parseImportedConsultations, NOTES_IMPORT_MAX_CHARS } from "../notes-import";
 
+const noteText = z.string().max(10_000).default("");
 const consultationSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
-  motif: z.string().max(10_000).default(""),
-  anamnese: z.string().max(10_000).default(""),
-  bilan: z.string().max(10_000).default(""),
-  conseilsAlimentaires: z.string().max(10_000).default(""),
-  hygieneDeVie: z.string().max(10_000).default(""),
-  suivi: z.string().max(10_000).default(""),
-  notesLibres: z.string().max(10_000).default(""),
+  ...(Object.fromEntries(NOTE_FIELDS.map((f) => [f, noteText])) as Record<NoteField, typeof noteText>),
 });
 
 export function registerNotesImportRoutes(app: Express): void {
@@ -50,8 +46,8 @@ export function registerNotesImportRoutes(app: Express): void {
     }
     if (text.length < 20) return res.status(400).json({ message: "Collez au moins quelques lignes de notes." });
 
-    const credit = await reserveAiCredit(req.userId!);
-    if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
+    const credit = await takeAiCredit(req, res);
+    if (!credit) return;
     const day = aiUsageDay();
     try {
       const raw = await completeJson(buildNotesImportMessages(text, `${client.firstName} ${client.lastName}`, day));
@@ -80,7 +76,7 @@ export function registerNotesImportRoutes(app: Express): void {
     const today = zonedDateKey(Date.now());
     const future = parsed.data.consultations.findIndex((c) => c.date && c.date > today);
     if (future >= 0) return res.status(400).json({ message: `Consultation ${future + 1} : la date est dans le futur, corrigez-la.` });
-    const filled = parsed.data.consultations.filter((c) => NOTE_FIELDS.some((f) => c[f].trim()));
+    const filled = parsed.data.consultations.filter(noteHasContent);
     let created = 0;
     for (const c of filled) {
       let apptId: number | null = null;
@@ -101,9 +97,7 @@ export function registerNotesImportRoutes(app: Express): void {
         const now = Date.now();
         await storage.createNote({
           appointmentId: appt.id, clientId: client.id, userId: req.userId!,
-          motif: c.motif || null, anamnese: c.anamnese || null, bilan: c.bilan || null,
-          conseilsAlimentaires: c.conseilsAlimentaires || null, hygieneDeVie: c.hygieneDeVie || null,
-          suivi: c.suivi || null, notesLibres: c.notesLibres || null,
+          ...Object.fromEntries(NOTE_FIELDS.map((f) => [f, c[f] || null])),
           // Datée de la consultation d'origine : l'historique et la chronologie la rangent à sa place.
           createdAt: startAt, updatedAt: now,
         } as any);

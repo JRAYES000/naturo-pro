@@ -6,6 +6,7 @@
  */
 import { appointmentPayment } from "@shared/appointment-payment";
 import { clientPlaceLabel } from "@shared/appointment-place";
+import { daysBetween } from "@shared/cabinet-period";
 import { durationLabel, formatDateHeureCabinet, formatHeureCabinet, formatJourCabinet, formatTarif } from "@shared/format";
 import { appUrl } from "../app-url";
 import { zonedDateKey, zonedParts, zonedTimeToUtc } from "../timezone";
@@ -22,15 +23,9 @@ type Practitioner = {
   slug?: string | null; publicPageEnabled?: boolean | null;
 };
 
-/** Jours civils du cabinet entre aujourd'hui et le rendez-vous : 0 aujourd'hui, 1 demain. */
-export function daysUntil(startAt: number, now = Date.now()): number {
-  const day = (ms: number) => { const p = zonedParts(ms); return Date.UTC(p.year, p.month - 1, p.day); };
-  return Math.round((day(startAt) - day(now)) / 86_400_000);
-}
-
 /** « aujourd'hui », « demain », sinon « le lundi 28 décembre ». */
 export function whenLabel(startAt: number, now = Date.now()): string {
-  const days = daysUntil(startAt, now);
+  const days = daysBetween(now, startAt);
   if (days === 0) return "aujourd'hui";
   if (days === 1) return "demain";
   const sameYear = zonedDateKey(startAt).slice(0, 4) === zonedDateKey(now).slice(0, 4);
@@ -46,7 +41,9 @@ export function appointmentMinutes(appt: { startAt: number; endAt?: number | nul
 
 /** Page de réservation en ligne, vide si elle n'est pas publiée. */
 export const bookingLink = (user: Practitioner): string => (user.publicPageEnabled && user.slug ? `${appUrl()}/p/${user.slug}` : "");
-export const manageLink = (cancelToken: string | null | undefined): string => (cancelToken ? `${appUrl()}/#/manage/${cancelToken}` : "");
+/** Page où la cliente déplace ou annule : l'adresse dans l'application, puis le lien complet, pour un e-mail. */
+export const managePath = (cancelToken: string): string => `/#/manage/${encodeURIComponent(cancelToken)}`;
+export const manageLink = (cancelToken: string | null | undefined): string => (cancelToken ? `${appUrl()}${managePath(cancelToken)}` : "");
 
 /**
  * Ce qui est déjà réglé. Rien quand rien n'est payé : l'application ne sait pas si la séance est

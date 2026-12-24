@@ -31,6 +31,7 @@ import {
   newPortalToken, hashPortalToken, programStages, currentStage, adherenceStats, addDays, DAY_RE,
   type ProgramSection,
 } from "../portal";
+import { managePath } from "../email-templates/appointment-vars";
 import { emailButtons, emailShell } from "../email-templates/defaults";
 import { getClientEmailConfig } from "./helpers/email-sending";
 import { notifyPractitioner } from "./helpers/practitioner-notice";
@@ -188,7 +189,7 @@ export function registerPortalRoutes(app: Express): void {
         place: place.label, meetLink: place.kind === "visio" ? a.googleMeetLink ?? null : null,
         // « Non payé » n'apprend rien avant la séance ; un acompte ou un règlement reçu, si.
         payment: payment.kind === "unpaid" || payment.kind === "free" ? null : { label: payment.label, dueCents: payment.dueCents },
-        manageUrl: manage ? `/#/manage/${manage}` : null,
+        manageUrl: manage ? managePath(manage) : null,
       });
     }
 

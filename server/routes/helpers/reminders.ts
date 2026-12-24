@@ -6,11 +6,12 @@
  */
 
 import { appointmentPlace } from "@shared/appointment-place";
+import { daysBetween } from "@shared/cabinet-period";
 import { formatJourCabinet } from "@shared/format";
 import { hasFullAccess } from "@shared/plan-access";
 import { sendEmail, renderRecapEmail, renderReviewRequestEmail, type RecapAppointmentRow } from "../../email";
 import { appUrl } from "../../app-url";
-import { appointmentVars, bookingLink, daysUntil, manageLink } from "../../email-templates/appointment-vars";
+import { appointmentVars, bookingLink, manageLink } from "../../email-templates/appointment-vars";
 import { renderUserTemplate } from "../../email-templates/render-user";
 import { unsubscribeHeaders, unsubscribeUrl } from "../../broadcast";
 import { storage } from "../../storage";
@@ -101,7 +102,7 @@ export async function buildReminder(appt: any, user: any, now = Date.now()) {
     confirmLink: `${appUrl()}/api/rdv/confirm/${confirmToken}`,
     cancelLink: manageLink(cancelToken),
   });
-  const days = daysUntil(appt.startAt, now);
+  const days = daysBetween(now, appt.startAt);
   const mail = await renderUserTemplate(user.id, "reminder_d1", vars, {
     accept: (saved) => days === 1 || /\{\{\s*appointment\.when\s*\}\}/.test(saved.subject + saved.bodyHtml),
   });
@@ -293,7 +294,7 @@ export function clientsARelancer(
     if (!key || !last || c.archivedAt || c.emailOptOutAt || written.has(key)) continue;
     if ((idsByAddress.get(key) ?? []).some((id) => hasFuture.has(id))) continue;
     if (c.lastFollowupSentAt && c.lastFollowupSentAt > last) continue;
-    const days = -daysUntil(last, nowMs);
+    const days = daysBetween(last, nowMs);
     if (days < RELANCE_DAYS || days > RELANCE_DAYS + RELANCE_TOLERANCE_DAYS) continue;
     written.add(key);
     out.push({ client: c, lastApptMs: last });
@@ -318,7 +319,8 @@ export async function sendFollowupsForUser(user: any, deps: SendDeps = {}): Prom
 
   const [clients, appointments, events] = await Promise.all([
     storage.listClients(user.id),
-    storage.listAllAppointments(user.id),
+    // Une cliente vue avant cette fenêtre n'est jamais relancée : inutile de relire tout l'historique.
+    storage.listAppointments(user.id, Date.now() - (RELANCE_DAYS + RELANCE_TOLERANCE_DAYS + 2) * 86_400_000, Number.MAX_SAFE_INTEGER),
     storage.listUserAnalyticsEvents(user.id, "relance_envoyee"),
   ]);
   // Relances parties avant la colonne last_followup_sent_at : seul le journal les connaît.

@@ -18,6 +18,7 @@ import { isProvisionalNumber } from "../einvoicing/document";
 import { formatDateFR, paymentMethodLabel } from "../invoices";
 import { monthKey, monthRange, type Period } from "@shared/cabinet-period";
 import { toCsv, type CsvValue } from "@shared/csv";
+import { invoiceClientName } from "@shared/display-name";
 import {
   outstandingCents, receiptDate, receiptsIn, receivedCents, refundsDueCents, signedTotalCents,
 } from "@shared/invoice-amounts";
@@ -34,7 +35,12 @@ type Appt = { id: number; status: string | null; endAt: number; categoryId: numb
 export const isHonoured = (a: Pick<Appt, "status" | "endAt">, now: number): boolean =>
   a.status === "completed" || (a.status === "confirmed" && a.endAt <= now);
 
-/** `categoryByAppt` : prestation de chaque rendez-vous facturé, même hors de la période. */
+/** Facture dont une recette tient sa prestation : un avoir n'a pas de rendez-vous, celle qu'il corrige en a un. */
+const sourceOf = (i: InvoiceSummary, byId: Map<number, InvoiceSummary>): InvoiceSummary =>
+  (i.creditedInvoiceId && byId.get(i.creditedInvoiceId)) || i;
+const indexById = (invoices: InvoiceSummary[]) => new Map(invoices.map((i) => [i.id, i]));
+
+/** `categoryByAppt` : prestation des rendez-vous encaissés sur la période, même s'ils ont eu lieu avant. */
 export function computeOverview(
   invoices: InvoiceSummary[], appts: Appt[], categoryByAppt: Map<number, number | null>,
   categoryNames: Map<number, string>, period: Period, now = Date.now(),
@@ -44,11 +50,10 @@ export function computeOverview(
   const row = (id: number) => byCategory.get(id) ?? byCategory.set(id, { count: 0, caCents: 0 }).get(id)!;
   for (const a of honoured) if (a.categoryId) row(a.categoryId).count++;
 
-  const byId = new Map(invoices.map((i) => [i.id, i]));
+  const byId = indexById(invoices);
   for (const i of receiptsIn(invoices, period)) {
-    // Un avoir n'a pas de rendez-vous : il se déduit de la prestation de la facture qu'il corrige.
-    const source = i.creditedInvoiceId ? byId.get(i.creditedInvoiceId) ?? i : i;
-    const categoryId = source.appointmentId ? categoryByAppt.get(source.appointmentId) : null;
+    const { appointmentId } = sourceOf(i, byId);
+    const categoryId = appointmentId ? categoryByAppt.get(appointmentId) : null;
     if (categoryId) row(categoryId).caCents += signedTotalCents(i);
   }
 
@@ -65,8 +70,6 @@ export function computeOverview(
   };
 }
 
-const clientOf = (i: InvoiceSummary) =>
-  i.clientCompanyName || `${i.clientFirstName || ""} ${i.clientLastName || ""}`.trim();
 const NATURE: Record<string, string> = { services: "Prestation de services", goods: "Vente de biens", mixed: "Mixte" };
 const STATUS_LABELS: Record<string, string> = { issued: "Émise", sent: "Envoyée", paid: "Payée", cancelled: "Annulée" };
 
@@ -82,7 +85,7 @@ export function receiptsRows(invoices: InvoiceSummary[], period: Period): CsvVal
       .map((i) => [
         formatDateFR(receiptDate(i)),
         `${i.docType === "avoir" ? "Avoir" : "Facture"} ${i.number}`,
-        clientOf(i),
+        invoiceClientName(i),
         NATURE[i.operationCategory || "services"] || NATURE.services,
         paymentMethodLabel(i.paymentMethod),
         { cents: signedTotalCents(i) },
@@ -100,7 +103,7 @@ export function salesRows(invoices: InvoiceSummary[]): CsvValue[][] {
       .map((i) => {
         const signed = (cents: number | null) => ({ cents: (i.docType === "avoir" ? -1 : 1) * Math.abs(cents || 0) });
         return [
-          formatDateFR(i.issueDate), i.number, i.docType === "avoir" ? "Avoir" : "Facture", clientOf(i), i.clientSiren || "",
+          formatDateFR(i.issueDate), i.number, i.docType === "avoir" ? "Avoir" : "Facture", invoiceClientName(i), i.clientSiren || "",
           signed(i.subtotalCents), signed(i.vatCents), signed(i.totalCents),
           STATUS_LABELS[i.status] || i.status,
           { cents: i.status === "cancelled" ? 0 : signedTotalCents(i) },
@@ -128,8 +131,9 @@ export function registerStatsRoutes(app: Express): void {
       const [invoices, appts, categories] = await Promise.all([
         storage.listInvoices(userId), storage.listAppointments(userId, period.from, period.to), storage.listCategories(userId),
       ]);
-      const invoiced = Array.from(new Set(invoices.map((i) => i.appointmentId).filter((id): id is number => !!id)));
-      const cited = await storage.listAppointmentCategories(userId, invoiced);
+      const byId = indexById(invoices);
+      const paidAppts = receiptsIn(invoices, period).map((i) => sourceOf(i, byId).appointmentId).filter((id): id is number => !!id);
+      const cited = await storage.listAppointmentCategories(userId, Array.from(new Set(paidAppts)));
       res.json(computeOverview(
         invoices, appts, new Map(cited.map((a) => [a.id, a.categoryId])),
         new Map(categories.map((c) => [c.id, c.name])), period,
