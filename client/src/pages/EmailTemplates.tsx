@@ -36,7 +36,7 @@ import { SaveBar } from "@/components/SaveBar";
 import { FeatureGate } from "@/components/FeatureGate";
 import { useAuth } from "@/lib/auth";
 import {
-  addConfirmButton, insertHtml, varName, varsForKind, withChips, withoutChips, type EmailKind, type TemplateVariable,
+  addConfirmButton, insertHtml, subjectFromLabels, subjectWithLabels, varName, varsForKind, withChips, withoutChips, type EmailKind, type TemplateVariable,
 } from "@/lib/template-vars";
 import { findUnknownTemplateVars } from "@/lib/template-vars-check";
 
@@ -102,7 +102,7 @@ const EDITOR_CLASS = "overflow-hidden rounded-md border border-input bg-card [ov
   + "[&_.rsw-toolbar]:flex-wrap [&_.rsw-toolbar]:border-border [&_.rsw-toolbar]:bg-muted [&_.rsw-btn]:h-9 [&_.rsw-btn]:w-9 [&_.rsw-btn]:text-foreground tactile:[&_.rsw-btn]:h-11 tactile:[&_.rsw-btn]:w-11 [&_.rsw-btn:hover]:bg-secondary "
   + "[&_.rsw-ce_p]:mb-3 [&_.rsw-ce_h1]:mb-3 [&_.rsw-ce_h1]:text-xl [&_.rsw-ce_ul]:list-disc [&_.rsw-ce_ul]:pl-5 [&_.rsw-ce_ol]:list-decimal [&_.rsw-ce_ol]:pl-5 "
   + "[&_.info]:mb-3 [&_.info]:rounded-md [&_.info]:border [&_.info]:border-border [&_.info]:px-3 [&_.info]:pt-3 [&_a]:text-primary [&_a]:underline "
-  + "[&_.btn]:my-1 [&_.btn]:inline-block [&_.btn]:rounded-md [&_.btn]:border [&_.btn]:border-primary [&_.btn]:px-3 [&_.btn]:py-1.5 [&_.btn]:font-bold [&_.btn]:no-underline "
+  + "[&_.btn-row]:mb-3 [&_.btn]:my-1 [&_.btn]:inline-block [&_.btn]:rounded-md [&_.btn]:border [&_.btn]:border-primary [&_.btn]:px-3 [&_.btn]:py-2.5 [&_.btn]:font-bold [&_.btn]:no-underline "
   + "[&_[data-var]]:rounded-sm [&_[data-var]]:bg-secondary [&_[data-var]]:px-1.5 [&_[data-var]]:py-0.5 [&_[data-var]]:text-sm [&_[data-var]]:font-semibold [&_[data-var]]:text-secondary-foreground";
 
 /** Insère au curseur d'un champ de texte ; rend la nouvelle valeur. */
@@ -253,7 +253,7 @@ function EmailTemplates() {
   function insert(v: TemplateVariable) {
     if (!draft) return;
     if (lastField.current === "subject" && !v.button && subjectRef.current) {
-      edit({ subject: insertInField(subjectRef.current, v.placeholder) });
+      edit({ subject: subjectFromLabels(insertInField(subjectRef.current, `[${v.label}]`)) });
       return;
     }
     if (draft.advanced) {
@@ -302,7 +302,7 @@ function EmailTemplates() {
           <p className="mb-2 font-semibold text-foreground">Modifier un texte</p>
           <ol>
             <li>Choisissez l'e-mail dans les onglets.</li>
-            <li>Écrivez votre texte. Les étiquettes vertes, comme « Prénom de la cliente », sont remplies à l'envoi.</li>
+            <li>Écrivez votre texte. Les étiquettes vertes, comme « Prénom de la cliente », sont remplies à l'envoi. Un clic sur les boutons « + » en ajoute.</li>
             <li>Vérifiez l'aperçu, puis enregistrez.</li>
           </ol>
         </div>
@@ -342,8 +342,8 @@ function EmailTemplates() {
                 <p className="text-sm text-muted-foreground">{KIND_DESCRIPTIONS[kind]}</p>
               </CardHeader>
               <CardContent className="space-y-4">
-                <Field label="Objet de l'e-mail">
-                  <Input ref={subjectRef} value={draft.subject} maxLength={500} onFocus={() => { lastField.current = "subject"; }} onChange={(e) => edit({ subject: e.target.value })} data-testid="input-subject" />
+                <Field label="Objet de l'e-mail" help="Les mots entre crochets sont remplis à l'envoi.">
+                  <Input ref={subjectRef} value={subjectWithLabels(draft.subject)} maxLength={400} onFocus={() => { lastField.current = "subject"; }} onChange={(e) => edit({ subject: subjectFromLabels(e.target.value) })} data-testid="input-subject" />
                 </Field>
 
                 {oldFormat && (

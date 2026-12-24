@@ -64,6 +64,16 @@ export function withoutChips(html: string): string {
   return html.replace(/<span\b[^>]*\bdata-var="([^"]+)"[^>]*>[\s\S]*?<\/span>/gi, "{{$1}}");
 }
 
+/** Objet → champ de saisie : « {{appointment.date}} » y devient « [Date et heure] ». */
+export function subjectWithLabels(subject: string): string {
+  return subject.replace(/\{\{\s*([^{}#/\s]+)\s*\}\}/g, (raw, name: string) => (LABELS.has(name) ? `[${LABELS.get(name)}]` : raw));
+}
+
+/** Champ de saisie → objet. */
+export function subjectFromLabels(text: string): string {
+  return TEMPLATE_VARS.reduce((out, v) => out.replaceAll(`[${v.label}]`, v.placeholder), text);
+}
+
 /** Code à insérer dans l'éditeur ou dans le HTML : une étiquette, ou un bouton pour un lien. */
 export function insertHtml(v: TemplateVariable, visual: boolean): string {
   if (v.button) return `<a href="${v.placeholder}" class="btn ${v.placeholder === "{{cancelLink}}" ? "btn-secondary" : "btn-primary"}">${v.button}</a>`;
