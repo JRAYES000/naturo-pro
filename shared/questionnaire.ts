@@ -99,6 +99,27 @@ export function answerRows(questions: Array<Pick<Question, "id" | "label" | "req
   ];
 }
 
+/**
+ * Brouillon relu à l'ouverture : le modèle a pu changer depuis. On ne garde que ce que la page sait
+ * encore afficher, sinon la cliente enverrait une réponse qu'elle ne voit pas.
+ */
+export function usableDraft(questions: Question[], draft: Answers): Answers {
+  const out: Answers = {};
+  for (const q of questions) {
+    const value = draft[q.id];
+    const options = hasOptions(q.type) ? q.options ?? [] : [];
+    if (q.type === "scale") {
+      if (typeof value === "number" && value >= 1 && value <= 10) out[q.id] = value;
+    } else if (q.type === "multi" && options.length) {
+      const kept = Array.isArray(value) ? value.filter((v) => options.includes(v)) : [];
+      if (kept.length) out[q.id] = kept;
+    } else if (typeof value === "string" && (!options.length || options.includes(value))) {
+      out[q.id] = value;
+    }
+  }
+  return out;
+}
+
 // ── Modèle ───────────────────────────────────────────────────────────────────
 
 /** Question en cours d'édition : `pendingOption` est la réponse tapée mais pas encore ajoutée. */

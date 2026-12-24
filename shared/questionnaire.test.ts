@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   answerRows, cleanQuestions, findMissingRequiredAnswers, parseAnswers, parseQuestions, questionsOfResponse,
-  templateProblem, DELETED_QUESTION_LABEL, type DraftQuestion, type Question,
+  templateProblem, usableDraft, DELETED_QUESTION_LABEL, type DraftQuestion, type Question,
 } from "./questionnaire";
 
 const texte = (id: string, label = "Votre sommeil ?"): Question => ({ id, label, type: "text" });
@@ -69,4 +69,17 @@ test("un barème incomplet est refusé au lieu d'être effacé en silence", () =
   assert.equal(templateProblem({ questions, scoring: { higherIsBetter: true, bands: [bands[0], { upTo: 39, label: "Haute" }] } })?.index, 1);
   assert.equal(templateProblem({ questions: [texte("a")], scoring: { higherIsBetter: true, bands: [bands[0]] } })?.field, "scoring");
   assert.equal(templateProblem({ questions, scoring: { higherIsBetter: true, bands: [bands[0]] } }), null);
+});
+
+test("brouillon relu : ce que la page ne sait plus afficher est écarté", () => {
+  const questions: Question[] = [
+    texte("t"), { id: "e", label: "Énergie", type: "scale" },
+    { id: "c", label: "Sommeil", type: "choice", options: ["Bon", "Mauvais"] },
+    { id: "m", label: "Gênes", type: "multi", options: ["Peau", "Dos"] }, { id: "v", label: "Sans choix", type: "multi", options: [] },
+  ];
+  assert.deepEqual(
+    usableDraft(questions, { t: "Oui", e: 7, c: "Moyen", m: ["Dos", "Genou"], v: "Libre", disparue: "x" }),
+    { t: "Oui", e: 7, m: ["Dos"], v: "Libre" },
+  );
+  assert.deepEqual(usableDraft(questions, { t: ["liste"], e: "7", c: "Bon", m: "Dos" }), { c: "Bon" });
 });
