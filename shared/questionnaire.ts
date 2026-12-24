@@ -146,16 +146,19 @@ export function cleanQuestions(questions: DraftQuestion[]): Question[] {
   });
 }
 
+/** Barème en cours d'édition : la borne d'un palier peut être vide le temps de la saisie. */
+export type DraftScoring = Omit<Scoring, "bands"> & { bands: Array<{ upTo: number | null; label: string }> };
+
 export interface TemplateProblem {
   message: string;
   /** Champ à corriger, pour y conduire la praticienne. */
-  field: "name" | "questions" | "label" | "options" | "scoring" | "band";
+  field: "name" | "questions" | "label" | "options" | "scoring" | "band" | "bandLimit";
   /** Rang de la question ou du palier concerné. */
   index?: number;
 }
 
 /** Premier défaut qui rendrait le questionnaire inutilisable, ou `null`. Ne contrôle que ce qui est fourni. */
-export function templateProblem(tpl: { name?: string; questions?: Question[]; scoring?: Scoring | null }): TemplateProblem | null {
+export function templateProblem(tpl: { name?: string; questions?: Question[]; scoring?: DraftScoring | null }): TemplateProblem | null {
   const { name, questions, scoring } = tpl;
   if (name !== undefined && !name.trim()) return { field: "name", message: "Donnez un nom au modèle." };
   if (questions && !questions.length) return { field: "questions", message: "Ajoutez au moins une question." };
@@ -172,8 +175,9 @@ export function templateProblem(tpl: { name?: string; questions?: Question[]; sc
   if (!scoring.bands.length) return { field: "scoring", message: "Ajoutez au moins un palier au bilan noté." };
   for (const [index, b] of Array.from(scoring.bands.entries())) {
     if (!b.label.trim()) return { field: "band", index, message: `Donnez un nom au palier ${index + 1}.` };
+    if (b.upTo === null || b.upTo > 100) return { field: "bandLimit", index, message: `Indiquez jusqu'à quel score va le palier ${index + 1}, de 0 à 100.` };
     if (scoring.bands.findIndex((x) => x.upTo === b.upTo) < index) {
-      return { field: "band", index, message: `Deux paliers s'arrêtent à ${b.upTo} : changez l'un des deux.` };
+      return { field: "bandLimit", index, message: `Deux paliers s'arrêtent à ${b.upTo} : changez l'un des deux.` };
     }
   }
   if (questions && !questions.some((q) => q.type === "scale")) {
