@@ -6,7 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ThumbsDown } from "lucide-react";
 import { Loading } from "@/components/Loading";
 import { LoadError } from "@/components/LoadError";
-import { plural } from "@/lib/format";
+import { AssistantMarkdown } from "@/components/assistant/AssistantMarkdown";
+import { formatDateCourteCabinet, plural } from "@/lib/format";
 
 type Negative = { messageId: number; question: string; answer: string; createdAt: number };
 
@@ -17,7 +18,7 @@ export function FeedbackReview() {
   return (
     <div className="card-naturo mb-6" data-testid="card-naturobot-feedback">
       <h2 className="mb-1 flex items-center gap-2 text-lg">
-        <ThumbsDown className="h-4 w-4 text-muted-foreground" /> Réponses jugées décevantes
+        <ThumbsDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /> Réponses jugées décevantes
       </h2>
       <p className="text-sm text-muted-foreground mb-3">
         {data?.total
@@ -31,15 +32,15 @@ export function FeedbackReview() {
       ) : !data?.negative.length ? (
         <p className="text-sm text-muted-foreground">Aucune réponse signalée pour l'instant.</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-border">
           {data.negative.map((n) => (
-            <li key={n.messageId} className="rounded-md border border-border">
+            <li key={n.messageId}>
               <details>
-                <summary className="cursor-pointer break-words px-3 py-2 text-sm tactile:py-3">
+                <summary className="cursor-pointer break-words rounded-sm py-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <span className="font-semibold">{n.question || "(question introuvable)"}</span>
-                  <span className="ml-2 text-xs text-muted-foreground">{new Date(n.createdAt).toLocaleDateString("fr-FR")}</span>
+                  <span className="ml-2 text-xs text-muted-foreground">{formatDateCourteCabinet(n.createdAt)}</span>
                 </summary>
-                <p className="px-3 pb-3 text-sm text-muted-foreground whitespace-pre-wrap break-words">{n.answer}</p>
+                <AssistantMarkdown content={n.answer} className="max-w-[75ch] pb-4 sm:pl-4" />
               </details>
             </li>
           ))}

@@ -11,13 +11,10 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type K
 import { useParams, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Send, Trash2, Sparkles, Info, Copy, Check, Pencil, ShieldCheck, Plus, FileText, BookMarked, ChevronDown, X, Square, ArrowDown, CornerDownLeft, ClipboardCopy, ThumbsUp, ThumbsDown, RefreshCw, Mic, MicOff, MoreHorizontal, MessagesSquare } from "lucide-react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
 import { Loading } from "@/components/Loading";
 import { LoadError } from "@/components/LoadError";
-import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -27,7 +24,10 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { useCopy } from "@/hooks/use-copy";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { formatDate, formatDateCabinet } from "@/lib/format";
 import { withIntent } from "@/lib/url-intent";
+import { AiQuota, useAiQuota } from "@/components/assistant/AiQuota";
+import { AssistantMarkdown } from "@/components/assistant/AssistantMarkdown";
 import { NewDiscussionDialog } from "@/components/assistant/NewDiscussionDialog";
 import { DiscussionList } from "@/components/assistant/DiscussionSidebar";
 import { NaturobotTabs } from "@/components/assistant/NaturobotTabs";
@@ -36,6 +36,7 @@ import { stripMarkdown } from "@shared/markdown";
 import { CHAT_MAX_CHARS, CHAT_TOO_LONG_MESSAGE, clientContextLines } from "@shared/naturobot";
 import type { AiChatMessage, AiDiscussion, AiSavedReply, Client } from "@shared/schema";
 import { useDictation } from "@/hooks/use-dictation";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";
 
@@ -98,34 +99,6 @@ function Avatar({ src, fallback, title }: { src?: string | null; fallback: React
   );
 }
 
-// Rendu Markdown : tables GFM lisibles (bordées + scroll horizontal) et lignes
-// horizontales (`---`) masquées (le modèle en émet entre les chapitres, inutiles).
-const mdComponents: Components = {
-  hr: () => null,
-  a: ({ node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2" />,
-  blockquote: ({ node, ...props }) => <blockquote className="my-2 rounded-md border-l-0 bg-secondary/60 px-3 py-1 not-italic text-foreground [&_p]:before:content-none [&_p]:after:content-none" {...props} />,
-  code: ({ node, className, ...props }) => <code className={`${className ?? ""} rounded-sm bg-muted px-1 py-0.5 text-[0.85em] before:content-none after:content-none`} {...props} />,
-  table: ({ node, ...props }) => (
-    <div className="my-2 rounded-lg border border-border overflow-hidden">
-      <div className="overflow-x-auto">
-        <table className="my-0 w-full text-xs border-collapse [&_tbody_tr:nth-child(even)]:bg-muted/50" {...props} />
-      </div>
-    </div>
-  ),
-  th: ({ node, ...props }) => (
-    <th className="bg-primary !text-primary-foreground px-2.5 py-1.5 text-left font-semibold whitespace-nowrap" {...props} />
-  ),
-  td: ({ node, ...props }) => (
-    <td className="px-2.5 py-1.5 border-t border-border align-top" {...props} />
-  ),
-};
-
-function formatTime(ts?: number | string | Date | null): string | undefined {
-  if (ts == null) return undefined;
-  const d = new Date(ts);
-  return isNaN(d.getTime()) ? undefined : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
-}
-
 // Mémoïsée : sans ça, chaque frappe dans la zone de saisie re-parsait le Markdown de
 // toute la discussion. Les callbacks reçoivent l'id du message pour rester stables.
 const Bubble = memo(function Bubble({ id, role, content, createdAt, typing, streaming, userPhoto, userName, onSave, onReuse, saved, feedback, onFeedback, onRegenerate }: {
@@ -150,13 +123,13 @@ const Bubble = memo(function Bubble({ id, role, content, createdAt, typing, stre
     <Avatar src={NATUROBOT_AVATAR} fallback={<Sparkles className="h-4 w-4" />} title="Naturobot" />
   );
   const done = !typing && !streaming && !!content;
-  const actionCls = "inline-flex items-center gap-1 rounded-md px-2 h-8 text-xs text-muted-foreground hover:text-primary hover:bg-primary/10 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 tactile:min-w-11 tactile:justify-center";
+  const actionCls = "inline-flex items-center gap-1 rounded-md px-1 sm:px-2 h-8 text-xs text-muted-foreground hover:text-primary hover:bg-primary/10 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 tactile:min-w-11 tactile:justify-center";
   return (
     <div className={`flex items-start gap-2 ${isUser ? "justify-end" : "justify-start"}`} data-testid={`message-${role}`} data-message-id={id}>
       {!isUser && avatar}
       <div className={`flex flex-col min-w-0 ${isUser ? "items-end max-w-[82%]" : "items-start max-w-[92%]"}`}>
         <div
-          title={formatTime(createdAt)}
+          title={createdAt != null ? formatDate(createdAt) : undefined}
           className={`rounded-xl px-4 py-2.5 text-sm leading-relaxed max-w-full ${
             isUser ? "bg-primary text-primary-foreground whitespace-pre-wrap break-words" : "bg-card text-foreground border border-border"
           } ${typing ? "animate-pulse" : ""}`}
@@ -164,15 +137,14 @@ const Bubble = memo(function Bubble({ id, role, content, createdAt, typing, stre
           {isUser ? (
             content
           ) : (
-            <div ref={rendered} className="prose prose-sm max-w-none break-words prose-headings:mt-3 prose-headings:mb-1 prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-strong:text-foreground prose-pre:bg-muted prose-pre:text-foreground">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>{content}</ReactMarkdown>
+            <AssistantMarkdown ref={rendered} content={content}>
               {streaming && <span className="inline-block h-4 w-1.5 -mb-0.5 ml-0.5 rounded-sm bg-primary motion-safe:animate-pulse" aria-hidden="true" />}
-            </div>
+            </AssistantMarkdown>
           )}
         </div>
         {/* Actions toujours visibles : le survol n'existe pas sur mobile. */}
         {done && !isUser && (
-          <div className="flex flex-wrap gap-1 mt-1">
+          <div className="mt-1 flex flex-wrap sm:gap-1">
             <button onClick={copy} className={actionCls} aria-label="Copier la réponse" data-testid="button-copy-message">
               {copied ? <Check className="h-3.5 w-3.5 text-primary" /> : <Copy className="h-3.5 w-3.5" />}
               {copied ? "Copié" : "Copier"}
@@ -190,14 +162,14 @@ const Bubble = memo(function Bubble({ id, role, content, createdAt, typing, stre
               </button>
             )}
             {onFeedback && id != null && (
-              <>
+              <span className="inline-flex sm:gap-1">
                 <button onClick={() => onFeedback(id, feedback === 1 ? 0 : 1)} aria-pressed={feedback === 1} className={`${actionCls} ${feedback === 1 ? "text-primary" : ""}`} aria-label="Réponse utile" title="Réponse utile" data-testid="button-feedback-up">
                   <ThumbsUp className={`h-3.5 w-3.5 ${feedback === 1 ? "fill-current" : ""}`} />
                 </button>
                 <button onClick={() => onFeedback(id, feedback === -1 ? 0 : -1)} aria-pressed={feedback === -1} className={`${actionCls} ${feedback === -1 ? "text-destructive" : ""}`} aria-label="Réponse décevante" title="Réponse décevante : la question et la réponse seront relues pour améliorer Naturobot" data-testid="button-feedback-down">
                   <ThumbsDown className={`h-3.5 w-3.5 ${feedback === -1 ? "fill-current" : ""}`} />
                 </button>
-              </>
+              </span>
             )}
           </div>
         )}
@@ -248,35 +220,54 @@ function SourcesList({ sources }: { sources: Source[] }) {
 const DISCUSSIONS_KEY = ["/api/discussions"];
 const messagesKey = (id: number) => ["/api/discussions", id, "messages"];
 
+/** Sous cette hauteur visible, le clavier du téléphone est ouvert (ou l'écran est couché). */
+const SHORT_SCREEN = 500;
+
 /**
- * Hauteur de la conversation : de son bord haut jusqu'au bas de l'écran, clavier du téléphone déduit.
- * Mesurée plutôt que calculée : le bandeau d'essai et l'introduction changent ce qu'il y a au-dessus.
+ * Cadre de la conversation : de son bord haut jusqu'au bas de l'écran, mesuré plutôt que calculé (le bandeau
+ * d'essai et l'introduction changent ce qu'il y a au-dessus). `top` est posé pendant la saisie au téléphone,
+ * clavier ouvert : la conversation prend alors tout l'écran visible, sinon il en restait deux lignes.
  */
-function useFillHeight(ref: RefObject<HTMLElement>): number | undefined {
-  const [height, setHeight] = useState<number>();
+function useFrame(ref: RefObject<HTMLElement>, answering: boolean): { height?: number; top?: number } {
+  const [frame, setFrame] = useState<{ height?: number; top?: number }>({});
+  const typing = useRef(false);
   useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
     const view = window.visualViewport;
     const measure = () => {
-      if (!ref.current) return;
       const phone = window.innerWidth < 768;
-      const visible = view ? view.height * view.scale : window.innerHeight;
-      const top = ref.current.getBoundingClientRect().top + window.scrollY;
+      const visible = Math.round(view ? view.height * view.scale : window.innerHeight);
+      // Une fois en saisie, on y reste tant que le focus est dans le cadre : « Envoyer » ne bouge pas sous le doigt.
+      typing.current = phone && visible < SHORT_SCREEN
+        && (!!el.querySelector("textarea:focus, input:focus") || (typing.current && el.contains(document.activeElement)));
+      const top = typing.current ? Math.round(view?.offsetTop ?? 0) : undefined;
       // Au téléphone la conversation va jusqu'au bord ; ailleurs, la marge basse de la page reste.
-      setHeight(Math.max(phone ? 280 : 480, Math.round(visible - top - (phone ? 0 : 32))));
+      const height = typing.current ? visible
+        : Math.max(phone ? 280 : 480, Math.round(visible - el.getBoundingClientRect().top - window.scrollY - (phone ? 0 : 32)));
+      setFrame((cur) => (cur.height === height && cur.top === top ? cur : { height, top }));
     };
     measure();
+    // Le focus passe d'un élément à l'autre en deux temps : on mesure une fois arrivé.
+    const later = () => requestAnimationFrame(measure);
     const page = new ResizeObserver(measure);
     // Tous les parents : `body` occupe au moins l'écran et ne bouge pas quand l'introduction se ferme.
-    for (let el = ref.current?.parentElement; el; el = el.parentElement) page.observe(el);
+    for (let p = el.parentElement; p; p = p.parentElement) page.observe(p);
     window.addEventListener("resize", measure);
     view?.addEventListener("resize", measure);
+    view?.addEventListener("scroll", measure);
+    el.addEventListener("focusin", later);
+    el.addEventListener("focusout", later);
     return () => {
       page.disconnect();
       window.removeEventListener("resize", measure);
       view?.removeEventListener("resize", measure);
+      view?.removeEventListener("scroll", measure);
+      el.removeEventListener("focusin", later);
+      el.removeEventListener("focusout", later);
     };
-  }, [ref]);
-  return height;
+  }, [ref, answering]);
+  return frame;
 }
 
 /**
@@ -331,15 +322,12 @@ function Chat() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const renameRef = useRef<HTMLInputElement>(null);
-  const height = useFillHeight(frameRef);
 
   const discussionsQuery = useQuery<AiDiscussion[]>({ queryKey: DISCUSSIONS_KEY });
   const discussions = discussionsQuery.data ?? [];
   const { data: clients = [] } = useQuery<Client[]>({ queryKey: ["/api/clients"] });
-  // Lot 4 (action P4) — indicateur d'usage IA (jour + mois).
-  const { data: aiUsage } = useQuery<{ month: number; today: number; dailyLimit: number }>({
-    queryKey: ["/api/ai-usage"],
-  });
+  const quota = useAiQuota();
+  const phone = useIsMobile();
 
   // Lot 5 (N7) — transparence : résumé dépliable de ce qui est transmis à l'IA.
   const [clientSummaryOpen, setClientSummaryOpen] = useState(false);
@@ -372,7 +360,7 @@ function Chat() {
   const saveReplyMut = useMutation({
     mutationFn: async (m: AiChatMessage) =>
       apiRequest("POST", "/api/saved-replies", {
-        title: `${(selected?.title || "Réponse Naturobot").slice(0, 230)}, le ${new Date(m.createdAt).toLocaleDateString("fr-FR")}`,
+        title: `${(selected?.title || "Réponse Naturobot").slice(0, 230)}, le ${formatDateCabinet(m.createdAt)}`,
         content: m.content,
       }),
     onSuccess: (_r, m) => {
@@ -521,6 +509,8 @@ function Chat() {
   const here = sendingId === selectedId;
   const answering = sendMut.isPending && here;
   const elsewhere = sendMut.isPending && !here;
+  const { height, top } = useFrame(frameRef, answering);
+  const typing = top !== undefined;
   // Pendant une régénération, l'ancien dernier échange est masqué (il sera remplacé).
   const visibleMessages = regenerating && here ? messages.slice(0, -2) : messages;
   const canRegenerate = messages.length >= 2 && messages[messages.length - 1].role === "assistant" && messages[messages.length - 2].role === "user";
@@ -584,10 +574,16 @@ function Chat() {
 
   // Ouverture d'une discussion (messages chargés) : afficher le dernier échange (bas).
   useEffect(() => {
-    if (isLoading || selectedId == null || !messagesRef.current.length) return;
+    if (isLoading || discussionsQuery.isLoading || selectedId == null || !messagesRef.current.length) return;
     const c = scrollRef.current;
     if (c) requestAnimationFrame(() => { c.scrollTop = c.scrollHeight; });
-  }, [isLoading, selectedId]);
+  }, [isLoading, discussionsQuery.isLoading, selectedId]);
+
+  // Clavier ou fiche transmise qui s'ouvre : la fin du fil reste en vue si on y était.
+  useLayoutEffect(() => {
+    const c = scrollRef.current;
+    if (c && atBottom && !answering && messagesRef.current.length) c.scrollTop = c.scrollHeight;
+  }, [height, clientSummaryOpen]);
 
   // Pendant que Naturobot écrit : on garde la dernière question tout en haut (au
   // lieu de suivre le bas) — la réponse se construit en dessous et se lit depuis
@@ -636,7 +632,7 @@ function Chat() {
     else await copyText(text, "Discussion copiée", done);
   }
 
-  // Auto-grow : la zone de saisie s'agrandit avec le contenu (jusqu'à 200px, puis scroll interne).
+  // Auto-grow : la zone de saisie s'agrandit avec le contenu (jusqu'à 200px, 96px clavier ouvert, puis scroll interne).
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -644,8 +640,8 @@ function Chat() {
     // gonflait sinon la zone au maximum dès l'ouverture.
     if (!input) { el.style.height = ""; return; }
     el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 200) + "px";
-  }, [input]);
+    el.style.height = Math.min(el.scrollHeight, typing ? 96 : 200) + "px";
+  }, [input, typing]);
 
   const tooLong = input.trim().length > CHAT_MAX_CHARS;
 
@@ -657,7 +653,7 @@ function Chat() {
   function submit(text?: string) {
     const t = (text ?? input).trim();
     // `busyRef` : deux appuis dans le même instant ne créent pas deux discussions.
-    if (!t || t.length > CHAT_MAX_CHARS || busyRef.current || !discussionsQuery.isSuccess || isLoading) return;
+    if (!t || t.length > CHAT_MAX_CHARS || quota.reached || busyRef.current || !discussionsQuery.isSuccess || isLoading) return;
     if (dictation.listening) dictation.stop();
     if (text == null) setInput("");
     start({ message: t, discussionId: selectedId, lastId: messages[messages.length - 1]?.id });
@@ -666,6 +662,10 @@ function Chat() {
     if (busyRef.current || !canRegenerate) return;
     start({ message: messages[messages.length - 2].content, discussionId: selectedId, regenerate: true });
   }
+  // Référence fixe : sinon la dernière réponse se redessine à chaque lettre tapée.
+  const regenerateRef = useRef(regenerate);
+  regenerateRef.current = regenerate;
+  const onRegenerate = useCallback(() => regenerateRef.current(), []);
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     // isComposing : ne pas intercepter Entrée pendant une composition IME (accents, etc.).
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -679,11 +679,26 @@ function Chat() {
     setDialogOpen(true);
   }
   const list = (onNavigate?: () => void) => (
-    <DiscussionList discussions={discussions} clients={clients} selectedId={selectedId} loading={discussionsQuery.isLoading}
+    <DiscussionList discussions={discussions} clients={clients} selectedId={selectedId} loading={discussionsQuery.isLoading} failed={discussionsQuery.isError}
       onNew={openNew} onNavigate={onNavigate} filter={filter} setFilter={setFilter} />
   );
   const welcome = !(pending && here) && !answering && visibleMessages.length === 0;
   const loadFailed = discussionsQuery.isError || messagesQuery.isError;
+
+  // Lot 5 (N10) — ce que fait chaque onglet, jusqu'à fermeture. Au téléphone, sous les exemples : la question d'abord.
+  const intro = !introSeen && (
+    <div className="mb-4 flex items-start gap-3 rounded-lg border border-primary/20 bg-secondary/40 px-4 py-3 text-sm" data-testid="banner-naturobot-intro">
+      <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      <p className="flex-1">
+        <strong>Discussion</strong> : votre formateur virtuel, pour des conseils d'hygiène de vie, des plantes et des cas pratiques.{" "}
+        <strong>Studio contenu</strong> : vos posts pour les réseaux sociaux.{" "}
+        <strong>Bibliothèque</strong> : vos meilleures réponses, à retrouver.
+      </p>
+      <Button variant="ghost" size="icon" className="-my-1 -mr-2" onClick={() => dismissIntroMut.mutate()} disabled={dismissIntroMut.isPending} aria-label="Fermer l'introduction" data-testid="button-dismiss-naturobot-intro">
+        <X />
+      </Button>
+    </div>
+  );
 
   return (
     <AppLayout wide>
@@ -693,26 +708,13 @@ function Chat() {
         <PageHeader title="Naturobot" subtitle="Votre formateur en naturopathie, disponible à tout moment." icon={Sparkles} />
       </div>
 
-      {/* Lot 5 (N10) — intro Discussion vs Studio, affichée jusqu'à fermeture */}
-      {!introSeen && (
-        <div className={`mb-4 items-start gap-3 rounded-lg border border-primary/20 bg-secondary/40 px-4 py-3 text-sm ${selectedId != null ? "hidden md:flex" : "flex"}`} data-testid="banner-naturobot-intro">
-          <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-primary" aria-hidden="true" />
-          <p className="flex-1">
-            <strong>Discussion</strong> : votre formateur virtuel, pour des conseils d'hygiène de vie, des plantes et des cas pratiques.{" "}
-            <strong>Studio contenu</strong> : vos posts pour les réseaux sociaux.{" "}
-            <strong>Bibliothèque</strong> : vos meilleures réponses, à retrouver.
-          </p>
-          <Button variant="ghost" size="icon" className="-my-1 -mr-2" onClick={() => dismissIntroMut.mutate()} disabled={dismissIntroMut.isPending} aria-label="Fermer l'introduction" data-testid="button-dismiss-naturobot-intro">
-            <X />
-          </Button>
-        </div>
-      )}
+      {!phone && intro}
 
       {/* La conversation occupe l'écran : bord à bord au téléphone, en carte au-delà. */}
       <div
         ref={frameRef}
-        style={{ height }}
-        className="card-naturo flex overflow-hidden !p-0 max-md:-mx-4 max-md:-mb-6 max-md:rounded-none max-md:border-x-0 max-md:border-b-0"
+        style={{ height, top }}
+        className={`card-naturo flex overflow-hidden !p-0 max-md:rounded-none max-md:border-x-0 max-md:border-b-0 ${typing ? "fixed inset-x-0 z-30" : "max-md:-mx-4 max-md:-mb-6"}`}
       >
         <aside className="hidden w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border p-3 lg:flex" aria-label="Discussions">
           {list()}
@@ -743,15 +745,17 @@ function Chat() {
                   {selected && <p className="hidden truncate font-semibold text-heading lg:block" title={selected.title}>{selected.title}</p>}
                 </>
               )}
-              {selected?.clientId != null && (
+              {selected?.clientId != null && !typing && (
                 <button
-                  className="flex min-h-6 items-center gap-1 rounded-sm text-left text-xs text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:px-2 tactile:min-h-11"
+                  className="flex min-h-6 max-w-full items-center gap-1 rounded-sm text-left text-xs text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:px-2 max-md:-mt-2 tactile:min-h-11"
                   onClick={() => setClientSummaryOpen((o) => !o)}
                   aria-expanded={clientSummaryOpen}
+                  aria-label="Fiche cliente prise en compte : voir ce qui est transmis à l'IA"
                   data-testid="text-rgpd-banner"
                   title="Voir ce qui est transmis à l'IA"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Fiche cliente prise en compte
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Fiche <span className="max-md:hidden">cliente </span>prise en compte</span>
                   <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${clientSummaryOpen ? "rotate-180" : ""}`} aria-hidden="true" />
                 </button>
               )}
@@ -786,9 +790,9 @@ function Chat() {
           </div>
 
           {/* Lot 5 (N7) — résumé de ce qui est réellement transmis à l'IA */}
-          {selectedClient && clientSummaryOpen && (
-            <div className="max-h-[40%] shrink-0 overflow-y-auto border-b border-border bg-secondary/40 px-4 py-2.5 text-xs" data-testid="panel-client-summary">
-              <p className="mb-1 font-bold">Informations transmises à l'IA pour cette discussion :</p>
+          {selectedClient && clientSummaryOpen && !typing && (
+            <div className="max-h-[25%] md:max-h-[40%] shrink-0 overflow-y-auto border-b border-border bg-secondary/40 px-4 py-2.5 text-xs" data-testid="panel-client-summary">
+              <p className="mb-1 font-bold">Informations transmises à l'IA pour cette discussion&nbsp;:</p>
               <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
                 {clientContextLines(selectedClient).map((l) => <li key={l} className="break-words">{l}</li>)}
               </ul>
@@ -809,14 +813,16 @@ function Chat() {
                   card={false}
                 />
               ) : discussionsQuery.isLoading || isLoading ? <Loading /> : welcome ? (
-                <div className="flex min-h-full flex-col items-center justify-center gap-2">
-                  <EmptyState
-                    icon={Sparkles}
-                    title="Prêt à discuter avec Naturobot"
-                    description="Votre formateur virtuel en naturopathie. Écrivez votre question ci-dessous : protocoles, plantes, cas pratiques…"
-                    card={false}
-                    testid={selectedId == null ? "empty-state-no-discussion" : "empty-state-discussion-vide"}
-                  />
+                <div className="flex min-h-full flex-col items-center justify-center gap-4 md:gap-8">
+                  <div className="text-center" data-testid={selectedId == null ? "empty-state-no-discussion" : "empty-state-discussion-vide"}>
+                    <span className="mx-auto mb-3 hidden h-12 w-12 items-center justify-center rounded-full bg-secondary text-primary md:flex">
+                      <Sparkles className="h-6 w-6" aria-hidden="true" />
+                    </span>
+                    <p className="mb-1 font-bold text-heading">Prêt à discuter avec Naturobot</p>
+                    <p className="mx-auto max-w-sm text-sm text-muted-foreground">
+                      <span className="max-md:hidden">Votre formateur virtuel en naturopathie. </span>Écrivez ci-dessous, ou partez d'un exemple.
+                    </p>
+                  </div>
                   {/* Lot 4 (P3) + Lot 5 (N6) — chips de questions suggérées par catégorie */}
                   <div className="max-w-lg space-y-3" data-testid="suggested-questions">
                     {SUGGESTED_CATEGORIES.map((cat) => (
@@ -827,8 +833,8 @@ function Chat() {
                             <button
                               key={q}
                               onClick={() => submit(q)}
-                              disabled={elsewhere}
-                              className="rounded-md border border-primary/30 bg-card px-3 py-1.5 text-left text-xs font-semibold text-primary transition hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11"
+                              disabled={elsewhere || quota.reached}
+                              className="rounded-md border border-primary/30 bg-card px-3 py-1.5 text-left text-xs font-semibold text-primary transition hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 tactile:min-h-11"
                               data-testid="chip-suggested-question"
                             >
                               {q}
@@ -838,6 +844,7 @@ function Chat() {
                       </div>
                     ))}
                   </div>
+                  {phone && intro}
                 </div>
               ) : (
                 <>
@@ -855,7 +862,7 @@ function Chat() {
                         saved={savedIds.has(m.id) || savedContents.has(m.content)}
                         feedback={feedback[m.id]}
                         onFeedback={m.role === "assistant" ? onFeedback : undefined}
-                        onRegenerate={m.id === lastAssistantId && canRegenerate && !sendMut.isPending ? regenerate : undefined}
+                        onRegenerate={m.id === lastAssistantId && canRegenerate && !sendMut.isPending && !quota.reached ? onRegenerate : undefined}
                       />
                       {/* Sources du dernier échange : restent visibles une fois la réponse finie. */}
                       {m.id === lastAssistantId && here && !answering && sources.length > 0 && <SourcesList sources={sources} />}
@@ -887,7 +894,7 @@ function Chat() {
               )}
             </div>
             <div className="sr-only" role="status" aria-live="polite">{liveMsg}</div>
-            {!atBottom && messages.length > 0 && (
+            {!atBottom && !typing && messages.length > 0 && (
               <button
                 onClick={scrollToBottom}
                 className="absolute bottom-3 left-1/2 inline-flex h-9 -translate-x-1/2 items-center gap-1 rounded-full bg-card px-3 text-xs text-muted-foreground shadow-md hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11"
@@ -899,7 +906,7 @@ function Chat() {
             )}
           </div>
 
-          <div className="border-t border-border bg-card p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className={`border-t border-border bg-card ${typing ? "p-2" : "p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"}`}>
             <div className="flex items-end gap-2">
               <Textarea ref={textareaRef} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKeyDown} aria-label="Votre question" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "chat-length" : undefined} placeholder={dictation.listening ? "Parlez, je vous écoute…" : "Votre question…"} className="resize-none overflow-y-auto min-h-[44px] max-h-[200px]" rows={1} data-testid="input-chat-message" />
               {dictation.supported && (
@@ -919,7 +926,7 @@ function Chat() {
               {answering ? (
                 <Button onClick={() => abortRef.current?.abort()} variant="outline" size="icon" className="h-11 w-11" aria-label="Arrêter la réponse" title="Arrêter la réponse" data-testid="button-stop-message"><Square className="fill-current" /></Button>
               ) : (
-                <Button onClick={() => submit()} disabled={!input.trim() || tooLong || elsewhere} size="icon" className="h-11 w-11" aria-label="Envoyer" title="Envoyer" data-testid="button-send-message"><Send /></Button>
+                <Button onClick={() => submit()} disabled={!input.trim() || tooLong || elsewhere || quota.reached || !discussionsQuery.isSuccess || isLoading} size="icon" className="h-11 w-11" aria-label="Envoyer" title="Envoyer" data-testid="button-send-message"><Send /></Button>
               )}
             </div>
             {elsewhere && (
@@ -936,14 +943,11 @@ function Chat() {
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <span className="flex items-start gap-1 text-amber-700 dark:text-amber-300" data-testid="text-disclaimer-sante">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                Usage éducatif : ne remplace pas un avis médical. Pour tout problème de santé, orientez vers un professionnel de santé.
+                <span>Usage éducatif : ne remplace pas un avis médical.{typing ? "" : " Pour tout problème de santé, orientez vers un professionnel de santé."}</span>
               </span>
               <span className="hidden lg:inline">Entrée pour envoyer · Maj+Entrée pour une nouvelle ligne</span>
-              {/* Lot 4 (action P4) — transparence sur l'usage IA */}
-              {aiUsage && (
-                <span className="lg:ml-auto" data-testid="text-ai-usage" title="Chaque envoi compte pour une demande à l'IA, comme les générations du Studio">
-                  IA : {aiUsage.today}/{aiUsage.dailyLimit} aujourd'hui · {aiUsage.month} ce mois-ci
-                </span>
+              {(!typing || quota.reached) && (
+                <span className="lg:ml-auto" data-testid="text-ai-usage" title="Chaque envoi compte pour une demande à l'IA, comme les générations du Studio"><AiQuota quota={quota} /></span>
               )}
             </div>
           </div>

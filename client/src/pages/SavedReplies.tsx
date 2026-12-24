@@ -9,14 +9,13 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { BookMarked, Copy, Trash2, ChevronDown } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Loading } from "@/components/Loading";
 import { LoadError } from "@/components/LoadError";
 import { Button } from "@/components/ui/button";
+import { AssistantMarkdown } from "@/components/assistant/AssistantMarkdown";
 import { NaturobotTabs } from "@/components/assistant/NaturobotTabs";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
@@ -25,7 +24,8 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";
 import { cn } from "@/lib/utils";
-import { formatDateCabinet } from "@shared/format";
+import { formatDateCabinet } from "@/lib/format";
+import { stripMarkdown } from "@shared/markdown";
 import type { AiSavedReply } from "@shared/schema";
 
 function SavedReplyCard({ reply, onDelete }: { reply: AiSavedReply; onDelete: () => void }) {
@@ -43,21 +43,19 @@ function SavedReplyCard({ reply, onDelete }: { reply: AiSavedReply; onDelete: ()
         >
           <ChevronDown className={cn("mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden="true" />
           <span className="min-w-0">
-            <span className={cn("block font-semibold [overflow-wrap:anywhere]", !open && "line-clamp-2")}>{reply.title}</span>
+            <span className={cn("block font-semibold break-words", !open && "line-clamp-2")}>{reply.title}</span>
             <span className="block text-sm text-muted-foreground">Enregistrée le {formatDateCabinet(reply.createdAt)}</span>
           </span>
         </button>
-        <Button variant="ghost" size="icon" onClick={() => void copy(reply.content, "Réponse copiée")} aria-label={`Copier « ${reply.title} »`} title="Copier" data-testid={`button-copy-reply-${reply.id}`}>
+        <Button variant="ghost" size="icon" onClick={() => void copy(stripMarkdown(reply.content), "Réponse copiée")} aria-label={`Copier « ${reply.title} »`} title="Copier" data-testid={`button-copy-reply-${reply.id}`}>
           <Copy />
         </Button>
-        <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive" onClick={onDelete} aria-label={`Supprimer « ${reply.title} »`} title="Supprimer" data-testid={`button-delete-reply-${reply.id}`}>
+        <Button variant="ghost" size="icon" className="text-destructive" onClick={onDelete} aria-label={`Supprimer « ${reply.title} »`} title="Supprimer" data-testid={`button-delete-reply-${reply.id}`}>
           <Trash2 />
         </Button>
       </div>
       {open && (
-        <div className="prose prose-sm mt-3 max-w-[75ch] overflow-x-auto pb-2 dark:prose-invert [overflow-wrap:anywhere] sm:pl-7">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{reply.content}</ReactMarkdown>
-        </div>
+        <AssistantMarkdown content={reply.content} className="mt-3 max-w-[75ch] pb-2 sm:pl-7" />
       )}
     </li>
   );
