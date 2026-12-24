@@ -7,26 +7,43 @@
  * (_context.ts → createContext).
  */
 
-import rateLimit from "express-rate-limit";
+import type { Request } from "express";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+
+/** Adresse IP et compte visé. Sans adresse e-mail lisible, l'IP seule. */
+function loginKey(req: Request): string {
+  const email = req.body?.email;
+  const ip = ipKeyGenerator(req.ip ?? "");
+  return typeof email === "string" ? `${ip} ${email.trim().toLowerCase().slice(0, 255)}` : ip;
+}
 
 // Connexion : seuls les échecs comptent. Un cabinet partagé ou une salle de cours sort sur
-// Internet par une seule adresse ; au onzième accès réussi, tout le monde était refusé.
-export const loginLimiter = rateLimit({
+// Internet par une seule adresse : dix erreurs ferment un compte, pas toute la salle.
+const loginFailures = {
   windowMs: 15 * 60 * 1000,
-  max: 10,
   skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: "Trop de tentatives, réessayez dans quelques minutes." },
-});
-// Inscription et lien de confirmation reçu par e-mail : une promotion entière s'inscrit
-// depuis la même salle.
+};
+export const loginLimiter = rateLimit({ ...loginFailures, max: 10, keyGenerator: loginKey });
+/** À placer après `loginLimiter` : un compte déjà bloqué n'use pas le plafond de la salle. */
+export const loginIpLimiter = rateLimit({ ...loginFailures, max: 60 });
+// Inscription : une promotion entière s'inscrit depuis la même salle.
 export const signupLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
-  max: 40,
+  max: 100,
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: "Trop d'inscriptions depuis cette adresse, réessayez dans une heure." },
+});
+// Lien de confirmation reçu par e-mail, ouvert par la même promotion au même moment.
+export const verifyEmailLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Trop de confirmations depuis cette adresse, réessayez dans une heure." },
 });
 // Mot de passe oublié, réinitialisation, renvoi du lien : chaque appel peut envoyer un e-mail.
 export const authLimiter = rateLimit({

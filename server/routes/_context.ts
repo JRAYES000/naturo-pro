@@ -11,14 +11,17 @@
 import type { RequestHandler } from "express";
 import { APP_TZ } from "../timezone";
 import {
-  authLimiter, loginLimiter, signupLimiter, bookingLimiter, apiLimiter, publicLimiter, adminLimiter,
+  authLimiter, loginLimiter, loginIpLimiter, signupLimiter, verifyEmailLimiter, bookingLimiter, apiLimiter,
+  publicLimiter, adminLimiter,
 } from "./limiters";
 import { appUrl } from "../app-url";
 
 export interface RouteContext {
   authLimiter: RequestHandler;
   loginLimiter: RequestHandler;
+  loginIpLimiter: RequestHandler;
   signupLimiter: RequestHandler;
+  verifyEmailLimiter: RequestHandler;
   bookingLimiter: RequestHandler;
   apiLimiter: RequestHandler;
   publicLimiter: RequestHandler;
@@ -32,7 +35,9 @@ export function createContext(): RouteContext {
   return {
     authLimiter,
     loginLimiter,
+    loginIpLimiter,
     signupLimiter,
+    verifyEmailLimiter,
     bookingLimiter,
     apiLimiter,
     publicLimiter,

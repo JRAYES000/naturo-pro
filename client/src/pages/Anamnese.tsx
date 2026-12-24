@@ -27,8 +27,8 @@ import { TemplateDialog } from "@/components/anamnese/TemplateDialog";
 import { AttachDialog, ResponseViewDialog, type ResponseRow } from "@/components/anamnese/ResponseDialogs";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useLocked } from "@/hooks/use-locked";
 import { useCopy } from "@/hooks/use-copy";
-import { useAuth } from "@/lib/auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { STATUS_PILL } from "@/lib/status";
 import { consumeIntent, withIntent } from "@/lib/url-intent";
@@ -466,8 +466,7 @@ function ResponseLine({ id, who, detail, score, busy, children }: {
 // Lot 1 (action 7) — gating interface : écran payant remplacé par un état bloqué
 // explicite (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
 export default function AnamnesePageGated() {
-  const { user } = useAuth();
-  if (user && !user.hasFullAccess) {
+  if (useLocked()) {
     return <FeatureGate feature="Les anamnèses" description="Les questionnaires d'anamnèse et leurs réponses sont des données de santé : elles font partie de l'abonnement Naturo Pro." />;
   }
   return <AnamnesePage />;

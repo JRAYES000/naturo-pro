@@ -53,6 +53,7 @@ function SubscriptionState({ status }: { status: BillingStatus }) {
           {FREE_KEEPS}
         </p>
       </div>
+      {status.subscription && <PortalButton />}
       {status.checkoutAvailable ? <Subscribe firstChargeAt={status.firstChargeAt} /> : (
         <p className="text-sm" data-testid="text-checkout-unavailable">
           L'abonnement en ligne n'est pas encore ouvert. Pour l'activer, écrivez à l'équipe Naturo Pro.
@@ -74,6 +75,21 @@ function Subscribe({ firstChargeAt }: { firstChargeAt: number | null }) {
         {" "}Vous pouvez résilier ici à tout moment.
       </p>
     </div>
+  );
+}
+
+/** Page de Stripe où changer de carte et retrouver ses factures. */
+function PortalButton({ urgent = false }: { urgent?: boolean }) {
+  const { toast } = useToast();
+  const portal = useMutation({
+    mutationFn: async () => (await apiRequest("POST", "/api/billing/portal")).json() as Promise<{ url: string }>,
+    onSuccess: ({ url }) => { window.location.href = url; },
+    onError: (e: any) => toast({ title: "Page de paiement indisponible", description: e.message, variant: "destructive" }),
+  });
+  return (
+    <Button variant={urgent ? "default" : "outline"} onClick={() => portal.mutate()} disabled={portal.isPending} data-testid="button-billing-portal">
+      <CreditCard aria-hidden="true" /> {portal.isPending ? "Ouverture…" : "Carte et factures"}
+    </Button>
   );
 }
 
@@ -107,7 +123,7 @@ function Subscribed({ subscription: s }: { subscription: NonNullable<BillingStat
   const detail = s.endsAt
     ? `Résilié : vous gardez l'accès complet jusqu'au ${formatDateCabinet(s.endsAt)}, sans nouveau prélèvement.`
     : s.status === "past_due"
-      ? "Votre dernier paiement a été refusé. Stripe réessaiera : vérifiez votre carte avec votre banque pour garder l'accès."
+      ? "Votre dernier paiement a été refusé. Stripe réessaiera : changez de carte ici, ou voyez avec votre banque, pour garder l'accès."
       : !s.periodEndsAt
         ? "Stripe ne répond pas pour le moment : la date du prochain prélèvement s'affichera plus tard."
         : `${s.status === "trialing" ? "Premier" : "Prochain"} prélèvement de 19 € le ${formatDateCabinet(s.periodEndsAt)}.`;
@@ -117,11 +133,15 @@ function Subscribed({ subscription: s }: { subscription: NonNullable<BillingStat
         <p className="font-semibold" data-testid="text-plan">Naturo Pro, 19 € par mois</p>
         <p className="max-w-[75ch] text-muted-foreground" data-testid="text-subscription-detail">{detail}</p>
       </div>
-      {s.endsAt ? (
-        <Button onClick={() => change.mutate("resume")} disabled={change.isPending} data-testid="button-resume-subscription">Reprendre mon abonnement</Button>
-      ) : (
-        <Button variant="outline" onClick={cancel} disabled={change.isPending} data-testid="button-cancel-subscription">Résilier</Button>
-      )}
+      <div className="flex flex-wrap gap-2">
+        {s.endsAt && (
+          <Button onClick={() => change.mutate("resume")} disabled={change.isPending} data-testid="button-resume-subscription">Reprendre mon abonnement</Button>
+        )}
+        <PortalButton urgent={!s.endsAt && s.status === "past_due"} />
+        {!s.endsAt && (
+          <Button variant="outline" onClick={cancel} disabled={change.isPending} data-testid="button-cancel-subscription">Résilier</Button>
+        )}
+      </div>
     </div>
   );
 }

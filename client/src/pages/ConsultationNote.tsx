@@ -1,5 +1,5 @@
 import { Link, useParams } from "wouter";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Check, Cloud, Download, FileText, Loader2, Send } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
@@ -13,10 +13,10 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useLocked } from "@/hooks/use-locked";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { Autosave } from "@/lib/autosave";
 import { OFFLINE_MESSAGE, type ApiError } from "@/lib/api-error";
-import { useAuth } from "@/lib/auth";
 import { formatDateCabinet, formatDateHeureCabinet, formatHeureCabinet } from "@/lib/format";
 import { mergePending } from "@/lib/note-conflict";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -295,11 +295,7 @@ function SaveStatus({ status, savedAt, error, action }: Autosave<Draft>["state"]
 
 export default function ConsultationNotePageGated() {
   const { appointmentId, noteId } = useParams<{ appointmentId?: string; noteId?: string }>();
-  const { user } = useAuth();
-  // Accès perdu en pleine consultation : la note ouverte reste à l'écran, avec son texte.
-  const opened = useRef(false);
-  if (user?.hasFullAccess) opened.current = true;
-  if (user && !opened.current) {
+  if (useLocked()) {
     return <FeatureGate feature="Les notes de consultation" description="Vos notes sont conservées. Abonnez-vous pour les rouvrir, ou exportez-les dans Paramètres." />;
   }
   return noteId

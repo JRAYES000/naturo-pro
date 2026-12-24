@@ -35,9 +35,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useCopy } from "@/hooks/use-copy";
+import { useLocked } from "@/hooks/use-locked";
 import { useToast } from "@/hooks/use-toast";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
-import { useAuth } from "@/lib/auth";
 import { fromDateInput, invalidateBilling, toDateInput, type ClientKind } from "@/lib/invoicing";
 import { formatDateCabinet, formatPrice } from "@/lib/format";
 import { checkLines, draftTotals, newLine, vatFor, type DraftLine, type LineKind, type LineProblem } from "@/lib/invoice-draft";
@@ -770,11 +770,11 @@ function InvoiceEditor({ id }: { id: number | null }) {
 
 // Écran payant remplacé par un état bloqué explicite pour un compte gratuit, jamais un bouton mort.
 export default function InvoiceEditorPage() {
-  const { user } = useAuth();
+  const locked = useLocked();
   const [, params] = useRoute("/app/invoices/:id");
   const param = params?.id ?? "new";
   const [fromAppointment] = useState(() => new URLSearchParams(window.location.search).get("fromAppointment"));
-  if (user && !user.hasFullAccess) {
+  if (locked) {
     return <FeatureGate feature="La facturation" description="Création de factures, PDF, envoi par e-mail et suivi des paiements sont réservés à l'abonnement Naturo Pro." />;
   }
   if (param === "new" && fromAppointment) return <FromAppointment appointmentId={fromAppointment} />;

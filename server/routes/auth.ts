@@ -2,14 +2,14 @@
  * server/routes/auth.ts — compte : inscription, connexion, adresse, mot de passe, RGPD
  *
  *   - POST   /api/auth/register            (signupLimiter)
- *   - POST   /api/auth/verify-email/:token (signupLimiter)
+ *   - POST   /api/auth/verify-email/:token (verifyEmailLimiter)
  *   - POST   /api/auth/resend-verification (authLimiter)
  *   - POST   /api/auth/forgot-password     (authLimiter)
  *   - POST   /api/auth/reset-password      (authLimiter)
  *   - POST   /api/auth/change-email        (requireAuth) ; DELETE annule la demande en cours
  *   - POST   /api/auth/change-password     (requireAuth)
  *   - POST   /api/auth/onboarding          (requireAuth)
- *   - POST   /api/auth/login               (loginLimiter)
+ *   - POST   /api/auth/login               (loginLimiter, loginIpLimiter)
  *   - POST   /api/auth/logout
  *   - GET    /api/auth/me
  *   - GET    /api/auth/me/export           (requireAuth, RGPD)
@@ -80,7 +80,7 @@ const newPassword = z.string().min(MIN_PASSWORD_LENGTH).max(MAX_PASSWORD_LENGTH)
 const emailAddress = z.string().trim().max(255).email();
 
 export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
-  const { authLimiter, loginLimiter, signupLimiter } = ctx;
+  const { authLimiter, loginLimiter, loginIpLimiter, signupLimiter, verifyEmailLimiter } = ctx;
 
   // ---------- AUTH ----------
   const registerSchema = z.object({
@@ -170,7 +170,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
   });
 
   // ---------- PHASE 3 LOT 1 — EMAIL VERIFICATION & PASSWORD RESET ----------
-  app.post("/api/auth/verify-email/:token", signupLimiter, async (req, res) => {
+  app.post("/api/auth/verify-email/:token", verifyEmailLimiter, async (req, res) => {
     const tk = String(req.params.token || "");
     if (!tk || tk.length < 16) return res.status(400).json({ message: "Ce lien n'est pas valable ou a expiré." });
     const u = await storage.getUserByEmailVerifyToken(tk);
@@ -343,7 +343,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
 
   // Ni format d'adresse ni longueur minimale ici : un ancien compte doit toujours s'ouvrir.
   const loginSchema = z.object({ email: z.string().trim().min(1).max(255), password: z.string().min(1).max(1000) });
-  app.post("/api/auth/login", loginLimiter, async (req, res) => {
+  app.post("/api/auth/login", loginLimiter, loginIpLimiter, async (req, res) => {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Adresse e-mail et mot de passe requis" });
     const user = await storage.getUserByEmail(parsed.data.email);

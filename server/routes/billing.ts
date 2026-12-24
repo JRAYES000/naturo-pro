@@ -5,6 +5,7 @@
  *   - POST /api/billing/create-checkout-session  démarre la souscription
  *   - POST /api/billing/confirm                  retour de paiement : active sans attendre le webhook
  *   - POST /api/billing/cancel, /resume          résiliation en fin de période, reprise avant cette date
+ *   - POST /api/billing/portal                   page Stripe : changer de carte, retrouver ses factures
  *   - POST /api/billing/webhook                  événements Stripe (signature vérifiée sur le corps brut)
  *   - POST /api/billing/track                    événement de conversion côté écran
  *
@@ -19,10 +20,10 @@ import { recordEvent } from "../analytics";
 import { errorSummary } from "../errors";
 import {
   getSubscriptionConfig, createSubscriptionCheckoutSession, verifyStripeSignature, firstChargeAt,
-  getSubscription, getCheckoutSession, findOpenSubscription, setCancelAtPeriodEnd, cancelSubscription,
+  getSubscription, getCheckoutSession, setCancelAtPeriodEnd, cancelSubscription, createPortalSession,
   readSubscription,
 } from "../stripe-subscription";
-import { applySubscription, rewardFirstPayment } from "../subscription";
+import { applySubscription, openSubscriptionsOf, rewardFirstPayment } from "../subscription";
 import { publicUser } from "./helpers/tokens";
 import { zodMessage } from "../zod-message";
 import { appUrl } from "../app-url";
@@ -38,6 +39,7 @@ const notConfigured = (res: Response) => res.status(501).json({
 });
 const alreadySubscribed = (res: Response) =>
   res.status(409).json({ message: "Votre abonnement est déjà actif.", code: "ALREADY_SUBSCRIBED" });
+const noSubscription = (res: Response, message: string) => res.status(409).json({ message, code: "NO_SUBSCRIPTION" });
 const stripeDown = (res: Response, what: string, error: string) => {
   console.error(`[billing] ${what} :`, error);
   return res.status(502).json({ message: "Stripe ne répond pas pour le moment. Réessayez dans un instant." });
@@ -61,14 +63,17 @@ export function registerBillingRoutes(app: Express): void {
     if (!cfg.configured) return notConfigured(res);
 
     // Paiement déjà fait mais confirmation perdue : on ouvre l'accès au lieu de faire payer deux fois.
-    const found = await findOpenSubscription({
-      secretKey: cfg.secretKey, userId: user.id, customerId: user.stripeCustomerId, email: user.email,
-    });
+    const found = await openSubscriptionsOf(user);
     if ("error" in found) {
       // Contrôle impossible : on n'empêche pas une praticienne de s'abonner pour autant.
       console.error("[billing] recherche d'un abonnement en cours :", found.error);
-    } else if (found.subscription) {
-      await applySubscription(user, found.subscription);
+    } else if (found.subscriptions.length) {
+      try {
+        // Le premier ouvre l'accès ; un éventuel second est arrêté.
+        for (const sub of found.subscriptions) await applySubscription(user.id, sub);
+      } catch (e) {
+        return stripeDown(res, "abonnement retrouvé", errorSummary(e));
+      }
       return alreadySubscribed(res);
     } else if (user.stripeSubscriptionId) {
       // Ancien abonnement impayé : il s'arrête, le nouveau le remplace.
@@ -107,7 +112,11 @@ export function registerBillingRoutes(app: Express): void {
     if ("error" in sub) return stripeDown(res, "confirm", sub.error);
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
-    await applySubscription(user, sub);
+    try {
+      await applySubscription(user.id, sub);
+    } catch (e) {
+      return stripeDown(res, "confirm", errorSummary(e));
+    }
     const fresh = await storage.getUserById(user.id);
     res.json({ active: fresh?.plan === "active" });
   });
@@ -116,17 +125,39 @@ export function registerBillingRoutes(app: Express): void {
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
     const { secretKey } = getSubscriptionConfig();
-    if (!user.stripeSubscriptionId) {
-      return res.status(409).json({ message: "Aucun abonnement par carte n'est rattaché à votre compte : rien n'est prélevé.", code: "NO_SUBSCRIPTION" });
-    }
+    const known = user.stripeSubscriptionId;
+    if (!known) return noSubscription(res, "Aucun abonnement par carte n'est rattaché à votre compte : rien n'est prélevé.");
     if (!secretKey) return notConfigured(res);
-    const sub = await setCancelAtPeriodEnd(secretKey, user.stripeSubscriptionId, cancel);
+    if (cancel) {
+      // Les doublons d'abord : si l'un résiste, l'écran propose toujours « Résilier ».
+      const open = await openSubscriptionsOf(user);
+      if ("error" in open) return stripeDown(res, "résiliation", open.error);
+      for (const other of open.subscriptions.filter((s) => s.id !== known)) {
+        const r = await setCancelAtPeriodEnd(secretKey, other.id, true);
+        if ("error" in r) return stripeDown(res, "résiliation", r.error);
+        console.error(`[billing] user=${user.id} : deux abonnements en cours, ${known} et ${other.id}, tous deux résiliés. Paiements en double à REMBOURSER dans Stripe.`);
+      }
+    }
+    const sub = await setCancelAtPeriodEnd(secretKey, known, cancel);
     if ("error" in sub) return stripeDown(res, cancel ? "résiliation" : "reprise", sub.error);
     console.log(`[billing] user=${user.id} : ${cancel ? "résiliation programmée" : "abonnement repris"} (${sub.id})`);
     res.json({ endsAt: sub.endsAt });
   };
   app.post("/api/billing/cancel", requireAuth, changeEnd(true));
   app.post("/api/billing/resume", requireAuth, changeEnd(false));
+
+  app.post("/api/billing/portal", requireAuth, async (req: AuthedRequest, res) => {
+    const user = await storage.getUserById(req.userId!);
+    if (!user) return res.status(401).json({ message: "Non authentifié" });
+    const none = "Aucun paiement par carte n'est rattaché à votre compte : il n'y a ni carte ni facture à afficher.";
+    if (!user.stripeCustomerId) return noSubscription(res, none);
+    const { secretKey } = getSubscriptionConfig();
+    if (!secretKey) return notConfigured(res);
+    const out = await createPortalSession(secretKey, user.stripeCustomerId);
+    if (!("error" in out)) return res.json({ url: out.url });
+    // Client inconnu de ce compte Stripe (passage du mode test au mode réel).
+    return out.code === "resource_missing" ? noSubscription(res, none) : stripeDown(res, "portail", out.error);
+  });
 
   app.post("/api/billing/track", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = trackSchema.safeParse(req.body);
@@ -198,7 +229,7 @@ async function handleEvent(event: any, secretKey: string): Promise<boolean> {
         return false;
       }
       const sub = await currentState(String(obj.subscription?.id ?? obj.subscription));
-      if (!sub || (await applySubscription(user, sub)) !== "granted") return false;
+      if (!sub || (await applySubscription(user.id, sub)) !== "granted") return false;
       // Pendant l'essai rien n'est encore prélevé : le mois offert attend `invoice.paid`.
       if (Number(obj.amount_total) > 0) void rewardFirstPayment(user.id);
       return true;
@@ -208,12 +239,12 @@ async function handleEvent(event: any, secretKey: string): Promise<boolean> {
       // Seul l'abonnement du compte compte : un doublon ou un ancien ne change rien.
       if (!user || user.stripeSubscriptionId !== String(obj.id)) return false;
       const sub = await currentState(String(obj.id));
-      return !!sub && (await applySubscription(user, sub)) !== "ignored";
+      return !!sub && (await applySubscription(user.id, sub)) !== "ignored";
     }
     case "customer.subscription.deleted": {
       const user = await accountOf({ userId: obj.metadata?.userId, subscriptionId: obj.id, customerId: obj.customer });
       if (!user) return false;
-      return (await applySubscription(user, { ...readSubscription(obj), status: "canceled" })) !== "ignored";
+      return (await applySubscription(user.id, { ...readSubscription(obj), status: "canceled" })) !== "ignored";
     }
     case "invoice.paid":
     case "invoice.payment_failed": {
@@ -224,7 +255,7 @@ async function handleEvent(event: any, secretKey: string): Promise<boolean> {
       if (!user || (user.stripeSubscriptionId && user.stripeSubscriptionId !== String(subscriptionId))) return false;
       const sub = await currentState(String(subscriptionId));
       if (!sub) return false;
-      const effect = await applySubscription(user, sub);
+      const effect = await applySubscription(user.id, sub);
       if (event.type === "invoice.paid" && effect === "granted" && Number(obj.amount_paid) > 0) void rewardFirstPayment(user.id);
       return effect !== "ignored";
     }

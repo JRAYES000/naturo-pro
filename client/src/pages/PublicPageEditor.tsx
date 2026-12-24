@@ -32,7 +32,7 @@ import { PublicPagePreview } from "@/components/PublicPagePreview";
 import { tenantPathUrl } from "@/lib/tenant";
 import { QrCodeCard } from "@/components/QrCode";
 import {
-  BIO_RECOMMENDED, COLOR_PRESETS, DEFAULT_ACCENT, DEFAULT_PRIMARY, completeness, parseSpecialties,
+  BIO_RECOMMENDED, COLOR_PRESETS, DEFAULT_ACCENT, DEFAULT_PRIMARY, completeness, mergeDraft, parseSpecialties,
   slugError, slugify, socialHref, typeSlug, type CompletenessField,
 } from "@/lib/public-page";
 
@@ -170,21 +170,18 @@ export default function PublicPageEditor() {
     queryKey: ["/api/profile/seo"],
   });
 
-  // Brouillon vs état enregistré : un rechargement du profil (après une
-  // publication par l'interrupteur, par exemple) n'écrase jamais une saisie en cours.
+  // Brouillon vs état enregistré : un rechargement du profil n'écrase jamais une saisie en cours,
+  // et un champ que la praticienne n'a pas touché suit ce qui a changé ailleurs.
   const saved = useMemo(() => (data?.user ? fromUser(data.user) : null), [data]);
   const prevSaved = useRef<Draft | null>(null);
   const [draft, setDraft] = useState<Draft>(() => fromUser({}));
-  useEffect(() => {
-    if (!saved) return;
-    // Valeur capturée ici : la fonction passée à setDraft s'exécute plus tard, après l'affectation de la ref.
-    const before = prevSaved.current;
-    setDraft((prev) => {
-      const untouched = !before || same(prev, before);
-      return untouched ? saved : { ...prev, publicPageEnabled: saved.publicPageEnabled };
-    });
-    prevSaved.current = saved;
-  }, [saved]);
+  /** `sent` : ce qui vient d'être enregistré, et que le serveur a pu nettoyer (espaces en bord de champ). */
+  const follow = (next: Draft, sent: Partial<Draft> = {}) => {
+    const base = prevSaved.current && { ...prevSaved.current, ...sent };
+    prevSaved.current = next;
+    setDraft((prev) => (base ? { ...mergeDraft(prev, base, next), publicPageEnabled: next.publicPageEnabled } : next));
+  };
+  useEffect(() => { if (saved) follow(saved); }, [saved]);
   const photoFile = useRef<HTMLInputElement>(null);
   // Champ refusé par le serveur : l'erreur s'affiche dessous, jusqu'à la prochaine frappe.
   const [refused, setRefused] = useState<{ field: string; message: string } | null>(null);
@@ -206,8 +203,11 @@ export default function PublicPageEditor() {
   const publicUrl = liveSlug ? tenantPathUrl(liveSlug) : "";
   const copyPublicUrl = useCopyBookingLink(liveSlug);
 
-  function afterSave() {
-    queryClient.invalidateQueries({ queryKey: ["/api/profile"] });
+  const patchProfile = async (sent: Partial<Draft>): Promise<{ user: any }> =>
+    (await apiRequest("PATCH", "/api/profile", sent)).json();
+  function afterSave(d: { user: any }, sent: Partial<Draft>) {
+    follow(fromUser(d.user), sent);
+    queryClient.setQueryData(["/api/profile"], d);
     queryClient.invalidateQueries({ queryKey: ["/api/profile/seo"] });
     queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
     refetch();
@@ -222,9 +222,9 @@ export default function PublicPageEditor() {
   }
 
   const saveMut = useMutation({
-    mutationFn: async () => apiRequest("PATCH", "/api/profile", changes(draft, saved!)),
-    onSuccess: () => {
-      afterSave();
+    mutationFn: patchProfile,
+    onSuccess: (d, sent) => {
+      afterSave(d, sent);
       toast({ title: "Page publique enregistrée", variant: "success" });
     },
     onError: saveError,
@@ -234,13 +234,10 @@ export default function PublicPageEditor() {
   // de la page, elle ne doit pas dépendre d'un « Enregistrer » oublié. La ville
   // saisie part avec, puisque le serveur l'exige pour publier.
   const publishMut = useMutation({
-    mutationFn: async (enabled: boolean) =>
-      apiRequest("PATCH", "/api/profile", {
-        publicPageEnabled: enabled,
-        ...(enabled && saved && draft.city !== saved.city ? { city: draft.city } : {}),
-      }),
-    onSuccess: (_r, enabled) => {
-      afterSave();
+    mutationFn: patchProfile,
+    onSuccess: (d, sent) => {
+      const enabled = !!sent.publicPageEnabled;
+      afterSave(d, sent);
       toast({
         title: enabled ? "Votre page est en ligne" : "Votre page est hors ligne",
         description: enabled
@@ -249,15 +246,15 @@ export default function PublicPageEditor() {
         variant: enabled ? "success" : undefined,
       });
     },
-    onError: (e, enabled) => {
-      set("publicPageEnabled", !enabled);
+    onError: (e, sent) => {
+      set("publicPageEnabled", !sent.publicPageEnabled);
       saveError(e);
     },
   });
 
   const save = () => {
     if (slugErr) return focusField("pp-slug");
-    if (dirty && !saveMut.isPending) saveMut.mutate();
+    if (dirty && !saveMut.isPending) saveMut.mutate(changes(draft, saved!));
   };
 
   // Ctrl/Cmd + S pour enregistrer.
@@ -344,7 +341,7 @@ export default function PublicPageEditor() {
                 onCheckedChange={(v) => {
                   if (v && cityMissing) return focusField("pp-city");
                   set("publicPageEnabled", v);
-                  publishMut.mutate(v);
+                  publishMut.mutate({ publicPageEnabled: v, ...(v && draft.city !== saved.city ? { city: draft.city } : {}) });
                 }}
                 aria-label="Publier la page"
                 aria-describedby={cityMissing && !online ? "pp-publish-help" : undefined}
