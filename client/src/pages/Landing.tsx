@@ -139,13 +139,23 @@ function VideoPresentation() {
     <button
       type="button"
       onClick={() => setPlaying(true)}
-      className="group flex h-full w-full flex-col items-center justify-center gap-4 text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+      className="group relative flex h-full w-full flex-col items-center justify-center gap-3 focus-visible:outline-none"
       data-testid="button-play-video"
     >
-      <span className="flex h-16 w-16 items-center justify-center rounded-full bg-accent text-accent-foreground transition-colors group-hover:bg-white">
+      {/* Agenda du compte de démonstration : toutes les personnes affichées sont inventées. */}
+      <img
+        src="/apercu-agenda.webp"
+        alt="L'agenda de Naturo Pro, avec les rendez-vous de la semaine"
+        width={1500}
+        height={844}
+        // React 18 ne connaît que l'écriture HTML de cet attribut.
+        {...{ fetchpriority: "high" }}
+        className="absolute inset-0 h-full w-full object-cover"
+      />
+      <span className="surface-overlay relative flex h-14 w-14 items-center justify-center rounded-full bg-accent text-accent-foreground ring-4 ring-white transition-colors group-hover:bg-white group-focus-visible:ring-primary sm:h-16 sm:w-16">
         <Play className="ml-1 h-7 w-7" fill="currentColor" aria-hidden="true" />
       </span>
-      <span className="font-semibold">Lire la vidéo de présentation</span>
+      <span className="relative rounded-md bg-heading px-3 py-1.5 text-sm font-semibold text-white ring-2 ring-white sm:text-base">Lire la vidéo de présentation</span>
     </button>
   );
 }
@@ -197,13 +207,9 @@ export default function Landing() {
             <a href="/inscription" className="btn-primary-naturo" data-testid="cta-hero-register">
               Créer mon compte <ArrowRight className="h-4 w-4" />
             </a>
-            {/* A2/A7 — l'annuaire remplace le lien direct vers la fiche de
-                démonstration : les pages praticiens n'étaient liées depuis nulle
-                part (orphelines pour Google), et la fiche de démo est un
-                praticien fictif qu'il vaut mieux ne pas mettre en avant. */}
-            <a href="/naturopathes" className="inline-flex items-center justify-center gap-2 rounded-md border border-primary/20 px-6 py-3 font-bold text-primary hover:bg-secondary transition" data-testid="cta-hero-demo">
-              Voir l'annuaire
-            </a>
+            <button type="button" onClick={() => scrollToId("fonctionnalites")} className="inline-flex items-center justify-center gap-2 rounded-md border border-primary/20 px-6 py-3 font-bold text-primary hover:bg-secondary transition" data-testid="cta-hero-demo">
+              Voir les fonctions
+            </button>
           </div>
           <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
             <span className="flex items-center gap-2"><Check className="h-4 w-4 text-primary" /> Sans engagement</span>
@@ -351,7 +357,8 @@ export default function Landing() {
             <button onClick={() => scrollToId("pourquoi")} className="inline-flex items-center hover:text-primary transition tactile:min-h-11">Pourquoi</button>
             <button onClick={() => scrollToId("faq")} className="inline-flex items-center hover:text-primary transition tactile:min-h-11">FAQ</button>
             {/* Maillage interne (A2/A8) : ces deux pages sont rendues côté serveur
-                et n'existent pas dans le routeur Wouter — <a> natif obligatoire. */}
+                et n'existent pas dans le routeur Wouter — <a> natif obligatoire.
+                Sans le lien vers l'annuaire, les fiches seraient orphelines pour Google. */}
             <a href="/logiciel-naturopathe" className="inline-flex items-center hover:text-primary transition tactile:min-h-11">Logiciel naturopathe</a>
             <a href="/naturopathes" className="inline-flex items-center hover:text-primary transition tactile:min-h-11">Annuaire</a>
             <a href="/login" className="inline-flex items-center hover:text-primary transition tactile:min-h-11">Connexion</a>
