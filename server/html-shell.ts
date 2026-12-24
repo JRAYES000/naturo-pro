@@ -42,6 +42,7 @@ ${FONT_FACES}
 * { box-sizing:border-box; }
 body { margin:0; background:var(--bg); color:var(--text); font:400 16px/1.6 Nunito,ui-sans-serif,system-ui,sans-serif; }
 h1, h2, h3 { color:var(--heading); font-weight:700; line-height:1.25; text-wrap:balance; }
+p, li { text-wrap:pretty; }
 h1 { font-size:26px; margin:0 0 8px; }
 h2 { font-size:19px; margin:0 0 4px; }
 p { margin:0 0 12px; }

@@ -207,6 +207,7 @@
   /* La hiérarchie se lit à la taille et à l'espace ; le poids ne fait que l'accompagner.
      Un 800 uniforme sur h1..h4 aplatit les quatre niveaux en un seul. */
   h1, h2, h3, h4 { color: hsl(var(--heading)); text-wrap: balance; }
+  p, li { text-wrap: pretty; }
   h1 { font-weight: 700; letter-spacing: -0.025em; }
   h2 { font-weight: 700; letter-spacing: -0.02em; }
   h3 { font-weight: 600; letter-spacing: -0.015em; }

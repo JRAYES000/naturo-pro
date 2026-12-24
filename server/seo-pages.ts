@@ -164,7 +164,7 @@ nav a:last-child{margin-right:0}
 nav a[aria-current]{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:6px}
 a:hover{text-decoration:underline}
 .hero{background:#f7f3ed;padding:48px 0 44px}
-.lead{font-size:17px;max-width:68ch;margin:0 0 16px}
+.lead{font-size:17px;max-width:58ch;margin:0 0 16px}
 .hero .lead{color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,272px),1fr));gap:16px;margin:20px 0}
 .grid .card{padding:20px;margin:0;text-decoration:none;color:inherit;overflow-wrap:anywhere}
@@ -184,7 +184,7 @@ summary{display:flex;align-items:center;justify-content:space-between;gap:16px;m
 summary::-webkit-details-marker{display:none}
 summary svg{flex:none;color:var(--primary)}
 details[open] summary svg{transform:rotate(180deg)}
-details p{max-width:68ch;margin:0 0 16px}
+details p{max-width:58ch;margin:0 0 16px}
 footer{margin-top:56px;padding:24px 0 36px;border-top:1px solid var(--line);font-size:15px;color:var(--muted)}
 footer nav a{font-weight:400}
 @media(max-width:600px){.site nav{order:1;flex-basis:100%;margin:0}

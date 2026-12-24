@@ -1,5 +1,5 @@
 # Inventaire des routes Express — généré par script/routes-inventory.ts
-# 237 routes — trié par (path, method), file-agnostic.
+# 238 routes — trié par (path, method), file-agnostic.
 # Le diff de ce fichier doit rester STRICTEMENT VIDE à travers le split de routes.ts.
 
 GET     /api/admin/analytics                               [requireAuth, requireAdmin]  (anonymous)
@@ -53,7 +53,7 @@ POST    /api/auth/change-password                          [requireAuth, authLim
 POST    /api/auth/forgot-password                          [authLimiter]  (anonymous)
 GET     /api/auth/google                                   []  (anonymous)
 GET     /api/auth/google/callback                          []  (anonymous)
-POST    /api/auth/login                                    [loginLimiter]  (anonymous)
+POST    /api/auth/login                                    [loginLimiter, loginIpLimiter]  (anonymous)
 POST    /api/auth/logout                                   []  (anonymous)
 DELETE  /api/auth/me                                       [requireAuth]  (anonymous)
 GET     /api/auth/me                                       []  (anonymous)
@@ -62,11 +62,12 @@ POST    /api/auth/onboarding                               [requireAuth]  (anony
 POST    /api/auth/register                                 [signupLimiter]  (anonymous)
 POST    /api/auth/resend-verification                      [authLimiter]  (anonymous)
 POST    /api/auth/reset-password                           [authLimiter]  (anonymous)
-POST    /api/auth/verify-email/:token                      [signupLimiter]  (anonymous)
+POST    /api/auth/verify-email/:token                      [verifyEmailLimiter]  (anonymous)
 GET     /api/availability                                  [requireAuth]  (anonymous)
 PUT     /api/availability                                  [requireAuth]  (anonymous)
 POST    /api/billing/confirm                               [requireAuth]  (anonymous)
 POST    /api/billing/create-checkout-session               [requireAuth]  (anonymous)
+POST    /api/billing/portal                                [requireAuth]  (anonymous)
 GET     /api/billing/status                                [requireAuth]  (anonymous)
 POST    /api/billing/track                                 [requireAuth]  (anonymous)
 POST    /api/billing/webhook                               []  (anonymous)
