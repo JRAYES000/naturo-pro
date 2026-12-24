@@ -1,5 +1,5 @@
 // Liste des factures : filtres et libellés. Séparé de la page pour être testé sans DOM.
-import { creditedByInvoice, overdueDays } from "@shared/invoice-amounts";
+import { canMarkPaid, creditedByInvoice, overdueDays } from "@shared/invoice-amounts";
 import type { Invoice } from "@shared/schema";
 
 /** Facture telle que la liste la reçoit : sans l'identité figée, qui porte le logo. */
@@ -18,14 +18,15 @@ export function filtersFromIntent(filter: string | null): InvoiceFilters {
 export const clientOf = (i: InvoiceRow): string =>
   i.clientCompanyName || `${i.clientFirstName || ""} ${i.clientLastName || ""}`.trim();
 
-export type ListedInvoice = InvoiceRow & { creditedCents: number; lateDays: number };
+export type ListedInvoice = InvoiceRow & { creditedCents: number; lateDays: number; payable: boolean };
 
-/** Chaque document avec ses avoirs et son retard. */
+/** Chaque document avec ses avoirs, son retard et ce qui peut s'encaisser ou se rembourser. */
 export function withBalances(docs: InvoiceRow[], now = Date.now()): ListedInvoice[] {
   const credited = creditedByInvoice(docs);
+  const statusOf = new Map(docs.map((d) => [d.id, d.status]));
   return docs.map((d) => {
     const creditedCents = credited.get(d.id) || 0;
-    return { ...d, creditedCents, lateDays: overdueDays(d, creditedCents, now) };
+    return { ...d, creditedCents, lateDays: overdueDays(d, creditedCents, now), payable: canMarkPaid(d, creditedCents, statusOf.get(d.creditedInvoiceId ?? 0)) };
   });
 }
 

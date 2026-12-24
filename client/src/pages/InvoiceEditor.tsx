@@ -47,7 +47,7 @@ import { consumeIntent } from "@/lib/url-intent";
 
 interface InvoiceDetail extends Invoice {
   items: InvoiceItem[];
-  credited?: { id: number; number: string; issueDate: number } | null;
+  credited?: { id: number; number: string; issueDate: number; status: string } | null;
   /** Cumul des avoirs émis sur cette facture. */
   creditedCents: number;
   creditNotes: Array<{ id: number; number: string; status: string; totalCents: number }>;
@@ -667,7 +667,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
               <Button variant="outline" onClick={() => issue(true)} disabled={!!busy} className="w-full" data-testid="button-issue-paid">Émettre et marquer payée</Button>
             </section>
           )}
-          {isAwaiting && !isDevis && (canMarkPaid(invoice!, credited) ? (
+          {isAwaiting && !isDevis && (canMarkPaid(invoice!, credited, invoice!.credited?.status) ? (
             <MarkPaidCard
               refund={isAvoir}
               transmitted={transmitted && !isAvoir}
@@ -677,7 +677,12 @@ function InvoiceEditor({ id }: { id: number | null }) {
                 : "Pour proposer le règlement par carte, ajoutez votre clé Stripe dans Paramètres."}
               onConfirm={markPaid}
             />
-          ) : null)}
+          ) : isAvoir && (
+            <section className="card-naturo" data-testid="text-no-refund">
+              <h2 className="mb-2 text-lg">Rien à rembourser</h2>
+              <p className="text-sm">La facture n° {invoice!.credited?.number} n'est pas réglée : cet avoir se déduit de ce qu'elle reste devoir.</p>
+            </section>
+          ))}
           {status === "paid" && !isDevis && (
             <section className="card-naturo space-y-3">
               <h2 className="text-lg">{isAvoir ? "Remboursement" : "Règlement"}</h2>

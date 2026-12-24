@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { Download, FileDown, FileText, Inbox, MoreHorizontal, Plus, Receipt, Send } from "lucide-react";
-import { canMarkPaid, isSettledByCredit, outstandingCents, receiptsIn, receivedCents, refundsDueCents, signedTotalCents } from "@shared/invoice-amounts";
+import { isSettledByCredit, outstandingCents, receiptsIn, receivedCents, refundsDueCents, signedTotalCents } from "@shared/invoice-amounts";
 import { yearOf, yearRange } from "@shared/cabinet-period";
 import { AppLayout } from "@/components/AppLayout";
 import type { EInvoicingStatusData } from "@/components/EInvoicingStatus";
@@ -57,7 +57,7 @@ function DocTypeBadge({ inv }: { inv: InvoiceRow }) {
 /** Statut, et retard ou solde par avoir s'il y a lieu. */
 function InvoiceState({ inv }: { inv: ListedInvoice }) {
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5">
+    <span className="inline-flex flex-wrap items-center gap-1.5 py-1">
       {inv.lateDays > 0
         ? <OverdueBadge days={inv.lateDays} testid={`text-overdue-${inv.id}`} />
         : <StatusBadge {...statusDisplay(inv)} status={inv.status} />}
@@ -77,7 +77,7 @@ function RowAction({ inv, busy, onPay, onConvert }: RowProps) {
   if (canConvert(inv)) {
     return <Button variant="outline" size="sm" disabled={busy} onClick={() => onConvert(inv)} data-testid={`button-convert-${inv.id}`}>Convertir en facture</Button>;
   }
-  if (!canMarkPaid(inv, inv.creditedCents)) return null;
+  if (!inv.payable) return null;
   return <Button variant="outline" size="sm" className="whitespace-nowrap" disabled={busy} onClick={() => onPay(inv)} data-testid={`button-mark-paid-${inv.id}`}>{inv.status === "draft" ? "Émettre et encaisser" : payLabel(inv)}</Button>;
 }
 

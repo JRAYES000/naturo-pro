@@ -82,7 +82,8 @@ test("« Marquer payée » : jamais sur un devis ni un brouillon vide", () => {
   assert.equal(canMarkPaid(doc({ status: "paid" })), false);
   assert.equal(canMarkPaid(doc({ status: "draft" })), true);
   assert.equal(canMarkPaid(doc({ status: "draft", totalCents: 0 })), false);
-  assert.equal(canMarkPaid(doc({ docType: "avoir", status: "issued" })), true);
+  assert.equal(canMarkPaid(doc({ docType: "avoir", status: "issued" }), 0, "paid"), true);
+  assert.equal(canMarkPaid(doc({ docType: "avoir", status: "issued" }), 0, "sent"), false);
   assert.equal(canMarkPaid(doc(), 6000), false);
 });
 

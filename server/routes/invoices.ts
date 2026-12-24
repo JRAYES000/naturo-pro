@@ -37,7 +37,7 @@ import {
 import { reportPaymentIfTransmitted } from "../einvoicing/service";
 import { publicDocumentUrl, invoicePayable } from "../public-documents";
 import { zodMessage } from "../zod-message";
-import { dueCents } from "@shared/invoice-amounts";
+import { dueCents, isRefundable } from "@shared/invoice-amounts";
 import type { Invoice, User } from "@shared/schema-active";
 
 /** Erreur à montrer telle quelle : le gestionnaire commun en reprend le statut et le message. */
@@ -116,7 +116,7 @@ export function registerInvoiceRoutes(app: Express): void {
     res.json({
       ...inv,
       items,
-      credited: credited ? { id: credited.id, number: credited.number, issueDate: credited.issueDate } : null,
+      credited: credited ? { id: credited.id, number: credited.number, issueDate: credited.issueDate, status: credited.status } : null,
       creditedCents: await creditedCentsOf(inv),
       creditNotes: creditNotes.map((c) => ({ id: c.id, number: c.number, status: c.status, totalCents: c.totalCents })),
       compliance: checkInvoice(doc, seller),
@@ -516,6 +516,14 @@ export function registerInvoiceRoutes(app: Express): void {
     }
     if (data.paidAt === null && (data.status ?? inv.status) === "paid") {
       return res.status(400).json({ message: "Une facture payée a besoin d'une date de règlement." });
+    }
+
+    // Rien n'a été encaissé : un « remboursement » ferait baisser le chiffre d'affaires sans raison.
+    if (inv.docType === "avoir" && data.status === "paid" && inv.status !== "paid") {
+      const source = await creditedOf(inv);
+      if (!isRefundable(source?.status)) {
+        return res.status(409).json({ message: `La facture ${source!.number} n'est pas réglée : cet avoir se déduit de ce qu'elle reste devoir, il n'y a rien à rembourser.` });
+      }
     }
 
     // ── Immuabilité d'une facture ÉMISE ────────────────────────────────────

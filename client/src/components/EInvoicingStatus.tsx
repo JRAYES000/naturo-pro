@@ -86,7 +86,7 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
           {p.env === "sandbox" && <span className="text-xs font-normal text-amber-700">(bac à sable)</span>}
         </p>
         <p className="text-muted-foreground">
-          {p.companyName}{p.companyNumber ? ` — SIREN ${p.companyNumber}` : ""}.
+          {p.companyName}{p.companyNumber ? `, SIREN ${p.companyNumber}` : ""}.
           {p.lastSyncAt ? ` Statuts relevés le ${new Date(p.lastSyncAt).toLocaleString("fr-FR")}.` : ""}
         </p>
         {p.lastError && <p className="text-xs text-destructive">Dernière erreur : {p.lastError}</p>}
@@ -225,7 +225,7 @@ export function EInvoicingStatus() {
         {data.milestones.map((m) => (
           <li key={m.date} className="flex gap-2">
             <CalendarClock className={`h-3.5 w-3.5 shrink-0 mt-0.5 ${m.date <= today ? "text-emerald-600" : ""}`} />
-            <span><strong>{dateFr(m.date)}</strong> — {m.label}</span>
+            <span><strong>{dateFr(m.date)}</strong> : {m.label}</span>
           </li>
         ))}
       </ul>

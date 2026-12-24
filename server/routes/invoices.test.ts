@@ -138,6 +138,10 @@ test("avoir : un seul brouillon à la fois, jamais plus que la facture", async (
   assert.equal((await call("POST", `/api/invoices/${a.data.id}/issue`)).status, 200);
   assert.equal((await call("GET", `/api/invoices/${inv.id}`)).data.creditedCents, 2000);
 
+  const refund = await call("PATCH", `/api/invoices/${a.data.id}`, { status: "paid" });
+  assert.equal(refund.status, 409);
+  assert.match(refund.data.message, /rien à rembourser/);
+
   // Réglée ensuite : l'avoir est imputé le même jour, et rendu si le règlement est annulé.
   const paidAt = Date.now();
   assert.equal((await call("PATCH", `/api/invoices/${inv.id}`, { status: "paid", paidAt, paymentMethod: "transfer" })).status, 200);
