@@ -120,6 +120,13 @@
       "when": 1798078546808,
       "tag": "0016_steep_roland_deschain",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "5",
+      "when": 1798130070913,
+      "tag": "0017_huge_vanisher",
+      "breakpoints": true
     }
   ]
 }

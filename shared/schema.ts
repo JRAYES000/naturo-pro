@@ -410,6 +410,7 @@ export const programCheckins = sqliteTable("program_checkins", {
 }, (t) => ({
   uk_checkin_program_day: uniqueIndex("uk_checkin_program_day").on(t.programId, t.day),
   idx_checkins_user: index("idx_checkins_user").on(t.userId),
+  idx_checkins_client: index("idx_checkins_client").on(t.clientId),
 }));
 
 export type ProgramCheckin = typeof programCheckins.$inferSelect;
@@ -473,6 +474,9 @@ export const appointments = sqliteTable("appointments", {
   idx_appt_confirm_token: index("idx_appt_confirm_token").on(t.confirmToken),
   idx_appt_cancel_token: index("idx_appt_cancel_token").on(t.cancelToken),
   idx_appt_reminder_pending: index("idx_appt_reminder_pending").on(t.startAt, t.reminderSent),
+  idx_appt_client: index("idx_appt_client").on(t.clientId),
+  idx_appt_status: index("idx_appt_status").on(t.status),
+  idx_appt_stripe_session: index("idx_appt_stripe_session").on(t.stripeSessionId),
 }));
 
 // Consultation notes
@@ -505,6 +509,7 @@ export const sessions = sqliteTable("sessions", {
   expiresAt: integer("expires_at").notNull(),
 }, (t) => ({
   idx_sessions_expires: index("idx_sessions_expires").on(t.expiresAt),
+  idx_sessions_user: index("idx_sessions_user").on(t.userId),
 }));
 
 // ─── Lot métier (Phase 0) — Anamnèse, Programmes, Documents ───────────────────
@@ -547,6 +552,7 @@ export const anamnesisResponses = sqliteTable("anamnesis_responses", {
 }, (t) => ({
   idx_anamnesis_resp_user: index("idx_anamnesis_resp_user").on(t.userId),
   idx_anamnesis_resp_token: index("idx_anamnesis_resp_token").on(t.token),
+  idx_anamnesis_resp_client: index("idx_anamnesis_resp_client").on(t.clientId),
 }));
 
 // Programmes d'hygiène de vie (protocole construit pour une cliente).
@@ -637,6 +643,7 @@ export const aiChatMessages = sqliteTable("ai_chat_messages", {
   createdAt: integer("created_at").notNull(),
 }, (t) => ({
   idx_ai_chat_user_created: index("idx_ai_chat_user_created").on(t.userId, t.createdAt),
+  idx_ai_chat_discussion: index("idx_ai_chat_discussion").on(t.discussionId, t.createdAt, t.id),
 }));
 
 // Assistant IA — discussions (fil par sujet) rattachées à une cliente OU à une thématique.
@@ -650,6 +657,7 @@ export const aiDiscussions = sqliteTable("ai_discussions", {
   updatedAt: integer("updated_at").notNull(),
 }, (t) => ({
   idx_ai_discussions_user: index("idx_ai_discussions_user").on(t.userId),
+  idx_ai_discussions_client: index("idx_ai_discussions_client").on(t.clientId),
 }));
 
 // Studio Contenu — posts générés pour les réseaux sociaux.
