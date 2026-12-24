@@ -88,21 +88,16 @@ export function registerEmailTemplateRoutes(app: Express): void {
    * Body: { subject: string, bodyHtml: string }
    */
   app.put("/api/email-templates/:kind", requireAuth, async (req: AuthedRequest, res) => {
-    try {
-      const kind = req.params.kind;
-      if (!isValidKind(kind)) return res.status(400).json({ message: "kind invalide (confirmation|reminder_d1|cancellation|relance)" });
-      const schema = z.object({
-        subject: z.string().min(1).max(500),
-        bodyHtml: z.string().min(1),
-      });
-      const parsed = schema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.flatten() });
-      const result = await storage.upsertEmailTemplate(req.userId!, kind, parsed.data);
-      res.json(result);
-    } catch (e: any) {
-      console.error("[email-templates PUT]", e);
-      res.status(500).json({ message: "Erreur serveur" });
-    }
+    const kind = req.params.kind;
+    if (!isValidKind(kind)) return res.status(400).json({ message: "kind invalide (confirmation|reminder_d1|cancellation|relance)" });
+    const schema = z.object({
+      subject: z.string().min(1).max(500),
+      bodyHtml: z.string().min(1),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.flatten() });
+    // Un modèle trop long pour la base est refusé en clair par le gestionnaire d'erreurs commun.
+    res.json(await storage.upsertEmailTemplate(req.userId!, kind, parsed.data));
   });
 
   /**
