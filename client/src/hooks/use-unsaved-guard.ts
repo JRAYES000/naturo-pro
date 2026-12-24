@@ -5,8 +5,9 @@ import { useConfirm } from "@/hooks/use-confirm";
 /**
  * Demande avant de quitter une page dont la saisie n'est pas enregistrée : lien interne, bouton ou
  * geste « retour », onglet fermé, rechargement. `back: false` dans une fenêtre, qui répond elle-même au retour.
+ * Rend la même question pour un bouton qui change de page : vrai s'il n'y a rien à perdre ou si elle accepte.
  */
-export function useUnsavedGuard(dirty: boolean, { back = true } = {}): void {
+export function useUnsavedGuard(dirty: boolean, { back = true } = {}): () => Promise<boolean> {
   const confirm = useConfirm();
   const askToLeave = useCallback(() => confirm({
     title: "Quitter sans enregistrer ?",
@@ -45,4 +46,6 @@ export function useUnsavedGuard(dirty: boolean, { back = true } = {}): void {
       document.removeEventListener("click", onClick, true);
     };
   }, [dirty, askToLeave, release]);
+
+  return async () => !dirty || askToLeave();
 }

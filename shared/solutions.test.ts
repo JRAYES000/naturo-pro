@@ -130,6 +130,47 @@ test("detectClientRisks — grossesse et allaitement en cours, pas le passé ni 
   ]) assert.deepEqual(risques({ antecedents: texte }), [], texte);
 });
 
+test("detectClientRisks — question sur la grossesse ou l'allaitement au présent, répondue oui", () => {
+  const cas: Record<string, SafetyKey[]> = {
+    "Grossesse en cours ?": ["grossesse"], "Êtes-vous enceinte ?": ["grossesse"], "Êtes-vous actuellement enceinte ?": ["grossesse"],
+    "Pensez-vous être enceinte ?": ["grossesse"], "Grossesse ?": ["grossesse"], "Votre grossesse se passe-t-elle bien ?": ["grossesse"],
+    "Êtes-vous enceinte ou souhaitez-vous l'être ?": ["grossesse"],
+    "Allaitez-vous ?": ["allaitement"], "Allaitez-vous ou avez-vous allaité ?": ["allaitement"], "Allaitement en cours": ["allaitement"],
+    "Êtes-vous enceinte ou allaitante ?": ["grossesse", "allaitement"], "Grossesse ou allaitement en cours ?": ["grossesse", "allaitement"],
+    "Êtes-vous enceinte, allaitante ou en projet de grossesse ?": ["grossesse", "allaitement"],
+    // Passé, projet, proche ou attestation : rien.
+    "Avez-vous déjà été enceinte ?": [], "Avez-vous déjà été enceinte ou allaité ?": [], "Souhaitez-vous une grossesse ?": [],
+    "Combien de grossesses ?": [], "Avez-vous eu une grossesse difficile ?": [], "Êtes-vous en projet de grossesse ?": [],
+    "Êtes-vous déjà tombée enceinte ?": [], "Essayez-vous d'être enceinte ?": [], "Vos grossesses se sont-elles bien passées ?": [],
+    "Avez-vous allaité vos enfants ?": [], "Avez-vous été allaitée ?": [], "Votre fille est-elle enceinte ?": [],
+    "Je confirme ne pas être enceinte ni allaitante": [], "Prenez-vous un traitement ?": [],
+  };
+  for (const [question, attendu] of Object.entries(cas)) {
+    for (const oui of ["Oui", "oui, tout va bien"]) assert.deepEqual(risques({ antecedents: `Autre\n→ rien\n\n${question}\n→ ${oui}` }), attendu, question);
+    assert.deepEqual(risques({ antecedents: `${question}\n→ Non` }), [], question);
+  }
+  assert.deepEqual(risques({ antecedents: "Grossesse ?\n→ Oui, en 2019" }), []);
+});
+
+test("detectClientRisks — grossesse datée de l'an dernier ou dite avec son histoire : toujours en cours", () => {
+  const lu = (antecedents: string) => detectClientRisks({ antecedents }, new Date(2027, 0, 10)).map((r) => r.key);
+  for (const texte of [
+    "Enceinte depuis octobre 2026", "Grossesse en cours depuis novembre 2026", "Êtes-vous enceinte ?\n→ Oui, depuis octobre 2026",
+    "Enceinte de 5 mois après 2 ans d'essai", "Enceinte de 5 mois après une fausse couche en 2024", "Enceinte après 2 ans d'essai",
+    "Enceinte depuis plus de 3 mois", "Enceinte de plus d'un mois", "Enceinte de 5 mois ne dort pas",
+    "Projet d'accouchement à domicile : enceinte de 7 mois", "Grossesse en cours après un long projet",
+  ]) assert.deepEqual(lu(texte), ["grossesse"], texte);
+  for (const texte of ["Allaite depuis octobre 2026", "Allaite depuis plus de 6 mois", "Ne fume pas et allaite son bébé"]) assert.deepEqual(lu(texte), ["allaitement"], texte);
+  for (const texte of [
+    "Enceinte depuis octobre 2025", "Enceinte en 2026", "Enceinte de jumeaux en 2026", "Allaite depuis 2024",
+    "N'est plus enceinte de jumeaux", "Pas de grossesse en cours", "Plus de grossesse en cours", "Grossesse en cours : non", "Aucune grossesse en cours",
+    "Quand elle était enceinte de sa fille", "Était enceinte de 5 mois", "A été enceinte de jumeaux", "Difficulté à tomber enceinte depuis 2 ans",
+    "Essaie d'être enceinte depuis 2 ans", "Souhaite être enceinte de nouveau",
+    // La question posée n'est pas une réponse, même quand la suite parle d'allaitement.
+    "Allaitement en cours ?\n→ Non\nA allaité 6 mois",
+  ]) assert.deepEqual(lu(texte), [], texte);
+});
+
 test("hasUnrecognizedTreatments — signale un silence qui ne vaut pas feu vert", () => {
   assert.equal(hasUnrecognizedTreatments("Machinol 5 mg"), true);
   assert.equal(hasUnrecognizedTreatments("Kardégic 75 mg"), false);

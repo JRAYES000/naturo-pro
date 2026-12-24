@@ -449,7 +449,7 @@ function ResponseLine({ id, who, detail, score, busy, children }: {
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <h3 className="line-clamp-2 text-base [overflow-wrap:anywhere]">{who}</h3>
-          {score && <span className={cn(STATUS_PILL, "bg-secondary text-secondary-foreground")} data-testid={`badge-score-${id}`}>{score}</span>}
+          {score && <span className={cn(STATUS_PILL, "whitespace-normal bg-secondary text-secondary-foreground")} data-testid={`badge-score-${id}`}>{score}</span>}
         </div>
         <p className="mt-0.5 text-sm text-muted-foreground [overflow-wrap:anywhere]">{detail}</p>
         {busy && (

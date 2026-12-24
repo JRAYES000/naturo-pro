@@ -11,7 +11,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
-import { clientEmailSchema } from "@shared/schema-active";
+import { clientEmailSchema, type Appointment } from "@shared/schema-active";
 import { CLIENT_HEALTH_FIELDS, hasFullAccess, sanitizeClientForPlan, stripClientHealthFields } from "@shared/plan-access";
 import { errorSummary } from "../errors";
 import { zodMessage } from "../zod-message";
@@ -30,14 +30,11 @@ async function fullAccessFor(req: AuthedRequest): Promise<boolean> {
 
 /**
  * Sans accès complet, une donnée de santé saisie ne part pas à la trappe en silence : l'écran a pu
- * être ouvert avant la fin de l'essai. L'interface envoie parfois tous les champs : seule une
- * valeur remplie et différente de la base compte.
+ * être ouvert avant la fin de l'essai. Un champ vidé compte aussi ; une valeur renvoyée telle
+ * quelle, non.
  */
 function writesHealthData(body: Record<string, unknown>, current?: Record<string, unknown>): boolean {
-  return CLIENT_HEALTH_FIELDS.some((f) => {
-    const value = body[f];
-    return value != null && String(value).trim() !== "" && String(value) !== String(current?.[f] ?? "");
-  });
+  return CLIENT_HEALTH_FIELDS.some((f) => f in body && String(body[f] ?? "").trim() !== String(current?.[f] ?? "").trim());
 }
 const HEALTH_LOCKED = {
   message: "Les informations de santé font partie de l'abonnement : rien n'a été enregistré. Votre saisie est encore à l'écran.",
@@ -45,8 +42,8 @@ const HEALTH_LOCKED = {
 };
 
 /** Efface de Google Agenda les événements créés par l'application. Rend ceux qui y restent. */
-async function removeFromGoogle(userId: number, clientId: number): Promise<number> {
-  const linked = (await storage.listClientAppointments(clientId)).filter((a) => a.googleEventId);
+async function removeFromGoogle(userId: number, appts: Appointment[]): Promise<number> {
+  const linked = appts.filter((a) => a.googleEventId);
   const ours = linked.filter((a) => a.source !== "google");
   let removed = 0;
   for (let i = 0; i < ours.length; i += 5) {
@@ -247,10 +244,11 @@ export function registerClientRoutes(app: Express): void {
     const id = Number(req.params.id);
     const c = await storage.getClient(id);
     if (!c || c.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
-    const googleRestants = await removeFromGoogle(req.userId!, id);
+    const { hers, kept } = await storage.appointmentsToErase(c);
+    const googleRestants = await removeFromGoogle(req.userId!, hers);
     await storage.detachClientFromDiscussions(id); // les discussions deviennent « Non classé », les échanges restent
     await storage.deleteClient(id);
-    res.json({ ok: true, googleRestants });
+    res.json({ ok: true, googleRestants, rdvGardes: kept });
   });
   app.get("/api/clients/:id/appointments", requireAuth, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);

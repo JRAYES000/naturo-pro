@@ -479,6 +479,7 @@ export interface IStorage {
   findClientByEmail(userId: number, email: string): Promise<Client | undefined>;
   createClient(userId: number, data: InsertClient): Promise<Client>;
   updateClient(id: number, patch: Partial<Client>): Promise<Client | undefined>;
+  appointmentsToErase(client: Client): Promise<{ hers: Appointment[]; kept: number }>;
   deleteClient(id: number): Promise<void>;
 
   // Appointments
@@ -1206,6 +1207,25 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
+   * Rendez-vous dont l'identité part avec la fiche : ceux qui y sont reliés, et ceux pris en ligne sans
+   * fiche à la même adresse, si aucune autre fiche ne l'a et si le prénom peut être le sien.
+   * `kept` : rendez-vous sans fiche à cette adresse, laissés intacts dans le doute.
+   */
+  async appointmentsToErase(client: Client): Promise<{ hers: Appointment[]; kept: number }> {
+    const linked = await this.listClientAppointments(client.id);
+    const email = client.email?.trim().toLowerCase();
+    if (!email) return { hers: linked, kept: 0 };
+    const sameEmail: { id: number }[] = await db.select({ id: clients.id }).from(clients)
+      .where(and(eq(clients.userId, client.userId), sql`lower(${clients.email}) = ${email}`));
+    const orphans: Appointment[] = await db.select().from(appointments)
+      .where(and(eq(appointments.userId, client.userId), isNull(appointments.clientId), sql`lower(${appointments.clientEmail}) = ${email}`));
+    // Une adresse partagée : les rendez-vous de sa fille ou de sa mère restent intacts.
+    const erased = sameEmail.some((c) => c.id !== client.id) ? []
+      : orphans.filter((a) => maybeSamePerson(client, { firstName: a.clientFirstName, lastName: a.clientLastName }));
+    return { hers: [...linked, ...erased], kept: orphans.length - erased.length };
+  }
+
+  /**
    * Supprime une fiche cliente ET tout ce qui s'y rattache.
    *
    * Seule la ligne `clients` était supprimée : les comptes-rendus de consultation, les
@@ -1218,28 +1238,16 @@ export class DatabaseStorage implements IStorage {
    * Les rendez-vous sont CONSERVÉS (ils portent l'historique comptable et le lien avec
    * les factures) mais détachés : client_id passe à NULL, et tout ce qui vient de la cliente
    * est vidé (coordonnées, motif de la visite, adresse à domicile, liens de gestion et de visio).
-   * Les rendez-vous pris en ligne et jamais reliés à la fiche sont traités de même quand ils
-   * portent son adresse e-mail et son prénom, sauf si une autre fiche du compte a cette adresse.
+   * Les rendez-vous pris en ligne et jamais reliés à la fiche : voir `appointmentsToErase`.
    */
   async deleteClient(id: number): Promise<void> {
     const client = await this.getClient(id);
-    const email = client?.email?.trim().toLowerCase();
-    let hers = eq(appointments.clientId, id);
-    if (client && email) {
-      const same: { id: number }[] = await db.select({ id: clients.id }).from(clients)
-        .where(and(eq(clients.userId, client.userId), sql`lower(${clients.email}) = ${email}`));
-      if (!same.some((c) => c.id !== id)) {
-        const orphans: { id: number; firstName: string | null; lastName: string | null }[] = await db
-          .select({ id: appointments.id, firstName: appointments.clientFirstName, lastName: appointments.clientLastName }).from(appointments)
-          .where(and(eq(appointments.userId, client.userId), isNull(appointments.clientId), sql`lower(${appointments.clientEmail}) = ${email}`));
-        // Une adresse partagée : les rendez-vous de sa fille ou de sa mère restent intacts.
-        const ids = orphans.filter((a) => maybeSamePerson(client, a)).map((a) => a.id);
-        if (ids.length) hers = or(hers, inArray(appointments.id, ids))!;
-      }
-    }
+    if (!client) return;
+    const ids = (await this.appointmentsToErase(client)).hers.map((a) => a.id);
+    // Le lien à la fiche compte aussi : un rendez-vous pris pendant la suppression ne garde pas son nom.
+    const hers = ids.length ? or(eq(appointments.clientId, id), inArray(appointments.id, ids))! : eq(appointments.clientId, id);
     // Une note écrite avant que le rendez-vous soit relié à la fiche n'a pas de client_id.
-    const rdvs: { id: number }[] = await db.select({ id: appointments.id }).from(appointments).where(hers);
-    for (const { id: rdv } of rdvs) await db.delete(consultationNotes).where(eq(consultationNotes.appointmentId, rdv));
+    if (ids.length) await db.delete(consultationNotes).where(inArray(consultationNotes.appointmentId, ids));
     await db.delete(consultationNotes).where(eq(consultationNotes.clientId, id));
     await db.delete(clientDocuments).where(eq(clientDocuments.clientId, id));
     await db.delete(anamnesisResponses).where(eq(anamnesisResponses.clientId, id));

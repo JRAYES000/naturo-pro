@@ -69,7 +69,7 @@ export function ShareDialog({ template, clients, initialClientId, onClose }: Sha
           <div className="min-w-0 space-y-4">
             <div className="space-y-1.5" data-testid="select-share-client">
               <Label htmlFor="share-client">Cliente</Label>
-              <ClientCombobox id="share-client" clients={clients} value={clientId} onChange={setClientId} emptyLabel="Sans fiche (un seul envoi)" />
+              <ClientCombobox id="share-client" clients={clients} value={clientId} onChange={setClientId} emptyLabel="Sans fiche (un seul envoi)" disabled={createMut.isPending} />
               <p className="text-sm text-muted-foreground">
                 {client
                   ? "Ses réponses arriveront dans sa fiche. Elle pourra s'arrêter et reprendre plus tard."
