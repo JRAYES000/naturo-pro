@@ -6,7 +6,7 @@
 //                   Super PDP : interrogation par curseur, cf. cron).
 // reportPayment   : statut « Encaissée » (fr:212) quand une facture transmise est réglée.
 // ─────────────────────────────────────────────────────────────────────────────
-import { errorSummary, isRejectedValueError } from "../errors";
+import { errorSummary, isRejectedValueError, messageForUser } from "../errors";
 import { storage } from "../storage";
 import type { EInvoicingConnection, Invoice } from "@shared/schema-active";
 import { buildPractitionerSnapshot, generateInvoicePdf } from "../invoices";
@@ -150,9 +150,9 @@ export async function syncAllStatuses(): Promise<void> {
     try {
       const r = await syncStatuses(conn);
       if (r.updated) console.log(`[einvoicing] user=${conn.userId} ${r.updated} statut(s) mis à jour`);
-    } catch (e: any) {
+    } catch (e) {
       console.error(`[einvoicing] user=${conn.userId}:`, errorSummary(e));
-      await storage.updateEInvoicingConnection(conn.id, { lastError: String(e?.message || e).slice(0, 500) } as any).catch(() => undefined);
+      await storage.updateEInvoicingConnection(conn.id, { lastError: messageForUser(e).slice(0, 500) } as any).catch(() => undefined);
     }
   }
 }
