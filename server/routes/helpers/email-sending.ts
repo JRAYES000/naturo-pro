@@ -170,6 +170,8 @@ export function renderNewBookingNotification(opts: {
   appUrl?: string;
   /** Demande à valider (validation manuelle des réservations). */
   pending?: boolean;
+  /** Stripe n'a pas ouvert le paiement : la réservation est passée sans l'acompte prévu. */
+  depositNotRequested?: boolean;
 }): { subject: string; html: string; text: string } {
   const nom = opts.clientName.trim() || "(cliente inconnue)";
   const appUrl = opts.appUrl || process.env.APP_URL || "https://app.ecole-naturo.fr";
@@ -183,6 +185,9 @@ export function renderNewBookingNotification(opts: {
   if (opts.clientPhone) lignes.push(`Téléphone : ${opts.clientPhone}`);
   if (opts.depositCents && opts.depositCents > 0) {
     lignes.push(`Acompte réglé en ligne : ${(opts.depositCents / 100).toFixed(2).replace(".", ",")} €`);
+  }
+  if (opts.depositNotRequested) {
+    lignes.push("Acompte non demandé : le paiement en ligne n'a pas répondu. Voyez directement avec votre cliente.");
   }
   const html =
     `<p>Bonjour,</p>` +
@@ -201,7 +206,7 @@ export async function sendNewBookingNotificationEmail(
   user: any,
   appt: any,
   cat: any,
-  opts?: { depositCents?: number | null },
+  opts?: { depositCents?: number | null; depositNotRequested?: boolean },
 ): Promise<void> {
   if (!user?.email) return;
   const cfg = getEmailConfigOrSystem(user);
@@ -217,6 +222,7 @@ export async function sendNewBookingNotificationEmail(
     clientPhone: appt.clientPhone || null,
     depositCents: opts?.depositCents ?? appt.depositAmountCents ?? null,
     pending: appt.status === "pending",
+    depositNotRequested: opts?.depositNotRequested,
   });
   const r = await sendEmail(cfg, user.email, subject, html, text);
   if (!r.ok) console.error(`[booking-notif] échec pour appt ${appt.id}: ${r.error}`);

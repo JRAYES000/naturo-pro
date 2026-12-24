@@ -17,8 +17,11 @@ export function genToken(): string {
 export function slugify(s: string) {
   // Marques diacritiques combinantes (U+0300–U+036F) produites par la décomposition NFD.
   // Équivalent à \p{Diacritic} mais sans le flag `u` (qui exige un target ≥ ES2015).
-  return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
-    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "naturo";
+  // Couper AVANT de retirer les tirets de bord : un nom long finissait par un tiret que l'éditeur refuse.
+  const slug = s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "");
+  if (!slug) return "naturo";
+  return slug.length < 3 ? `${slug}-naturo` : slug; // l'éditeur demande 3 caractères
 }
 
 export function publicUser(u: any) {

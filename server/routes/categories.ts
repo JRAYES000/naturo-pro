@@ -9,6 +9,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
+import { zodMessage } from "../zod-message";
 import { insertCategorySchema } from "@shared/schema-active";
 
 // Limite les champs modifiables via PATCH, empêchant un attaquant de transférer
@@ -23,6 +24,10 @@ export const patchCategorySchema = z.object({
   isActive: z.boolean().optional(),
   location: z.string().max(50).nullable().optional(),
 }).strict();
+
+const LABELS = {
+  name: "Nom de la prestation", description: "Description", durationMinutes: "Durée", priceCents: "Tarif", color: "Couleur", location: "Lieu",
+};
 
 export function registerCategoryRoutes(app: Express): void {
   app.get("/api/categories", requireAuth, async (req: AuthedRequest, res) => {
@@ -45,10 +50,10 @@ export function registerCategoryRoutes(app: Express): void {
   app.post("/api/categories", requireAuth, async (req: AuthedRequest, res) => {
     const bounds = createBoundsSchema.safeParse(req.body ?? {});
     if (!bounds.success) {
-      return res.status(400).json({ message: "Durée et tarif doivent être positifs", errors: bounds.error.errors });
+      return res.status(400).json(zodMessage(bounds.error, LABELS));
     }
     const parsed = insertCategorySchema.safeParse({ ...req.body, userId: req.userId });
-    if (!parsed.success) return res.status(400).json({ message: "Invalide", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const c = await storage.createCategory(parsed.data);
     res.json(c);
   });
@@ -57,7 +62,7 @@ export function registerCategoryRoutes(app: Express): void {
     const cat = await storage.getCategory(id);
     if (!cat || cat.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = patchCategorySchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const c = await storage.updateCategory(id, parsed.data);
     res.json(c);
   });
@@ -73,8 +78,8 @@ export function registerCategoryRoutes(app: Express): void {
       const nb = appts.filter((a) => a.categoryId === id).length;
       if (nb > 0) {
         return res.status(409).json({
-          message: `${nb} rendez-vous utilise${nb > 1 ? "nt" : ""} cette prestation : préférez la désactiver `
-            + `(elle disparaît de la réservation en ligne, l'historique reste lisible). Supprimer quand même effacera son nom de ces RDV.`,
+          message: `${nb} rendez-vous utilise${nb > 1 ? "nt" : ""} cette prestation. Désactivée, elle disparaît de la réservation en ligne `
+            + `et l'historique reste lisible. Supprimée, son nom s'efface de ces rendez-vous.`,
           usedBy: nb,
         });
       }

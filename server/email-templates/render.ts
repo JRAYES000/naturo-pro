@@ -75,12 +75,15 @@ export interface RenderedTemplate {
 export function renderTemplate(
   template: { subject: string; bodyHtml: string },
   vars: TemplateVars,
+  extraHtml = "",
 ): RenderedTemplate {
   const subject = interpolate(template.subject, vars);
   const body = interpolate(template.bodyHtml, vars);
   // Nouveau format (option C) : bodyHtml est un FRAGMENT → on l'emballe dans
   // l'ossature email complète (styles + carte + pied de page). Ancien format
   // custom (document HTML complet) → utilisé tel quel (rétrocompatibilité).
-  const html = isFullHtmlDocument(template.bodyHtml) ? body : emailShell(subject, body);
+  const html = isFullHtmlDocument(template.bodyHtml)
+    ? (extraHtml ? body.replace(/<\/body>/i, (end) => extraHtml + end) : body)
+    : emailShell(subject, body + extraHtml);
   return { subject, html };
 }

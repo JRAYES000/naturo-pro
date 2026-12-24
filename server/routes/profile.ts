@@ -13,6 +13,19 @@ import { jetonGoogleActif } from "../google";
 import { publicUser } from "./helpers/tokens";
 import { isIndexable, missingForIndexing } from "../seo-pages";
 import { normalizeVatNumber } from "../einvoicing/identifiers";
+import { zodMessage } from "../zod-message";
+
+/** Nom des champs dans l'interface, pour dire lequel corriger. */
+const PROFILE_LABELS: Record<string, string> = {
+  name: "Nom affiché", slug: "Adresse de votre page", bio: "Présentation", phone: "Téléphone",
+  address: "Adresse du cabinet", city: "Ville", photoUrl: "Photo", specialties: "Spécialités",
+  instagram: "Instagram", facebook: "Facebook", websiteUrl: "Site web",
+  emailFromAddress: "E-mail d'expéditeur", emailFromName: "Nom d'expéditeur", emailReplyTo: "Adresse de réponse",
+  billingVatNumber: "Numéro de TVA", billingRcs: "RCS", billingShareCapital: "Capital social",
+  billingMediatorName: "Médiateur", billingMediatorUrl: "Site du médiateur",
+  googleReviewUrl: "Lien d'avis Google", stripeDepositPercent: "Acompte", dashboardNote: "Note du tableau de bord",
+  bookingMinNoticeHours: "Délai minimum", bookingMaxDaysAhead: "Réservable jusqu'à", bookingCancelNoticeHours: "Délai d'annulation",
+};
 
 export function registerProfileRoutes(app: Express): void {
   app.get("/api/profile", requireAuth, async (req: AuthedRequest, res) => {
@@ -91,7 +104,7 @@ export function registerProfileRoutes(app: Express): void {
 
   app.patch("/api/profile", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = profilePatchSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Invalide", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, PROFILE_LABELS));
     const patch: any = { ...parsed.data };
     if (patch.specialties) patch.specialties = JSON.stringify(patch.specialties);
     // Le régime de TVA commande l'assujettissement : la franchise n'applique aucune TVA.
@@ -99,7 +112,7 @@ export function registerProfileRoutes(app: Express): void {
     if (patch.billingVatNumber !== undefined) patch.billingVatNumber = normalizeVatNumber(patch.billingVatNumber);
     if (patch.slug) {
       const exists = await storage.getUserBySlug(patch.slug);
-      if (exists && exists.id !== req.userId) return res.status(409).json({ message: "Slug déjà utilisé" });
+      if (exists && exists.id !== req.userId) return res.status(409).json({ message: "Cette adresse de page est déjà prise. Choisissez-en une autre.", field: "slug" });
     }
 
     // A4 (audit SEO 15/08/2026) — une page publique sans ville ne peut ranker sur
@@ -107,8 +120,8 @@ export function registerProfileRoutes(app: Express): void {
     // donc requise pour PUBLIER. On ne bloque que l'activation : les pages déjà en
     // ligne sans ville continuent de fonctionner, elles sont simplement hors index
     // (cf. isIndexable) jusqu'à ce que leur autrice complète la fiche.
-    if (patch.publicPageEnabled === true) {
-      const current = await storage.getUserById(req.userId!);
+    const current = patch.publicPageEnabled === true ? await storage.getUserById(req.userId!) : undefined;
+    if (current && !current.publicPageEnabled) {
       const city = patch.city !== undefined ? patch.city : current?.city;
       if (!city || !String(city).trim()) {
         return res.status(400).json({

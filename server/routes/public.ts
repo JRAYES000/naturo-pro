@@ -1,786 +1,419 @@
 /**
- * server/routes/public.ts — domaine Public / Booking / Manage (Phase 4.0)
+ * server/routes/public.ts — page publique, réservation et gestion d'un rendez-vous par la cliente.
  *
- * Extrait de server/routes.ts (dernier domaine du split). Handlers verbatim,
- * comportement strictement identique. Routes NON authentifiées (page publique,
- * réservation, confirmation/annulation par token, gestion de RDV par token).
+ * Routes NON authentifiées :
+ *   - page publique et réservation : /api/public/_self, /:slug, /:slug/availability, /:slug/book
+ *   - retour de paiement (HTML)    : /api/public/pay/success, /pay/cancel
+ *   - liens reçus par e-mail (HTML): /api/rdv/confirm/:token, /api/rdv/cancel/:token
+ *   - gestion du rendez-vous       : /api/public/manage/:token (+ /cancel, /slots, /reschedule)
  *
- * Regroupe 3 blocs qui étaient dispersés dans routes.ts :
- *   - Page publique + booking : /_self, /:slug, /:slug/availability, /:slug/book
- *   - Tokens RDV (HTML)        : /api/rdv/confirm/:token, /api/rdv/cancel/:token
- *   - Manage (PHASE 3.5-B)     : /api/public/manage/:token(+/cancel,/slots,/reschedule)
- *
- * `ctx` (RouteContext) fournit APP_URL (liens email) et bookingLimiter.
- *
- * Note historique : `bookingLimiter` était défini mais JAMAIS appliqué à
- * POST /:slug/book (dead code détecté au refactor étape 12). Branché à l'étape 12.5
- * (commit séparé, changement de comportement assumé) → 1er changement d'inventaire
- * depuis l'étape 0. Endpoint public non-auth créant des données DB = cible spam.
- *
- * Le rate-limit /api/public reste aussi assuré par `app.use("/api/public", publicLimiter)`
- * côté routes.ts ; les routes /api/rdv/* ne sont couvertes que par l'apiLimiter global.
+ * La logique vit dans helpers/booking.ts (réserver, déplacer, annuler) et helpers/booking-slots.ts
+ * (créneaux). `/api/public` est bridé par publicLimiter dans index.ts ; ce qui écrit ou part d'un
+ * e-mail l'est aussi par bookingLimiter.
  */
 
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import { z } from "zod";
-import { randomBytes } from "node:crypto";
-import { storage, serialiserParUser } from "../storage";
+import { storage } from "../storage";
 import { type AuthedRequest } from "../auth";
-import { sendEmail, renderClientCancellationEmail, formatRdvDate } from "../email";
+import { formatRdvDate } from "../email";
 import { createCheckoutSession, retrieveCheckoutSession } from "../stripe";
-import { renderUserTemplate } from "../email-templates/render-user";
-import type { TemplateVars } from "../email-templates/render";
-import { syncApptToGoogle } from "./helpers/google-sync";
+import { zodMessage } from "../zod-message";
+import { appointmentPlace } from "@shared/appointment-place";
+import { appointmentPayment } from "@shared/appointment-payment";
+import { bookingContactSchema, homeLocation } from "@shared/booking-form";
+import { formatPrice } from "@shared/format";
+import type { Appointment, AppointmentCategory } from "@shared/schema-active";
 import { getEmailConfigOrSystem, sendBookingConfirmationEmail, sendNewBookingNotificationEmail, sendBookingPendingEmail } from "./helpers/email-sending";
+import { acompteDemande, acompteEncaisse, annulerRdvParCliente, deplacerRdv, dureeRdv, estAnnule, reserver } from "./helpers/booking";
+import { bookingRules, clampSlotWindow, creneauProposable, creneauxLibres } from "./helpers/booking-slots";
 import { creerRdvDepuisSessionPayee } from "./helpers/stripe-booking";
-import { escapeHtmlMin, htmlFeedbackPage } from "./helpers/html";
-import { zonedCivilDays, zonedDateKey, zonedTimeToUtc, zonedTimeKey } from "../timezone";
+import { escapeHtmlMin, htmlFeedbackPage, type FeedbackAction } from "./helpers/html";
 import type { RouteContext } from "./_context";
 
-// Fenêtre maximale interrogeable en une requête de créneaux. Sans borne,
-// `?to=999999999999999` faisait tourner la boucle jour-par-jour ~11 millions de
-// fois : Node étant mono-thread, tout le site gelait — sur une route publique
-// non authentifiée, où publicLimiter autorise 60 req/min.
-const MAX_SLOT_WINDOW_MS = 90 * 86400000;
+export { bookingRules, clampSlotWindow, computeSlotsByDay, isDateBlocked, isSlotBlocked } from "./helpers/booking-slots";
 
-// Borne des timestamps que Date sait représenter (±8 640 000 000 000 000 ms).
-// Elle est indispensable sur `from` LUI-MÊME, pas seulement sur l'écart to−from :
-// au-delà de ~1,21e24 l'ulp du float64 dépasse 86400000, donc le `t += 86400000` de
-// la boucle appelante ne fait PLUS avancer `t` — boucle infinie, event loop mort
-// définitivement (pire que la version non bornée, qui finissait par se terminer).
-// En deçà de 8.64e15 l'ulp vaut au plus 2 ms : la progression est garantie.
-const MAX_TIMESTAMP_MS = 8.64e15;
+/** Stripe refuse moins de 30 minutes ; au-delà, un créneau payé en retard risque d'être déjà passé ou repris. */
+const DEPOSIT_PAGE_TTL_MS = 31 * 60000;
 
 /**
- * Normalise et borne une fenêtre [from, to] issue de la query string.
- * Valeurs absentes, non numériques ou hors plage Date → maintenant / + defaultSpanMs.
- * `to` est ramené dans [from, from + MAX_SLOT_WINDOW_MS].
- *
- * Terminaison garantie de la boucle appelante : au plus 91 itérations.
+ * Ce que voit une visiteuse. Le montant de l'acompte et les règles de réservation sont annoncés
+ * d'avance ; jamais la clé Stripe, ni le téléphone ou l'e-mail de la praticienne.
  */
-export function clampSlotWindow(rawFrom: number, rawTo: number, defaultSpanMs: number): { from: number; to: number } {
-  const usable = (n: number) => Number.isFinite(n) && Math.abs(n) <= MAX_TIMESTAMP_MS;
-  const from = usable(rawFrom) ? rawFrom : Date.now();
-  const end = usable(rawTo) ? rawTo : from + defaultSpanMs;
-  // Le `to` calculé doit lui aussi rester dans la plage Date : avec from = 8.64e15,
-  // from + 21 jours la dépasse, et `new Date(to)` devient Invalid Date → zonedParts
-  // lève RangeError → 500 sur une route publique.
-  const to = Math.min(Math.max(end, from), from + MAX_SLOT_WINDOW_MS, MAX_TIMESTAMP_MS);
-  return { from: Math.min(from, to), to };
-}
-
-/**
- * Créneaux libres d'un praticien sur une fenêtre, groupés par jour LOCAL.
- *
- * Source unique : /availability et /manage/:token/slots en avaient chacun une copie
- * mot pour mot. Les deux calculaient les heures d'ouverture dans le fuseau du
- * *process* (setHours) et rangeaient les créneaux sous leur date *UTC* — en
- * production (serveur en UTC), une plage saisie « 09:00–17:00 » était servie
- * décalée, et un créneau après minuit heure de Paris atterrissait la veille.
- *
- * `busy` : intervalles [début, fin] déjà occupés (RDV non annulés).
- */
-/** Lot 5 — la date civile "YYYY-MM-DD" tombe-t-elle dans une période bloquée (bornes incluses) ? */
-export function isDateBlocked(dateKey: string, blocked: Array<{ startDate: string; endDate: string }>): boolean {
-  return blocked.some((b) => dateKey >= b.startDate && dateKey <= b.endDate);
-}
-
-type BlockedPeriod = { startDate: string; endDate: string; startTime?: string | null; endTime?: string | null; weekdays?: string | null };
-
-const minutesOf = (hhmm: string) => {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 60 + (m || 0);
-};
-
-/**
- * Le créneau [startMin, endMin[ (minutes depuis minuit, heure locale) du jour
- * `dateKey` / `weekday` est-il couvert par une indisponibilité ? Une période peut
- * porter une plage horaire (sinon journée entière) et des jours de la semaine
- * (répétition hebdomadaire sur la période ; sinon tous les jours).
- */
-export function isSlotBlocked(dateKey: string, weekday: number, startMin: number, endMin: number, blocked: BlockedPeriod[]): boolean {
-  return blocked.some((b) => {
-    if (dateKey < b.startDate || dateKey > b.endDate) return false;
-    if (b.weekdays && !b.weekdays.split(",").map(Number).includes(weekday)) return false;
-    if (!b.startTime || !b.endTime) return true;
-    return startMin < minutesOf(b.endTime) && endMin > minutesOf(b.startTime);
-  });
-}
-
-/** Règles de réservation en ligne d'une praticienne (valeurs par défaut = comportement historique). */
-export function bookingRules(u: any): {
-  minNoticeMs: number; maxAheadMs: number | null; cancelNoticeMs: number; requiresApproval: boolean; newClientsAllowed: boolean;
-} {
-  const minNotice = typeof u?.bookingMinNoticeHours === "number" ? u.bookingMinNoticeHours : 2;
+export function publicProfile(u: any, categories: AppointmentCategory[]) {
+  const rules = bookingRules(u);
   return {
-    minNoticeMs: Math.max(0, minNotice) * 3600000,
-    maxAheadMs: u?.bookingMaxDaysAhead ? u.bookingMaxDaysAhead * 86400000 : null,
-    cancelNoticeMs: Math.max(0, u?.bookingCancelNoticeHours || 0) * 3600000,
-    requiresApproval: !!u?.bookingRequiresApproval,
-    newClientsAllowed: u?.bookingNewClientsAllowed !== false,
+    naturo: {
+      name: u.name, slug: u.slug, bio: u.bio, photoUrl: u.photoUrl,
+      city: u.city, address: u.address,
+      specialties: JSON.parse(u.specialties || "[]"),
+      primaryColor: u.primaryColor, accentColor: u.accentColor,
+      instagram: u.instagram || null, facebook: u.facebook || null, websiteUrl: u.websiteUrl || null,
+      requiresApproval: rules.requiresApproval,
+      newClientsAllowed: rules.newClientsAllowed,
+      maxDaysAhead: u.bookingMaxDaysAhead || null,
+    },
+    categories: categories.filter((c) => c.isActive).map((c) => ({ ...c, depositCents: acompteDemande(u, c) })),
   };
 }
 
-export function computeSlotsByDay(opts: {
-  avail: Array<{ dayOfWeek: number; startTime: string; endTime: string }>;
-  busy: Array<[number, number]>;
-  from: number;
-  to: number;
-  durationMin: number;
-  stepMin?: number;
-  // Lot 5 (QC Disponibilité) — congés / fermetures ponctuelles : aucun créneau
-  // proposé sur ces dates, sans toucher au planning hebdomadaire récurrent.
-  blocked?: BlockedPeriod[];
-  /** Délai minimum avant un rendez-vous (défaut 2 h, réglable par la praticienne). */
-  minNoticeMs?: number;
-  /** Horizon de réservation : rien au-delà de maintenant + maxAheadMs. */
-  maxAheadMs?: number | null;
-}): Record<string, string[]> {
-  const { avail, busy, from, to, durationMin, stepMin = 30, blocked = [], minNoticeMs = 2 * 3600 * 1000, maxAheadMs = null } = opts;
-  const slotsByDay: Record<string, string[]> = {};
-  const minBookHorizon = Date.now() + minNoticeMs;
-  const maxBookHorizon = maxAheadMs ? Date.now() + maxAheadMs : Infinity;
+const placeOf = (appt: { location?: string | null }, cat: { location?: string | null } | null | undefined, u: any) =>
+  appointmentPlace(appt.location || cat?.location, u ?? {});
 
-  for (const jour of zonedCivilDays(from, to)) {
-    const jourKey = `${jour.year}-${String(jour.month).padStart(2, "0")}-${String(jour.day).padStart(2, "0")}`;
-    for (const a of avail) {
-      if (a.dayOfWeek !== jour.weekday) continue;
-      const [sh, sm] = a.startTime.split(":").map(Number);
-      const [eh, em] = a.endTime.split(":").map(Number);
-      const start = zonedTimeToUtc(jour.year, jour.month, jour.day, sh, sm);
-      const end = zonedTimeToUtc(jour.year, jour.month, jour.day, eh, em);
-      for (let cur = start; cur + durationMin * 60000 <= end; cur += stepMin * 60000) {
-        if (cur < minBookHorizon || cur > maxBookHorizon) continue;
-        const slotEnd = cur + durationMin * 60000;
-        const startMin = sh * 60 + sm + Math.round((cur - start) / 60000);
-        if (isSlotBlocked(jourKey, jour.weekday, startMin, startMin + durationMin, blocked)) continue;
-        if (busy.some(([s, e]) => cur < e && slotEnd > s)) continue;
-        const key = zonedDateKey(cur);
-        (slotsByDay[key] ||= []).push(new Date(cur).toISOString());
-      }
-    }
-  }
-  return slotsByDay;
-}
+const manageLink = (token: string) => `/#/manage/${encodeURIComponent(token)}`;
 
-/**
- * Le créneau demandé fait-il partie de ceux que le praticien propose réellement ?
- *
- * Ni POST /:slug/book ni POST /manage/:token/reschedule ne le vérifiaient : ils se
- * contentaient du non-chevauchement et de l'horizon de 2 h. Un POST fabriqué à la main
- * (ou un lien de report bricolé) plaçait donc un rendez-vous un dimanche à 3 h du matin,
- * hors de toute plage d'ouverture. On réutilise le calcul qui sert à AFFICHER les
- * créneaux : ce qui n'est pas proposé n'est pas réservable.
- */
-async function creneauProposable(
-  userId: number, startMs: number, durationMin: number, exclureApptId?: number,
-): Promise<boolean> {
-  const rules = bookingRules(await storage.getUserById(userId));
-  const avail = await storage.listAvailability(userId);
-  if (!avail.length) return false;
-  const finJournee = startMs + 86400000;
-  const existants = await storage.listAppointments(userId, startMs - 86400000, finJournee);
-  const busy = existants
-    .filter((a) => a.status !== "cancelled" && a.id !== exclureApptId)
-    .map((a) => [a.startAt, (a as any).endAt] as [number, number]);
-  const blocked = await storage.listBlockedDates(userId);
-  const proposes = computeSlotsByDay({
-    avail, busy, from: startMs, to: startMs, durationMin, blocked,
-    minNoticeMs: rules.minNoticeMs, maxAheadMs: rules.maxAheadMs,
-  });
-  return (proposes[zonedDateKey(startMs)] || []).includes(new Date(startMs).toISOString());
-}
+/** Une page de retour a toujours une issue : reprendre rendez-vous, ou à défaut l'accueil. */
+const bookAgain = (u: { slug?: string | null; publicPageEnabled?: boolean | null } | null | undefined, secondary = false): FeedbackAction =>
+  u?.slug && u.publicPageEnabled
+    ? { href: `/p/${u.slug}/book`, label: "Reprendre rendez-vous", secondary }
+    : { href: "/", label: "Revenir à l'accueil", secondary: true };
 
 export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
   const APP_URL = ctx.APP_URL;
 
   // ---------- PUBLIC ----------
-  // Phase 3 Lot 2 — Variante "tenant courant" pour les sous-domaines personnels.
-  // Le frontend utilise cette route quand il détecte qu'il est sur {slug}.app.ecole-naturo.fr
-  // (le slug est déjà résolu côté serveur via le middleware subdomainTenant).
+  // Sous-domaine personnel ({slug}.app.ecole-naturo.fr) : le slug est résolu par le middleware subdomainTenant.
   app.get("/api/public/_self", async (req: AuthedRequest, res) => {
-    if (req.tenantNotFound) return res.status(404).json({ message: "Page introuvable" });
-    if (!req.tenantUserId) return res.status(404).json({ message: "Page introuvable" });
-    const u = await storage.getUserById(req.tenantUserId);
+    const u = !req.tenantNotFound && req.tenantUserId ? await storage.getUserById(req.tenantUserId) : undefined;
     if (!u || !u.publicPageEnabled) return res.status(404).json({ message: "Page introuvable" });
-    const cats = (await storage.listCategories(u.id)).filter(c => c.isActive);
-    res.json({
-      naturo: {
-        name: u.name, slug: u.slug, bio: u.bio, photoUrl: u.photoUrl,
-        city: u.city, address: u.address,
-        specialties: JSON.parse(u.specialties || "[]"),
-        primaryColor: u.primaryColor, accentColor: u.accentColor,
-        instagram: u.instagram || null, facebook: u.facebook || null, websiteUrl: u.websiteUrl || null,
-      },
-      categories: cats,
-    });
+    res.json(publicProfile(u, await storage.listCategories(u.id)));
   });
 
   app.get("/api/public/:slug", async (req, res) => {
     const u = await storage.getUserBySlug(req.params.slug);
     if (!u || !u.publicPageEnabled) return res.status(404).json({ message: "Page introuvable" });
-    const cats = (await storage.listCategories(u.id)).filter(c => c.isActive);
-    res.json({
-      naturo: {
-        name: u.name, slug: u.slug, bio: u.bio, photoUrl: u.photoUrl,
-        city: u.city, address: u.address,
-        specialties: JSON.parse(u.specialties || "[]"),
-        primaryColor: u.primaryColor, accentColor: u.accentColor,
-        instagram: u.instagram || null, facebook: u.facebook || null, websiteUrl: u.websiteUrl || null,
-      },
-      categories: cats,
-    });
+    res.json(publicProfile(u, await storage.listCategories(u.id)));
   });
 
-  // Compute available slots for a slug between from..to (timestamps ms)
+  // Créneaux libres entre from et to (ms)
   app.get("/api/public/:slug/availability", async (req, res) => {
     const u = await storage.getUserBySlug(req.params.slug);
     if (!u || !u.publicPageEnabled) return res.status(404).json({ message: "Page introuvable" });
-    // Le test de truthiness reproduit l'ancien comportement : `?from=` (vide) doit
-    // valoir « absent » → maintenant. Sans lui, Number("") vaut 0 et la fenêtre
-    // basculait en 1970, renvoyant un praticien sans aucune disponibilité.
+    // `?from=` (vide) vaut « absent » : Number("") donnerait 0, donc une fenêtre en 1970.
     const { from, to } = clampSlotWindow(
       req.query.from ? Number(req.query.from) : NaN,
       req.query.to ? Number(req.query.to) : NaN,
       21 * 86400000,
     );
-    const durationMin = Math.max(15, Number(req.query.duration || 60));
-
-    const avail = await storage.listAvailability(u.id);
-    const appts = await storage.listAppointments(u.id, from, to);
-    const busy = appts.filter(a => a.status !== "cancelled").map(a => [a.startAt, a.endAt] as [number, number]);
-    const blocked = await storage.listBlockedDates(u.id);
-    const rules = bookingRules(u);
-
+    const durationMin = Math.max(5, Number(req.query.duration) || 60);
     res.json({
-      slotsByDay: computeSlotsByDay({ avail, busy, from, to, durationMin, blocked, minNoticeMs: rules.minNoticeMs, maxAheadMs: rules.maxAheadMs }),
-      requiresApproval: rules.requiresApproval,
+      slotsByDay: await creneauxLibres(u, { from, to, durationMin }),
+      requiresApproval: bookingRules(u).requiresApproval,
     });
   });
 
   app.post("/api/public/:slug/book", ctx.bookingLimiter, async (req, res) => {
-    // String() : coercion type-only (no-op runtime). L'ajout du middleware fait
-    // inférer req.params.slug en string|string[] par les typings Express → cast.
     const u = await storage.getUserBySlug(String(req.params.slug));
     if (!u || !u.publicPageEnabled) return res.status(404).json({ message: "Page introuvable" });
 
-    const schema = z.object({
-      categoryId: z.number().int(),
-      startAt: z.number().int(),
-      firstName: z.string().min(1),
-      lastName: z.string().min(1),
-      email: z.string().email(),
-      phone: z.string().min(4),
-      notes: z.string().optional(),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Invalide", errors: parsed.error.errors });
-    const { categoryId, startAt, firstName, lastName, email, phone, notes } = parsed.data;
-
+    const choix = z.object({ categoryId: z.number().int(), startAt: z.number().int() }).safeParse(req.body);
+    if (!choix.success) return res.status(400).json(zodMessage(choix.error, { categoryId: "Prestation", startAt: "Créneau" }));
+    const { categoryId, startAt } = choix.data;
     const cat = await storage.getCategory(categoryId);
-    if (!cat || cat.userId !== u.id) return res.status(400).json({ message: "Catégorie invalide" });
+    // Une prestation désactivée reste affichée sur une page déjà ouverte.
+    if (!cat || cat.userId !== u.id || cat.isActive === false) {
+      return res.status(400).json({ message: "Cette prestation n'est plus proposée. Choisissez-en une autre.", code: "SERVICE_GONE" });
+    }
+    const atHome = appointmentPlace(cat.location, u).kind === "domicile";
+    const parsed = bookingContactSchema(atHome).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
+    const { firstName, lastName, email, phone, notes, address } = parsed.data;
+    const location = atHome && address ? homeLocation(address) : cat.location;
+
     const rules = bookingRules(u);
-    if (startAt < Date.now() + rules.minNoticeMs) return res.status(400).json({ message: "Créneau trop proche" });
+    if (startAt < Date.now() + rules.minNoticeMs) return res.status(400).json({ message: "Ce créneau est trop proche. Choisissez-en un plus tard.", code: "SLOT_TAKEN" });
     if (!rules.newClientsAllowed && !(await storage.findClientByEmail(u.id, email))) {
-      return res.status(403).json({ message: "Cette praticienne ne prend pas de nouvelles clientes en ligne pour le moment. Contactez-la directement." });
+      return res.status(403).json({ message: `${u.name} ne prend pas de nouvelle cliente en ligne pour le moment. Déjà suivie ? Réservez avec l'adresse e-mail qu'elle connaît.` });
     }
+    const pris = () => res.status(409).json({ message: "Ce créneau n'est plus disponible", code: "SLOT_TAKEN" });
+    if (!(await creneauProposable(u, startAt, cat.durationMinutes))) return pris();
 
-    const endAt = startAt + cat.durationMinutes * 60000;
-    if (!(await creneauProposable(u.id, startAt, cat.durationMinutes))) {
-      return res.status(409).json({ message: "Ce créneau n'est plus disponible" });
-    }
-
-    // ── Acompte Stripe : si activé, on redirige vers le paiement AVANT de créer le RDV.
-    //    Le RDV ne sera créé qu'au retour (success_url) une fois le paiement confirmé.
-    const depositPercent = (u as any).stripeDepositPercent || 0;
-    const stripeKey = (u as any).stripeSecretKey || "";
-    // Une demande à valider ne se paie pas d'avance (comme chez naturooo) : l'acompte
-    // suppose un créneau acquis.
-    if (!rules.requiresApproval && stripeKey && depositPercent > 0 && cat.priceCents > 0) {
-      const depositCents = Math.round((cat.priceCents * depositPercent) / 100);
-      if (depositCents > 0) {
-        const APP = process.env.APP_URL || "https://app.ecole-naturo.fr";
-        const session = await createCheckoutSession(stripeKey, {
-          amountCents: depositCents,
-          productName: `Acompte — ${cat.name} (${u.name})`,
-          customerEmail: email,
-          successUrl: `${APP}/api/public/pay/success?u=${u.id}&session_id={CHECKOUT_SESSION_ID}`,
-          cancelUrl: `${APP}/api/public/pay/cancel`,
-          metadata: {
-            userId: String(u.id), categoryId: String(categoryId), startAt: String(startAt),
-            firstName, lastName, email, phone, notes: notes || "", depositCents: String(depositCents),
-          },
-        });
-        if ("url" in session) return res.json({ checkoutUrl: session.url });
-        // Échec Stripe → on log et on retombe sur une réservation normale (ne jamais bloquer le client).
-        console.error("[booking][stripe] création session échouée:", session.error);
-      }
-    }
-
-    // Sérialisé par praticien : entre le contrôle de disponibilité et l'insertion, deux
-    // réservations simultanées sur le dernier créneau passaient toutes les deux.
-    const reservation = await serialiserParUser(u.id, async () => {
-      if (!(await creneauProposable(u.id, startAt, cat.durationMinutes))) return null;
-      return storage.createAppointment({
-        userId: u.id, clientId: null, categoryId,
-        // Validation manuelle : le créneau est retenu, la praticienne accepte ou refuse.
-        startAt, endAt, status: rules.requiresApproval ? "pending" : "confirmed",
-        clientFirstName: firstName, clientLastName: lastName,
-        clientEmail: email, clientPhone: phone,
-        notesBefore: notes || null,
-        location: cat.location, googleEventId: null, reminderSent: false,
+    // Acompte : paiement AVANT le rendez-vous, créé au retour de Stripe ou par le rattrapage.
+    const depositCents = acompteDemande(u, cat);
+    let depositNotRequested = false;
+    if (depositCents > 0) {
+      const session = await createCheckoutSession(u.stripeSecretKey!, {
+        amountCents: depositCents,
+        productName: `Acompte — ${cat.name} (${u.name})`,
+        customerEmail: email,
+        successUrl: `${APP_URL}/api/public/pay/success?u=${u.id}&session_id={CHECKOUT_SESSION_ID}`,
+        cancelUrl: `${APP_URL}/api/public/pay/cancel?slug=${encodeURIComponent(u.slug)}&cat=${cat.id}`,
+        expiresAt: Date.now() + DEPOSIT_PAGE_TTL_MS,
+        metadata: {
+          userId: String(u.id), categoryId: String(categoryId), startAt: String(startAt),
+          firstName, lastName, email, phone, notes: notes || "", depositCents: String(depositCents),
+          location: location || "", categoryName: cat.name,
+        },
       });
+      if ("url" in session) return res.json({ checkoutUrl: session.url });
+      // Stripe ne répond pas : la réservation passe quand même, et la praticienne l'apprend.
+      console.error("[booking][stripe] création session échouée:", session.error);
+      depositNotRequested = true;
+    }
+
+    const appt = await reserver(u, cat, { startAt, firstName, lastName, email, phone, notes, location });
+    if (!appt) return pris();
+
+    // Un e-mail en échec ne bloque jamais la réservation.
+    void (rules.requiresApproval ? sendBookingPendingEmail : sendBookingConfirmationEmail)(u, appt, cat)
+      .catch((e) => console.error("[booking-confirm]", e?.message || e));
+    void sendNewBookingNotificationEmail(u, appt, cat, { depositNotRequested })
+      .catch((e) => console.error("[booking-notif]", e?.message || e));
+
+    // Ni fiche ni jeton Google : la visiteuse n'a pas à savoir si elle est déjà connue du cabinet.
+    res.json({
+      appointment: {
+        id: appt.id, startAt: appt.startAt, endAt: appt.endAt, status: appt.status, location: appt.location,
+        clientFirstName: appt.clientFirstName, clientLastName: appt.clientLastName, clientEmail: appt.clientEmail,
+      },
+      category: cat,
+      // L'écran n'annonce un e-mail que si un envoi est possible.
+      emailConfigured: !!getEmailConfigOrSystem(u),
+      pending: rules.requiresApproval,
+      manageUrl: appt.cancelToken ? manageLink(appt.cancelToken) : null,
     });
-    if (!reservation) return res.status(409).json({ message: "Ce créneau n'est plus disponible" });
-    let appt = reservation;
-
-    // Jeton de gestion (annulation / report) créé DÈS la réservation. Il ne l'était
-    // qu'au moment d'envoyer l'email de confirmation, après le `return` du cas « aucune
-    // config email » : une praticienne sans email configuré, ou un envoi en échec,
-    // laissait sa cliente sans aucun moyen d'annuler en ligne. Idempotent.
-    try {
-      await storage.ensureCancelToken(appt.id);
-    } catch (e: any) {
-      console.warn("[booking] ensureCancelToken:", e?.message || e);
-    }
-
-    // Push to Google Calendar if practitioner has connected
-    // Une demande à valider n'apparaît dans Google Agenda qu'une fois acceptée.
-    const eventId = appt.status === "pending" ? null : await syncApptToGoogle("create", u.id, appt);
-    if (eventId) {
-      const refreshed = await storage.updateAppointment(appt.id, { googleEventId: eventId });
-      if (refreshed) appt = refreshed;
-    }
-
-    // ── Phase 3.5-A : email de confirmation au client ────────────────────────
-    // Envoyé uniquement si le client a fourni une adresse email.
-    // Wrap en try/catch : un échec d'email ne bloque JAMAIS la création du RDV.
-    if (email && rules.requiresApproval) {
-      void sendBookingPendingEmail(u, appt, cat).catch((e) => console.error("[booking-pending]", e));
-    } else if (email) {
-      void sendBookingConfirmationEmail(u, appt, cat).catch((e) =>
-        console.error("[booking-confirm] unexpected:", e),
-      );
-    }
-
-    // Lot 3 — la praticienne est prévenue de toute réservation en ligne : elle ne
-    // l'était qu'en cas d'annulation ou de report, et sans synchro Google une
-    // réservation pouvait passer totalement inaperçue.
-    void sendNewBookingNotificationEmail(u, appt, cat).catch((e) =>
-      console.error("[booking-notif]", e),
-    );
-
-    // Lot 5 (QC Page publique) — le frontend ne doit plus affirmer « une
-    // confirmation a été envoyée » sans savoir si un envoi est seulement possible.
-    res.json({ appointment: appt, category: cat, emailConfigured: !!getEmailConfigOrSystem(u), pending: rules.requiresApproval });
   });
 
   // ── Retour de paiement Stripe (acompte) ──────────────────────────────────────
-  // success_url : on récupère la session avec la clé du praticien pour confirmer
-  // le paiement, puis on crée le RDV (idempotent via stripe_session_id).
+  // Le rendez-vous naît ici ou, si l'onglet est fermé, dans le rattrapage : même fonction.
   app.get("/api/public/pay/success", async (req, res) => {
-    const fail = (msg: string) =>
-      res.status(400).type("html").send(htmlFeedbackPage("error", "Paiement", msg));
+    const page = (status: number, ...args: Parameters<typeof htmlFeedbackPage>) =>
+      res.status(status).type("html").send(htmlFeedbackPage(...args));
     const userId = Number(req.query.u);
     const sessionId = String(req.query.session_id || "");
-    if (!userId || !sessionId) return fail("Lien de retour invalide.");
-    const u = await storage.getUserById(userId);
-    if (!u || !(u as any).stripeSecretKey) return fail("Praticien introuvable.");
+    const u = userId && sessionId ? await storage.getUserById(userId) : undefined;
+    if (!u || !u.stripeSecretKey) {
+      return page(400, "error", "Lien de retour incomplet",
+        "Si vous venez de payer, votre paiement est enregistré : ne payez pas une seconde fois et contactez votre praticienne.", [bookAgain(u, true)]);
+    }
+    const nom = escapeHtmlMin(u.name);
 
-    // Idempotence : si le RDV a déjà été créé pour cette session, afficher le succès.
+    // Affiche ce qui existe vraiment : un rendez-vous supprimé ou annulé n'est pas « confirmé ».
+    const afficher = async (appt: Appointment | undefined) => {
+      if (!appt || estAnnule(appt)) {
+        return page(200, "warning", "Paiement reçu, rendez-vous non enregistré",
+          `Votre paiement est bien arrivé, mais aucun rendez-vous n'est réservé à votre nom. Contactez ${nom} avant de reprendre un créneau, et ne payez pas une seconde fois.`,
+          [bookAgain(u, true)]);
+      }
+      const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
+      const token = await storage.ensureCancelToken(appt.id);
+      return page(200, "success", "Votre rendez-vous est confirmé",
+        `<strong>${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong><br>${escapeHtmlMin(placeOf(appt, cat, u).label)}<br>avec ${nom}</p>` +
+          `<p>Votre acompte${acompteEncaisse(appt) ? ` de ${formatPrice(acompteEncaisse(appt))}` : ""} est bien reçu.`,
+        [{ href: manageLink(token), label: "Gérer mon rendez-vous" }]);
+    };
+
     const already = await storage.getAppointmentByStripeSessionId(sessionId);
-    if (already) {
-      return res.type("html").send(htmlFeedbackPage("success", "Rendez-vous confirmé",
-        "Votre acompte a été reçu et votre rendez-vous est confirmé. À très vite !"));
-    }
+    if (already) return afficher(already);
 
-    const session = await retrieveCheckoutSession((u as any).stripeSecretKey, sessionId);
-    if (!session) return fail("Impossible de vérifier le paiement auprès de Stripe.");
+    const session = await retrieveCheckoutSession(u.stripeSecretKey, sessionId);
+    if (!session) {
+      return page(502, "warning", "Vérification du paiement en cours",
+        `Votre paiement est peut-être passé. <strong>Ne payez pas une seconde fois.</strong> Si vous ne recevez pas de confirmation dans l'heure, contactez ${nom}.`,
+        [{ href: req.originalUrl, label: "Vérifier à nouveau" }]);
+    }
     if (session.payment_status !== "paid") {
-      return res.type("html").send(htmlFeedbackPage("warning", "Paiement non finalisé",
-        "Votre paiement n'a pas été confirmé. Votre rendez-vous n'a pas été réservé."));
+      return page(200, "warning", "Paiement non finalisé",
+        "Rien n'a été confirmé par la banque et votre créneau n'est pas réservé.", [bookAgain(u)]);
     }
 
-    // Création déléguée au helper partagé : le rattrapage périodique
-    // (reconcilierPaiementsStripe) emprunte exactement le même chemin, ce qui évite
-    // qu'un acompte payé reste sans rendez-vous si le client ferme son onglet ici.
-    const r = await creerRdvDepuisSessionPayee(u, session);
-    if (r.statut === "donnees_invalides") return fail("Données de réservation invalides.");
-    if (r.statut === "creneau_pris") {
-      return res.type("html").send(htmlFeedbackPage("warning", "Créneau indisponible",
-        "Ce créneau vient d'être réservé entre-temps. Votre acompte vous sera remboursé — contactez votre praticien."));
+    let r: Awaited<ReturnType<typeof creerRdvDepuisSessionPayee>>;
+    try {
+      r = await creerRdvDepuisSessionPayee(u, session);
+    } catch (e: any) {
+      // Session non marquée : le rattrapage réessaie toutes les 30 minutes.
+      console.error("[pay/success] création du rendez-vous:", e?.message || e);
+      return page(503, "warning", "Paiement reçu, confirmation en cours",
+        "Votre paiement est bien arrivé. L'enregistrement du rendez-vous prend un peu plus de temps que prévu. <strong>Ne payez pas une seconde fois.</strong>",
+        [{ href: req.originalUrl, label: "Actualiser" }]);
     }
-    return res.type("html").send(htmlFeedbackPage("success", "Rendez-vous confirmé",
-      "Votre acompte a été reçu et votre rendez-vous est confirmé. Vous allez recevoir un email de confirmation. À très vite !"));
+    if (r.statut === "creneau_pris" || r.statut === "donnees_invalides") {
+      return page(200, "warning", r.statut === "creneau_pris" ? "Ce créneau n'est plus libre" : "Cette prestation n'est plus proposée",
+        `Votre paiement de ${formatPrice(Number(session.amount_total) || Number(session.metadata?.depositCents) || 0)} est arrivé, mais votre rendez-vous n'est pas réservé. ` +
+          `${nom} est prévenue et s'en occupe avec vous. Ne payez pas une seconde fois.`,
+        [bookAgain(u, true)]);
+    }
+    return afficher(await storage.getAppointmentByStripeSessionId(sessionId));
   });
 
-  app.get("/api/public/pay/cancel", async (_req, res) => {
-    res.type("html").send(htmlFeedbackPage("warning", "Paiement annulé",
-      "Votre rendez-vous n'a pas été réservé (paiement annulé). Vous pouvez relancer la réservation quand vous le souhaitez."));
+  app.get("/api/public/pay/cancel", async (req, res) => {
+    const u = req.query.slug ? await storage.getUserBySlug(String(req.query.slug)) : undefined;
+    const cat = Number(req.query.cat);
+    res.type("html").send(htmlFeedbackPage("warning", "Paiement interrompu",
+      "Rien n'a été débité et le créneau n'est pas réservé.",
+      [u?.publicPageEnabled ? { href: `/p/${u.slug}/book${Number.isInteger(cat) && cat > 0 ? `/${cat}` : ""}`, label: "Reprendre ma réservation" } : bookAgain(null)]));
   });
 
-  app.get("/api/rdv/confirm/:token", async (req, res) => {
-    const token = req.params.token;
-    const appt = await storage.getAppointmentByConfirmToken(token);
+  // ─── Présence confirmée par la cliente ──────────────────────────────────────
+  // Les messageries ouvrent seules les liens des e-mails pour les analyser : la visite affiche la
+  // question, seul le bouton (POST) confirme. Même principe que l'annulation, plus bas.
+  const confirmation = async (token: string, confirmer: boolean, res: Response) => {
+    const page = (status: number, ...args: Parameters<typeof htmlFeedbackPage>) =>
+      res.status(status).type("html").send(htmlFeedbackPage(...args));
+    let appt = await storage.getAppointmentByConfirmToken(token);
     if (!appt) {
-      return res.status(404).type("html").send(htmlFeedbackPage(
-        "error",
-        "Lien invalide ou expiré",
-        "Ce lien de confirmation n'est pas valide. Si vous avez un doute, contactez directement votre praticienne.",
-      ));
+      return page(404, "error", "Ce lien n'est plus valable",
+        "Votre rendez-vous a peut-être été déplacé depuis cet e-mail. Ouvrez le message le plus récent, ou contactez votre praticienne.", [bookAgain(null)]);
     }
-    if ((appt as any).clientCancelledAt) {
-      return res.type("html").send(htmlFeedbackPage(
-        "warning",
-        "Rendez-vous déjà annulé",
-        "Ce rendez-vous a déjà été annulé via le lien d'annulation.",
-      ));
+    const u = await storage.getUserById(appt.userId);
+    const date = `<strong>${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong>`;
+    if (estAnnule(appt)) return page(200, "warning", "Ce rendez-vous est annulé", `Le rendez-vous du ${date} n'est plus prévu.`, [bookAgain(u)]);
+    if (appt.startAt < Date.now()) return page(200, "info", "Ce rendez-vous est passé", `Il était prévu le ${date}.`, [bookAgain(u)]);
+    if (confirmer && !appt.clientConfirmedAt) {
+      appt = (await storage.updateAppointment(appt.id, { clientConfirmedAt: Date.now() })) ?? appt;
     }
-    const dateText = formatRdvDate(appt.startAt);
-    if (!(appt as any).clientConfirmedAt) {
-      await storage.updateAppointment(appt.id, { clientConfirmedAt: Date.now() } as any);
-    }
-    return res.type("html").send(htmlFeedbackPage(
-      "success",
-      "Présence confirmée — merci",
-      `Votre présence est bien confirmée pour le <strong>${escapeHtmlMin(dateText)}</strong>. À très vite.`,
-    ));
-  });
+    const gerer = { href: manageLink(await storage.ensureCancelToken(appt.id)), label: "Déplacer ou annuler", secondary: true };
+    const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
+    const detail = `${date}<br>${escapeHtmlMin(placeOf(appt, cat, u).label)}${u ? `<br>avec ${escapeHtmlMin(u.name)}` : ""}`;
+    return appt.clientConfirmedAt
+      ? page(200, "success", "Votre venue est confirmée", detail, [gerer])
+      : page(200, "info", "Serez-vous présente ?", detail,
+        [{ href: `/api/rdv/confirm/${encodeURIComponent(token)}`, label: "Je confirme ma venue", post: true }, gerer]);
+  };
+  app.get("/api/rdv/confirm/:token", ctx.bookingLimiter, (req, res) => confirmation(String(req.params.token), false, res));
+  app.post("/api/rdv/confirm/:token", ctx.bookingLimiter, (req, res) => confirmation(String(req.params.token), true, res));
 
-  // ─── Endpoint public : annulation client par token ──────────────────────────
   /**
-   * GET /api/rdv/cancel/:token — page de CONFIRMATION, sans effet de bord.
-   *
-   * Cette route annulait le rendez-vous directement sur un GET. Or les messageries
-   * pré-chargent les liens des emails pour les analyser (Outlook Safe Links, passerelles
-   * antivirus d'entreprise, aperçus mobiles) : le rendez-vous disparaissait de l'agenda
-   * sans que personne n'ait cliqué, la cliente se présentait sur un créneau libéré et la
-   * praticienne recevait un « X a annulé » qui n'avait jamais eu lieu.
-   *
-   * L'annulation réelle passe désormais par la page de gestion, qui la déclenche en POST
-   * après un clic explicite (et envoie les emails). Un GET ne modifie plus rien.
+   * GET /api/rdv/cancel/:token — page d'accueil du lien « Annuler », sans effet de bord : un simple
+   * chargement (Outlook, antivirus d'entreprise) ne doit jamais faire disparaître un rendez-vous.
+   * L'annulation se fait sur la page de gestion, en POST, après un clic explicite.
    */
   app.get("/api/rdv/cancel/:token", async (req, res) => {
     const token = req.params.token;
     const appt = await storage.getAppointmentByCancelToken(token);
     if (!appt) {
-      return res.status(404).type("html").send(htmlFeedbackPage(
-        "error",
-        "Lien invalide ou expiré",
-        "Ce lien d'annulation n'est pas valide. Contactez directement votre praticienne pour annuler.",
-      ));
+      return res.status(404).type("html").send(htmlFeedbackPage("error", "Ce lien n'est pas valable",
+        "Vérifiez que le lien est complet, ou contactez votre praticienne pour annuler.", [bookAgain(null)]));
     }
-    const dateText = formatRdvDate(appt.startAt);
-    if ((appt as any).clientCancelledAt || appt.status === "cancelled") {
-      return res.type("html").send(htmlFeedbackPage(
-        "warning",
-        "Rendez-vous déjà annulé",
-        `Votre rendez-vous du ${escapeHtmlMin(dateText)} a déjà été annulé. Si c'est une erreur, contactez votre praticienne.`,
-      ));
+    const u = await storage.getUserById(appt.userId);
+    const date = `<strong>${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong>`;
+    if (estAnnule(appt)) {
+      return res.type("html").send(htmlFeedbackPage("warning", "Ce rendez-vous est déjà annulé",
+        `Le rendez-vous du ${date} n'est plus prévu. Si c'est une erreur, contactez votre praticienne.`, [bookAgain(u)]));
     }
-    return res.type("html").send(htmlFeedbackPage(
-      "warning",
-      "Confirmer l'annulation",
-      `Votre rendez-vous du <strong>${escapeHtmlMin(dateText)}</strong> n'est pas encore annulé.<br><br>` +
-        `<a href="${APP_URL}/#/manage/${encodeURIComponent(token)}" ` +
-        `style="display:inline-block;padding:12px 24px;border-radius:12px;background:#186749;color:#fff;` +
-        `text-decoration:none;font-weight:700">Gérer mon rendez-vous</a><br><br>` +
-        `<span style="font-size:13px;color:#6b7a76">Vous pourrez l'annuler ou le reporter depuis cette page.</span>`,
-    ));
+    return res.type("html").send(htmlFeedbackPage("info", "Annuler ou déplacer votre rendez-vous",
+      `Votre rendez-vous du ${date} est toujours prévu. Choisissez à l'étape suivante : l'annuler ou le déplacer.`,
+      [{ href: manageLink(token), label: "Gérer mon rendez-vous" }]));
   });
 
-  // ────── PHASE 3.5-B — Public manage routes ──────────────────────────────────
-  // Toutes sous /api/public/* => déjà couvertes par publicLimiter (60/min/IP)
+  // ────── Gestion du rendez-vous par la cliente ───────────────────────────────
 
-  /**
-   * GET /api/public/manage/:token
-   * Retourne les infos du RDV associé au cancelToken.
-   * 404 si token invalide ou RDV passé ET non annulé.
-   */
-  app.get("/api/public/manage/:token", async (req, res) => {
-    const token = req.params.token;
+  /** Rendez-vous modifiable par la cliente, ou la réponse de refus déjà envoyée. */
+  const aModifier = async (token: string, geste: "L'annulation" | "Le report", res: Response) => {
+    const refus = (status: number, message: string, code?: string) => { res.status(status).json({ message, code }); return null; };
     const appt = await storage.getAppointmentByCancelToken(token);
+    const u = appt && (await storage.getUserById(appt.userId));
+    if (!appt || !u) return refus(404, "Lien invalide ou expiré");
+    if (estAnnule(appt)) return refus(409, "Ce rendez-vous est déjà annulé", "ALREADY_CANCELLED");
+    if (appt.startAt < Date.now()) return refus(409, "Ce rendez-vous est déjà passé", "PAST");
+    const notice = bookingRules(u).cancelNoticeMs;
+    if (notice && appt.startAt - Date.now() < notice) {
+      return refus(409, `${geste} en ligne n'est plus possible moins de ${notice / 3600000} h avant le rendez-vous. Contactez ${u.name}.`, "TOO_LATE");
+    }
+    return { appt, u };
+  };
+
+  app.get("/api/public/manage/:token", async (req, res) => {
+    const appt = await storage.getAppointmentByCancelToken(req.params.token);
     if (!appt) return res.status(404).json({ message: "Lien invalide ou expiré" });
-
-    const now = Date.now();
-    const isPast = appt.startAt < now;
-    const isCancelled = appt.status === "cancelled" || !!(appt as any).clientCancelledAt;
-
-    // RDV passé et non annulé => 404
-    if (isPast && !isCancelled) return res.status(404).json({ message: "Ce lien n'est plus valide (RDV passé)" });
-
-    const user = await storage.getUserById(appt.userId);
+    const u = await storage.getUserById(appt.userId);
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
+    const slug = u?.publicPageEnabled ? u.slug : null;
 
-    const canCancel = !isCancelled && !isPast;
-    const canReschedule = !isCancelled && !isPast;
+    const cancelled = estAnnule(appt);
+    if (appt.startAt < Date.now() && !cancelled) {
+      return res.status(410).json({ message: "Ce rendez-vous est passé", practitionerName: u?.name ?? null, practitionerSlug: slug, startAt: appt.startAt });
+    }
+    const cancelNoticeMs = bookingRules(u).cancelNoticeMs;
+    const inTime = appt.startAt - Date.now() >= cancelNoticeMs;
+    const place = placeOf(appt, cat, u);
 
     res.json({
       appointment: {
         id: appt.id,
-        date: appt.startAt,
-        time: appt.startAt,
-        duration: cat ? cat.durationMinutes : Math.round(((appt as any).endAt - appt.startAt) / 60000),
-        categoryName: cat ? cat.name : null,
-        practitionerName: user ? user.name : null,
-        practitionerSlug: user ? user.slug : null,
-        primaryColor: user ? (user.primaryColor || null) : null,
-        accentColor: user ? (user.accentColor || null) : null,
-        address: user ? (user.address || user.city || null) : null,
-        status: appt.status || "confirmed",
         startAt: appt.startAt,
-        endAt: (appt as any).endAt,
+        endAt: appt.endAt,
+        duration: dureeRdv(appt, cat),
+        categoryName: cat?.name ?? null,
+        status: cancelled ? "cancelled" : appt.status || "confirmed",
+        cancelledBy: !cancelled ? null : appt.clientCancelledAt ? "client" : "practitioner",
+        place,
+        meetLink: place.kind === "visio" ? appt.googleMeetLink || null : null,
+        payment: appointmentPayment(appt, cat?.priceCents ?? null),
+        practitionerName: u?.name ?? null,
+        practitionerSlug: slug,
+        practitionerPhotoUrl: u?.photoUrl || null,
+        primaryColor: u?.primaryColor || null,
+        accentColor: u?.accentColor || null,
         clientFirstName: appt.clientFirstName,
         clientLastName: appt.clientLastName,
       },
-      canCancel,
-      canReschedule,
+      canCancel: !cancelled && inTime,
+      // Un rendez-vous venu de Google suit l'agenda Google : déplacé ici, l'import le remettrait à l'ancienne date.
+      canReschedule: !cancelled && inTime && appt.source !== "google",
+      cancelNoticeHours: cancelNoticeMs / 3600000,
+      requiresApproval: bookingRules(u).requiresApproval,
+      maxDaysAhead: u?.bookingMaxDaysAhead || null,
     });
   });
 
-  /**
-   * POST /api/public/manage/:token/cancel
-   * Annule le RDV. 409 si déjà annulé.
-   */
   app.post("/api/public/manage/:token/cancel", async (req, res) => {
-    const token = req.params.token;
-    const appt = await storage.getAppointmentByCancelToken(token);
-    if (!appt) return res.status(404).json({ message: "Lien invalide ou expiré" });
-
-    const isCancelled = appt.status === "cancelled" || !!(appt as any).clientCancelledAt;
-    if (isCancelled) return res.status(409).json({ message: "Ce RDV est déjà annulé" });
-
-    const isPast = appt.startAt < Date.now();
-    if (isPast) return res.status(409).json({ message: "Ce RDV est déjà passé" });
-    const cancelNotice = bookingRules(await storage.getUserById(appt.userId)).cancelNoticeMs;
-    if (cancelNotice && appt.startAt - Date.now() < cancelNotice) {
-      return res.status(409).json({
-        message: `L'annulation en ligne n'est plus possible moins de ${cancelNotice / 3600000} h avant le rendez-vous : contactez directement votre praticienne.`,
-      });
+    const cible = await aModifier(req.params.token, "L'annulation", res);
+    if (!cible) return;
+    if (!(await annulerRdvParCliente(cible.u, cible.appt.id, APP_URL))) {
+      return res.status(409).json({ message: "Ce rendez-vous est déjà annulé", code: "ALREADY_CANCELLED" });
     }
-
-    await storage.updateAppointment(appt.id, {
-      status: "cancelled",
-      clientCancelledAt: Date.now(),
-    } as any);
-
-    // Annulation par le client — 2 emails :
-    //   1) au CLIENT  : confirmation d'annulation (template éditable "cancellation")
-    //   2) au PRATICIEN : notification "tel client a annulé" (hardcodé)
-    try {
-      const user = await storage.getUserById(appt.userId);
-      // Clé du praticien si configurée, sinon clé système — sans le fallback, une
-      // praticienne sans config Resend n'était jamais prévenue des annulations.
-      const cfg = user ? getEmailConfigOrSystem(user) : null;
-      if (user && cfg) {
-        let clientName = `${appt.clientFirstName || ""} ${appt.clientLastName || ""}`.trim();
-        let clientEmailAddr = appt.clientEmail || "";
-        if (appt.clientId) {
-          const c = await storage.getClient(appt.clientId);
-          if (c) {
-            clientName = `${c.firstName || ""} ${c.lastName || ""}`.trim();
-            clientEmailAddr = c.email || clientEmailAddr;
-          }
-        }
-        const rdvDateText = formatRdvDate(appt.startAt);
-        const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-        // Heure LOCALE au fuseau applicatif, et non celle du process (UTC en prod).
-        const heureRdv = zonedTimeKey(appt.startAt);
-
-        // 1) Confirmation d'annulation au CLIENT (template éditable "cancellation").
-        if (clientEmailAddr) {
-          const tplVars: TemplateVars = {
-            "client.name": clientName || "(client inconnu)",
-            "client.email": clientEmailAddr,
-            "appointment.date": rdvDateText,
-            "appointment.time": heureRdv,
-            "appointment.duration": cat?.durationMinutes ? `${cat.durationMinutes} min` : "",
-            "appointment.category": cat?.name || "",
-            "appointment.address": appt.location || cat?.location || "",
-            "practitioner.name": user.name || user.email || "",
-            "practitioner.email": user.email || "",
-            "cancelLink": "",
-          };
-          const userTpl = await renderUserTemplate(user.id, "cancellation", tplVars);
-          if (userTpl) {
-            await sendEmail(cfg, clientEmailAddr, userTpl.subject, userTpl.html);
-          }
-        }
-
-        // 2) Notification d'annulation au PRATICIEN (hardcodé, non éditable).
-        if (user.email) {
-          const notif = renderClientCancellationEmail({
-            practitionerFirstName: (user.name || user.email).split(" ")[0],
-            clientName: clientName || "(client inconnu)",
-            rdvDateText,
-            appUrl: APP_URL,
-          });
-          await sendEmail(cfg, user.email, notif.subject, notif.html, notif.text);
-        }
-      }
-    } catch (e: any) {
-      console.error("[manage/cancel-notify]", e?.message || e);
-    }
-
-    res.json({ ok: true, message: "RDV annulé avec succès" });
+    res.json({ ok: true, message: "Rendez-vous annulé" });
   });
 
-  /**
-   * GET /api/public/manage/:token/slots?from=YYYY-MM-DD&to=YYYY-MM-DD
-   * Retourne les créneaux dispos du même praticien.
-   * Par défaut : 7 jours à partir d'aujourd'hui.
-   */
+  /** Créneaux libres chez la même praticienne. from et to : YYYY-MM-DD, 7 jours à partir d'aujourd'hui sinon. */
   app.get("/api/public/manage/:token/slots", async (req, res) => {
-    const token = req.params.token;
-    const appt = await storage.getAppointmentByCancelToken(token);
-    if (!appt) return res.status(404).json({ message: "Lien invalide ou expiré" });
-
-    const isCancelled = appt.status === "cancelled" || !!(appt as any).clientCancelledAt;
-    if (isCancelled) return res.status(409).json({ message: "RDV déjà annulé" });
-
-    const u = await storage.getUserById(appt.userId);
-    if (!u) return res.status(404).json({ message: "Praticien introuvable" });
+    const appt = await storage.getAppointmentByCancelToken(req.params.token);
+    const u = appt && (await storage.getUserById(appt.userId));
+    if (!appt || !u) return res.status(404).json({ message: "Lien invalide ou expiré" });
+    if (estAnnule(appt)) return res.status(409).json({ message: "Ce rendez-vous est déjà annulé", code: "ALREADY_CANCELLED" });
 
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-    const durationMin = cat ? cat.durationMinutes : 60;
-
-    // Fenêtre par défaut : 7 jours, bornée à MAX_SLOT_WINDOW_MS (cf. clampSlotWindow).
+    const durationMin = dureeRdv(appt, cat);
     const { from, to } = clampSlotWindow(
       req.query.from ? new Date(String(req.query.from)).getTime() : NaN,
       req.query.to ? new Date(String(req.query.to)).getTime() : NaN,
       7 * 86400000,
     );
-    const avail = await storage.listAvailability(u.id);
-    const existing = await storage.listAppointments(u.id, from, to);
-    // Exclure le RDV courant de la liste des conflits (il sera remplacé)
-    const busy = existing
-      .filter(a => a.status !== "cancelled" && a.id !== appt.id)
-      .map(a => [a.startAt, (a as any).endAt] as [number, number]);
-    const blocked = await storage.listBlockedDates(u.id);
-
-    res.json({
-      slotsByDay: computeSlotsByDay({ avail, busy, from, to, durationMin, blocked }),
-      durationMinutes: durationMin,
-    });
+    const slotsByDay = await creneauxLibres(u, { from, to, durationMin, exclureApptId: appt.id });
+    // L'horaire actuel n'est pas un nouvel horaire.
+    const actuel = new Date(appt.startAt).toISOString();
+    for (const [jour, heures] of Object.entries(slotsByDay)) {
+      const autres = heures.filter((h) => h !== actuel);
+      if (autres.length) slotsByDay[jour] = autres; else delete slotsByDay[jour];
+    }
+    res.json({ slotsByDay, durationMinutes: durationMin });
   });
 
-  /**
-   * POST /api/public/manage/:token/reschedule
-   * Body: { newStartMs: number }
-   * Annule l'ancien RDV, crée un nouveau, retourne le nouveau token.
-   */
+  /** Body : { newStartMs }. Le rendez-vous garde son lien de gestion, rendu dans `newToken`. */
   app.post("/api/public/manage/:token/reschedule", async (req, res) => {
     const token = req.params.token;
-    const appt = await storage.getAppointmentByCancelToken(token);
-    if (!appt) return res.status(404).json({ message: "Lien invalide ou expiré" });
-
-    const isCancelled = appt.status === "cancelled" || !!(appt as any).clientCancelledAt;
-    if (isCancelled) return res.status(409).json({ message: "Ce RDV est déjà annulé" });
-
-    const isPast = appt.startAt < Date.now();
-    if (isPast) return res.status(409).json({ message: "Ce RDV est déjà passé" });
-
-    const rescheduleSchema = z.object({ newStartMs: z.number().int() });
-    const parsed = rescheduleSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "newStartMs requis" });
+    const cible = await aModifier(token, "Le report", res);
+    if (!cible) return;
+    const { appt, u } = cible;
+    if (appt.source === "google") {
+      return res.status(409).json({ message: `Ce rendez-vous ne se déplace pas en ligne. Contactez ${u.name}.`, code: "NOT_ONLINE" });
+    }
+    const parsed = z.object({ newStartMs: z.number().int() }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, { newStartMs: "Nouvel horaire" }));
     const { newStartMs } = parsed.data;
-
-    const u = await storage.getUserById(appt.userId);
-    if (!u) return res.status(404).json({ message: "Praticien introuvable" });
-    const rulesR = bookingRules(u);
-    if (rulesR.cancelNoticeMs && appt.startAt - Date.now() < rulesR.cancelNoticeMs) {
-      return res.status(409).json({
-        message: `Le report en ligne n'est plus possible moins de ${rulesR.cancelNoticeMs / 3600000} h avant le rendez-vous : contactez directement votre praticienne.`,
-      });
-    }
-    if (newStartMs < Date.now() + rulesR.minNoticeMs) {
-      return res.status(400).json({ message: "Créneau trop proche" });
+    if (newStartMs < Date.now() + bookingRules(u).minNoticeMs) {
+      return res.status(400).json({ message: "Ce créneau est trop proche. Choisissez-en un plus tard.", code: "SLOT_TAKEN" });
     }
 
-    const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-    const durationMin = cat ? cat.durationMinutes : Math.round(((appt as any).endAt - appt.startAt) / 60000);
-    const newEndMs = newStartMs + durationMin * 60000;
-
-    // Le nouveau créneau doit être RÉELLEMENT proposé (plage d'ouverture + non occupé),
-    // pas seulement libre : sans ça un report pouvait tomber un dimanche à 3 h du matin.
-    if (!(await creneauProposable(u.id, newStartMs, durationMin, appt.id))) {
-      return res.status(409).json({ message: "Ce créneau n'est plus disponible" });
-    }
-
-    // Annuler l'ancien RDV
-    await storage.updateAppointment(appt.id, {
-      status: "cancelled",
-      clientCancelledAt: Date.now(),
-    } as any);
-
-    // Générer un nouveau cancelToken
-    const newCancelToken = randomBytes(16).toString("hex");
-
-    // Créer le nouveau RDV
-    const newAppt = await storage.createAppointment({
-      userId: appt.userId,
-      clientId: appt.clientId,
-      categoryId: appt.categoryId,
-      startAt: newStartMs,
-      endAt: newEndMs,
-      status: "confirmed",
-      clientFirstName: appt.clientFirstName,
-      clientLastName: appt.clientLastName,
-      clientEmail: appt.clientEmail,
-      clientPhone: appt.clientPhone,
-      notesBefore: appt.notesBefore,
-      location: appt.location,
-      googleEventId: null,
-      reminderSent: false,
-      cancelToken: newCancelToken,
-    } as any);
-
-    // Google Agenda : retirer l'ancien créneau, poser le nouveau. Sans ça, la
-    // praticienne gardait l'ancien rendez-vous bloqué dans son agenda et ne voyait
-    // jamais le nouveau — elle n'était pas là au moment du report.
-    try {
-      await syncApptToGoogle("delete", appt.userId, appt as any);
-      const eventId = await syncApptToGoogle("create", appt.userId, newAppt);
-      if (eventId) await storage.updateAppointment(newAppt.id, { googleEventId: eventId } as any);
-    } catch (e: any) {
-      console.error("[reschedule][google]", e?.message || e);
-    }
-
-    // Confirmation à la cliente pour le NOUVEAU créneau (avec .ics et lien de gestion),
-    // exactement comme une réservation. Elle n'en recevait aucune.
-    try {
-      const cat2 = newAppt.categoryId ? await storage.getCategory(newAppt.categoryId) : null;
-      if (newAppt.clientEmail) {
-        void sendBookingConfirmationEmail(u, newAppt, cat2).catch((e) =>
-          console.error("[reschedule][confirm]", e),
-        );
-      }
-      // Notification à la praticienne : son planning vient de changer sans elle.
-      const cfg = getEmailConfigOrSystem(u);
-      if (cfg && u.email) {
-        const nom = `${newAppt.clientFirstName || ""} ${newAppt.clientLastName || ""}`.trim() || "(cliente inconnue)";
-        await sendEmail(
-          cfg, u.email,
-          `Rendez-vous reporté — ${nom}`,
-          `<p>Bonjour,</p><p><strong>${escapeHtmlMin(nom)}</strong> a reporté son rendez-vous.</p>` +
-            `<p>Ancien créneau : ${escapeHtmlMin(formatRdvDate(appt.startAt))}<br>` +
-            `Nouveau créneau : <strong>${escapeHtmlMin(formatRdvDate(newAppt.startAt))}</strong></p>` +
-            `<p><a href="${APP_URL}/#/app/agenda">Voir mon agenda</a></p>`,
-        );
-      }
-    } catch (e: any) {
-      console.error("[reschedule][email]", e?.message || e);
-    }
-
+    const r = await deplacerRdv(u, appt.id, newStartMs, APP_URL);
+    if (r.statut === "annule") return res.status(409).json({ message: "Ce rendez-vous est déjà annulé", code: "ALREADY_CANCELLED" });
+    if (r.statut === "creneau_pris") return res.status(409).json({ message: "Ce créneau n'est plus disponible", code: "SLOT_TAKEN" });
     res.json({
       ok: true,
-      newToken: newCancelToken,
-      appointment: {
-        id: newAppt.id,
-        startAt: newAppt.startAt,
-        endAt: (newAppt as any).endAt,
-        status: newAppt.status,
-      },
+      newToken: token,
+      pending: r.appt.status === "pending",
+      appointment: { id: r.appt.id, startAt: r.appt.startAt, endAt: r.appt.endAt, status: r.appt.status },
     });
   });
 }
