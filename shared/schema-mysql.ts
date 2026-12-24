@@ -518,6 +518,12 @@ export const anamnesisResponses = mysqlTable("anamnesis_responses", {
   // Lot 3a — score d'un bilan noté (0-100) et son interprétation, figés à la soumission.
   score: int("score"),
   scoreLabel: varchar("score_label", { length: 120 }),
+  // Questions telles que la cliente les a lues, copiées à l'envoi : le modèle peut changer ensuite.
+  questionsSnapshot: longtext("questions_snapshot"),
+  // Réponses en cours de saisie (lien personnel seulement), vidées à l'envoi. Jamais montrées à la praticienne.
+  draftAnswers: longtext("draft_answers"),
+  // Nom donné par la personne quand le lien n'est rattaché à aucune fiche.
+  respondentName: varchar("respondent_name", { length: 160 }),
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
 }, (t) => ({
   idx_anamnesis_resp_user: index("idx_anamnesis_resp_user").on(t.userId),

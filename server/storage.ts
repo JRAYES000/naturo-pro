@@ -419,6 +419,7 @@ export interface IStorage {
   getAnamnesisResponseByToken(token: string): Promise<AnamnesisResponse | undefined>;
   getAnamnesisResponse(id: number): Promise<AnamnesisResponse | undefined>;
   updateAnamnesisResponse(id: number, patch: Partial<AnamnesisResponse>): Promise<AnamnesisResponse | undefined>;
+  deleteAnamnesisResponse(id: number): Promise<void>;
   listAnamnesisResponses(userId: number, clientId?: number): Promise<AnamnesisResponse[]>;
 
   // Programmes d'hygiène de vie
@@ -1588,6 +1589,10 @@ export class DatabaseStorage implements IStorage {
     patch: Partial<AnamnesisResponse>,
   ): Promise<AnamnesisResponse | undefined> {
     return dbUpdateReturning<AnamnesisResponse>(anamnesisResponses, id, patch);
+  }
+
+  async deleteAnamnesisResponse(id: number): Promise<void> {
+    await db.delete(anamnesisResponses).where(eq(anamnesisResponses.id, id));
   }
 
   async listAnamnesisResponses(userId: number, clientId?: number): Promise<AnamnesisResponse[]> {

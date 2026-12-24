@@ -3,462 +3,405 @@
  * Route hash : /#/anamnese/:token (SANS ProtectedRoute, accessible par la cliente)
  *
  * La cliente arrive via un lien envoyé par sa naturopathe.
- * Elle remplit le questionnaire et soumet — aucun compte requis.
+ * Elle remplit le questionnaire et l'envoie, aucun compte requis.
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useParams } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { CheckCircle2, AlertCircle, Loader2, ChevronDown } from "lucide-react";
+import { Check, CheckCircle2, CloudOff, Link2Off, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
+import { Field } from "@/components/Field";
+import { PractitionerHeader } from "@/components/PractitionerHeader";
+import { PublicMessage } from "@/components/PublicMessage";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { apiRequest } from "@/lib/queryClient";
+import type { ApiError } from "@/lib/api-error";
+import { cn } from "@/lib/utils";
+import { isAnswerEmpty, isRequired, usableDraft, type Answers, type AnswerValue, type Question } from "@shared/questionnaire";
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-type QuestionType = "text" | "textarea" | "choice" | "multi" | "scale";
-
-interface Question {
-  id: string;
-  label: string;
-  type: QuestionType;
-  options?: string[];
-  required?: boolean;
+interface Practitioner {
+  name: string;
+  photoUrl: string | null;
+  slug: string | null;
 }
 
-interface TemplatePublic {
+interface PublicQuestionnaire {
   name: string;
   description: string | null;
   questions: Question[];
+  practitioner: Practitioner;
+  /** Lien rattaché à une fiche : réponses gardées en cours de route, nom déjà connu. */
+  personal: boolean;
+  draft: Answers;
 }
 
-type AnswerValue = string | string[] | number;
-type Answers = Record<string, AnswerValue>;
-
-// Palette de pastels (classes Tailwind complètes) cyclée pour distinguer les questions.
-const PASTELS = [
-  "bg-rose-50 border-rose-200",
-  "bg-amber-50 border-amber-200",
-  "bg-sky-50 border-sky-200",
-  "bg-violet-50 border-violet-200",
-  "bg-emerald-50 border-emerald-200",
-  "bg-orange-50 border-orange-200",
-];
-
-// ─── Composant principal ──────────────────────────────────────────────────────
+const DRAFT_DELAY = 2000;
+const REQUIRED = "Cette réponse est obligatoire";
+/** Repère du champ « prénom et nom » parmi les erreurs. */
+const NAME_FIELD = "respondent-name";
 
 export default function AnamnesePublicPage() {
   const { token } = useParams<{ token: string }>();
-  const [answers, setAnswers] = useState<Answers>({});
-  const [submitted, setSubmitted] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-
-  const { data, isLoading, error } = useQuery<TemplatePublic>({
+  const url = `/api/public/anamnese/${token}`;
+  const { data, isLoading, error, refetch } = useQuery<PublicQuestionnaire, ApiError>({
     queryKey: ["/api/public/anamnese", token],
-    queryFn: () => apiRequest("GET", `/api/public/anamnese/${token}`).then(r => {
-      if (!r.ok) return r.json().then(d => Promise.reject(new Error(d.message || "Erreur")));
-      return r.json();
-    }),
-    retry: false,
+    queryFn: () => apiRequest("GET", url).then((r) => r.json()),
+    // Relu à chaque ouverture, jamais pendant la saisie : le brouillon en mémoire serait plus ancien que l'écran.
+    staleTime: Infinity,
+    gcTime: 0,
   });
 
-  const submitMut = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", `/api/public/anamnese/${token}`, { answers }).then(r => {
-        if (!r.ok) return r.json().then(d => Promise.reject(new Error(d.message || "Erreur")));
-        return r.json();
-      }),
-    onSuccess: () => setSubmitted(true),
-  });
+  if (isLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
+        <Loader2 className="h-5 w-5 animate-spin text-primary" aria-hidden="true" /> Chargement du questionnaire…
+      </main>
+    );
+  }
 
-  // Avertit la cliente si elle tente de fermer/rafraîchir la page alors que des
-  // réponses non soumises existent. Aucune persistance client n'est utilisée
-  // (localStorage/sessionStorage interdits par COMMON.md) : cette confirmation
-  // est la seule protection possible contre une perte accidentelle de saisie.
+  if (error?.status === 410) return <AlreadySent practitioner={error.body?.practitioner} />;
+  if (error?.status === 404) {
+    return (
+      <PublicMessage icon={Link2Off} title="Lien invalide" testid="anamnese-invalid">
+        <p>Ce questionnaire n'existe plus, ou le lien est incomplet.</p>
+        <p>Demandez à votre naturopathe de vous le renvoyer.</p>
+      </PublicMessage>
+    );
+  }
+  if (error || !data) {
+    return (
+      <PublicMessage icon={CloudOff} title="Connexion interrompue" testid="anamnese-offline"
+        action={<Button onClick={() => void refetch()} data-testid="button-retry-anamnese">Réessayer</Button>}>
+        <p>{error?.message ?? "Vérifiez votre réseau, puis réessayez."}</p>
+      </PublicMessage>
+    );
+  }
+  return <QuestionnaireForm key={token} url={url} data={data} />;
+}
+
+function Page({ practitioner, children }: { practitioner?: Practitioner; children: ReactNode }) {
+  return (
+    <div className="min-h-screen bg-background">
+      {practitioner && (
+        <PractitionerHeader
+          name={practitioner.name}
+          photoUrl={practitioner.photoUrl}
+          href={practitioner.slug ? `/p/${practitioner.slug}` : undefined}
+          className="max-w-2xl"
+        />
+      )}
+      {children}
+    </div>
+  );
+}
+
+function Outcome({ practitioner, title, children }: { practitioner?: Practitioner; title: string; children: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  // La page change sous les yeux de la cliente : on la ramène en haut, et le lecteur d'écran lit le résultat.
   useEffect(() => {
-    function handleBeforeUnload(e: BeforeUnloadEvent) {
-      if (Object.keys(answers).length > 0 && !submitted && !submitMut.isPending) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
+    window.scrollTo(0, 0);
+    heading.current?.focus();
+  }, []);
+  return (
+    <Page practitioner={practitioner}>
+      <main className="mx-auto max-w-md px-4 py-16 text-center">
+        <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-primary" aria-hidden="true" />
+        <h1 ref={heading} tabIndex={-1} className="text-2xl focus:outline-none">{title}</h1>
+        <p className="mt-2 text-muted-foreground">{children}</p>
+      </main>
+    </Page>
+  );
+}
+
+const AlreadySent = ({ practitioner }: { practitioner?: Practitioner }) => (
+  <Outcome practitioner={practitioner} title="Questionnaire déjà envoyé">
+    Vos réponses sont bien arrivées chez {practitioner?.name ?? "votre naturopathe"}. Vous n'avez rien d'autre à faire.
+  </Outcome>
+);
+
+// ─── Formulaire ───────────────────────────────────────────────────────────────
+
+type DraftState = "idle" | "saved" | "failed";
+
+function QuestionnaireForm({ url, data }: { url: string; data: PublicQuestionnaire }) {
+  const { questions, practitioner, personal } = data;
+  const [answers, setAnswers] = useState<Answers>(() => usableDraft(questions, data.draft));
+  const [respondentName, setRespondentName] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [resumed] = useState(() => Object.keys(answers).length > 0);
+
+  useEffect(() => { document.title = data.name; }, [data.name]);
+
+  const submitMut = useMutation<unknown, ApiError>({
+    mutationFn: () => apiRequest("POST", url, { answers, ...(personal ? {} : { respondentName: respondentName.trim() }) }),
+    onError: (e) => {
+      const missing: string[] = e.body?.missingQuestionIds ?? [];
+      if (missing.length) showErrors(Object.fromEntries(missing.map((id) => [id, REQUIRED])));
+    },
+  });
+  // Un renvoi après coupure répond « déjà soumis » : pour la cliente, c'est une réussite.
+  const sent = submitMut.isSuccess || submitMut.error?.status === 410;
+
+  // ── Brouillon ─────────────────────────────────────────────────────────────
+  const current = JSON.stringify(answers);
+  const [saved, setSaved] = useState(current);
+  const [draftState, setDraftState] = useState<DraftState>("idle");
+  const latest = useRef({ current, saved, sent });
+  latest.current = { current, saved, sent: sent || submitMut.isPending };
+
+  const saveDraft = useCallback(async () => {
+    const { current, saved, sent } = latest.current;
+    if (!personal || sent || current === saved) return;
+    try {
+      await apiRequest("PUT", `${url}/draft`, { answers: JSON.parse(current) });
+      setSaved(current);
+      setDraftState("saved");
+    } catch {
+      setDraftState("failed");
     }
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [answers, submitted, submitMut.isPending]);
+  }, [personal, url]);
 
-  function setAnswer(id: string, value: AnswerValue) {
-    setAnswers(prev => ({ ...prev, [id]: value }));
-    setErrors(prev => {
-      if (!(id in prev)) return prev;
-      const { [id]: _, ...rest } = prev;
-      return rest;
-    });
+  useEffect(() => {
+    if (current === saved) return;
+    const timer = setTimeout(saveDraft, DRAFT_DELAY);
+    return () => clearTimeout(timer);
+  }, [current, saved, saveDraft]);
+
+  // Au téléphone, changer d'application peut recharger la page : on n'attend pas la fin du délai.
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") void saveDraft(); };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [saveDraft]);
+
+  const started = Object.values(answers).some((a) => !isAnswerEmpty(a)) || !!respondentName.trim();
+  useUnsavedGuard(!sent && !submitMut.isPending && (personal ? current !== saved : started));
+
+  // ── Saisie ────────────────────────────────────────────────────────────────
+  const clearError = (id: string) => setErrors(({ [id]: _gone, ...rest }) => rest);
+
+  function setAnswer(id: string, value: AnswerValue | undefined) {
+    setAnswers(({ [id]: _previous, ...rest }) => (value === undefined ? rest : { ...rest, [id]: value }));
+    clearError(id);
   }
 
-  function toggleMulti(id: string, option: string) {
-    const current = (answers[id] as string[] | undefined) ?? [];
-    const next = current.includes(option)
-      ? current.filter(v => v !== option)
-      : [...current, option];
-    setAnswer(id, next);
+  function showErrors(next: Record<string, string>) {
+    setErrors(next);
+    const first = [NAME_FIELD, ...questions.map((q) => q.id)].find((id) => next[id]);
+    const block = first && document.querySelector(`[data-question-id="${CSS.escape(first)}"]`);
+    if (!block) return;
+    block.scrollIntoView({ block: "center" });
+    block.querySelector<HTMLElement>("input, textarea")?.focus({ preventScroll: true });
   }
 
-  function isAnswerEmpty(ans: AnswerValue | undefined): boolean {
-    return ans === undefined || ans === "" || (Array.isArray(ans) && ans.length === 0);
-  }
+  const missingIds = [
+    ...(!personal && !respondentName.trim() ? [NAME_FIELD] : []),
+    ...questions.filter((q) => isRequired(q) && isAnswerEmpty(answers[q.id])).map((q) => q.id),
+  ];
 
-  function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!data) return;
-    // Vérification des champs requis — validation inline (plus d'alert()).
-    const nextErrors: Record<string, string> = {};
-    for (const q of data.questions) {
-      if (!q.required) continue;
-      if (isAnswerEmpty(answers[q.id])) {
-        nextErrors[q.id] = "Cette réponse est obligatoire";
-      }
-    }
-    if (Object.keys(nextErrors).length > 0) {
-      setErrors(nextErrors);
-      const firstErrorId = data.questions.find(q => nextErrors[q.id])?.id;
-      if (firstErrorId) {
-        const el = document.querySelector(`[data-question-id="${firstErrorId}"]`);
-        el?.scrollIntoView({ behavior: "smooth", block: "center" });
-        const focusable = el?.querySelector<HTMLElement>("input, textarea, [tabindex]");
-        focusable?.focus();
-      }
+    if (submitMut.isPending) return;
+    if (missingIds.length) {
+      showErrors(Object.fromEntries(missingIds.map((id) => [id, id === NAME_FIELD ? "Indiquez votre prénom et votre nom" : REQUIRED])));
       return;
     }
     setErrors({});
     submitMut.mutate();
   }
 
-  const totalQuestions = data?.questions.length ?? 0;
-  const answeredCount = data?.questions.filter(q => !isAnswerEmpty(answers[q.id])).length ?? 0;
-  const progressPercent = totalQuestions > 0 ? Math.round((answeredCount / totalQuestions) * 100) : 0;
-  const requiredMissing = data?.questions.filter(q => q.required && isAnswerEmpty(answers[q.id])).length ?? 0;
-
-  // ── Rendu ─────────────────────────────────────────────────────────────────
-
-  if (isLoading) {
+  if (submitMut.isSuccess) {
     return (
-      <PublicShell>
-        <div className="flex justify-center py-20">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        </div>
-      </PublicShell>
+      <Outcome practitioner={practitioner} title="Merci !">
+        Vos réponses sont arrivées chez {practitioner.name}. Vous n'avez rien d'autre à faire.
+      </Outcome>
     );
   }
+  if (sent) return <AlreadySent practitioner={practitioner} />;
 
-  if (error || !data) {
-    const msg = (error as Error)?.message ?? "Questionnaire introuvable";
-    const alreadySubmitted = msg.toLowerCase().includes("déjà été soumis");
-    return (
-      <PublicShell>
-        <div className="text-center py-16 px-4">
-          {alreadySubmitted ? (
-            <>
-              <CheckCircle2 className="h-12 w-12 mx-auto mb-4 text-primary" />
-              <h2 className="text-xl font-bold mb-2 text-heading">
-                Questionnaire déjà soumis
-              </h2>
-              <p className="text-muted-foreground text-sm">
-                Vous avez déjà rempli ce questionnaire. Votre naturopathe a bien reçu vos réponses.
-              </p>
-            </>
-          ) : (
-            <>
-              <AlertCircle className="h-12 w-12 mx-auto mb-4 text-destructive" />
-              <h2 className="text-xl font-bold mb-2">Lien invalide</h2>
-              <p className="text-muted-foreground text-sm">{msg}</p>
-            </>
-          )}
-        </div>
-      </PublicShell>
-    );
-  }
-
-  if (submitted) {
-    return (
-      <PublicShell>
-        <div className="text-center py-16 px-4">
-          <CheckCircle2 className="h-14 w-14 mx-auto mb-5 text-primary" />
-          <h2 className="text-2xl font-bold mb-3 text-heading">
-            Merci !
-          </h2>
-          <p className="text-muted-foreground">
-            Vos réponses ont bien été envoyées à votre naturopathe.
-            Vous n'avez rien d'autre à faire.
-          </p>
-        </div>
-      </PublicShell>
-    );
-  }
+  const total = questions.length;
+  const answered = questions.filter((q) => !isAnswerEmpty(answers[q.id])).length;
 
   return (
-    <PublicShell
-      progressBar={
-        <div
-          className="sticky top-0 z-20 backdrop-blur bg-background/95 py-2 px-4 border-b border-border"
-          data-testid="anamnese-progress"
-        >
-          <div className="max-w-xl mx-auto">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-semibold text-muted-foreground">
-                {answeredCount} / {totalQuestions} questions
-              </span>
-              <span className="text-xs font-semibold text-primary">{progressPercent}%</span>
-            </div>
-            <div className="h-1.5 bg-secondary rounded-full overflow-hidden">
-              <div
-                className="h-full bg-primary motion-safe:transition-all"
-                style={{ width: progressPercent + "%" }}
-              />
-            </div>
+    <Page practitioner={practitioner}>
+      <div className="sticky top-16 z-20 border-b border-border bg-background px-4 py-2 sm:px-6" data-testid="anamnese-progress">
+        <div className="mx-auto max-w-2xl">
+          <div className="mb-1.5 flex min-h-5 items-center justify-between gap-3 text-xs text-muted-foreground">
+            <span className="font-semibold tabular-nums">{answered} / {total} question{total > 1 ? "s" : ""}</span>
+            <span role="status" data-testid="text-draft-state">
+              {draftState === "saved" && current === saved && (
+                <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" /> Réponses gardées</span>
+              )}
+              {draftState === "failed" && "Connexion perdue : gardez cette page ouverte"}
+            </span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label="Questions remplies"
+            aria-valuemin={0} aria-valuemax={total} aria-valuenow={answered}>
+            <div className="h-full bg-primary motion-safe:transition-all" style={{ width: `${total ? (answered / total) * 100 : 0}%` }} />
           </div>
         </div>
-      }
-    >
-      <div className="max-w-xl mx-auto px-4 py-8">
-        <div className="mb-8">
-          <h1 className="text-2xl font-bold mb-2 text-heading">{data.name}</h1>
-          {data.description && (
-            <p className="text-muted-foreground text-sm">{data.description}</p>
-          )}
-          <p className="text-xs text-muted-foreground mt-3 border-t border-border pt-3">
-            Vos réponses seront transmises directement à votre praticienne, en toute confidentialité.
-            Les champs marqués d'un <span className="text-destructive font-bold">*</span> sont obligatoires.
-          </p>
-        </div>
+      </div>
 
-        <form onSubmit={handleSubmit} className="space-y-6" noValidate>
-          {data.questions.map((q, idx) => (
-            <div
-              key={q.id}
-              data-question-id={q.id}
-              className={`border rounded-lg p-4 ${errors[q.id] ? "border-destructive" : PASTELS[idx % PASTELS.length]}`}
-            >
-              <QuestionField
-                question={q}
-                index={idx}
-                value={answers[q.id]}
-                onChange={val => setAnswer(q.id, val)}
-                onToggleMulti={opt => toggleMulti(q.id, opt)}
-                error={errors[q.id]}
-              />
-            </div>
+      <main className="mx-auto max-w-2xl px-4 pb-16 pt-8 sm:px-6">
+        <h1 className="text-2xl [overflow-wrap:anywhere]">{data.name}</h1>
+        {data.description && <p className="mt-2 text-muted-foreground">{data.description}</p>}
+        <p className="mt-3 text-sm text-muted-foreground">
+          Vos réponses sont transmises à {practitioner.name}, en toute confidentialité.
+          {" "}Les questions marquées d'un <span className="font-bold text-destructive">*</span> sont obligatoires.
+          {personal && " Vous pouvez vous arrêter et reprendre plus tard avec le même lien."}
+        </p>
+        {resumed && (
+          <p className="mt-4 rounded-md bg-secondary px-3 py-2 text-sm text-secondary-foreground" data-testid="text-draft-resumed">
+            Vos réponses précédentes sont toujours là : reprenez où vous en étiez.
+          </p>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-8 space-y-4" noValidate>
+          {!personal && (
+            <QuestionCard id={NAME_FIELD} invalid={!!errors[NAME_FIELD]}>
+              <Field label={<QuestionLabel required>Votre prénom et votre nom</QuestionLabel>} error={errors[NAME_FIELD]}>
+                <Input
+                  value={respondentName}
+                  onChange={(e) => { setRespondentName(e.target.value); clearError(NAME_FIELD); }}
+                  autoComplete="name"
+                  maxLength={160}
+                  aria-required="true"
+                  data-testid="input-respondent-name"
+                />
+              </Field>
+            </QuestionCard>
+          )}
+          {questions.map((q, i) => (
+            <QuestionCard key={q.id} id={q.id} invalid={!!errors[q.id]}>
+              <QuestionField question={q} index={i} value={answers[q.id]} onChange={(v) => setAnswer(q.id, v)} error={errors[q.id]} />
+            </QuestionCard>
           ))}
 
-          {submitMut.isError && (
-            <p className="text-sm text-destructive">
-              {(submitMut.error as Error)?.message ?? "Une erreur est survenue."}
+          <div className="space-y-4 pt-4">
+            {submitMut.isError && (
+              <p role="alert" className="text-sm text-destructive" data-testid="text-submit-error">
+                {submitMut.error.message} Vos réponses sont toujours à l'écran.
+              </p>
+            )}
+            <p className="text-sm text-muted-foreground" data-testid="text-required-missing">
+              {missingIds.length > 0
+                ? `Il reste ${missingIds.length} réponse${missingIds.length > 1 ? "s" : ""} obligatoire${missingIds.length > 1 ? "s" : ""}.`
+                : "Tout ce qui est obligatoire est rempli."}
             </p>
-          )}
-
-          {requiredMissing > 0 ? (
-            <p className="text-sm text-amber-700 font-semibold" data-testid="text-required-missing">
-              Il reste {requiredMissing} question{requiredMissing > 1 ? "s" : ""} obligatoire{requiredMissing > 1 ? "s" : ""} à remplir
-            </p>
-          ) : (
-            <p className="text-sm text-primary font-semibold" data-testid="text-required-missing">
-              <CheckCircle2 className="inline-block h-4 w-4 align-[-3px] mr-1.5" aria-hidden="true" />Toutes les questions obligatoires sont remplies
-            </p>
-          )}
-
-          <Button
-            type="submit"
-            disabled={submitMut.isPending}
-            size="lg" className="w-full"
-            style={{ background: "#186749" }}
-            data-testid="button-submit-anamnese"
-          >
-            {submitMut.isPending ? (
-              <span className="flex items-center gap-2"><Loader2 className="animate-spin" /> Envoi…</span>
-            ) : "Envoyer mes réponses"}
-          </Button>
+            <Button type="submit" size="lg" className="w-full" disabled={submitMut.isPending} data-testid="button-submit-anamnese">
+              {submitMut.isPending ? <><Loader2 className="animate-spin" aria-hidden="true" /> Envoi…</> : "Envoyer mes réponses"}
+            </Button>
+          </div>
         </form>
-      </div>
-    </PublicShell>
+      </main>
+    </Page>
   );
 }
 
-// ─── Wrapper de la page publique ──────────────────────────────────────────────
+// ─── Questions ────────────────────────────────────────────────────────────────
 
-function PublicShell({ children, progressBar }: { children: React.ReactNode; progressBar?: React.ReactNode }) {
+function QuestionCard({ id, invalid, children }: { id: string; invalid: boolean; children: ReactNode }) {
   return (
-    <div className="min-h-screen bg-background">
-      <header className="border-b border-border bg-card px-6 py-4 flex items-center gap-3">
-        <div className="h-8 w-8 rounded-full flex items-center justify-center" style={{ background: "#186749" }}>
-          <span className="text-white font-bold text-sm">N</span>
-        </div>
-        <span className="font-bold text-sm text-heading">Naturo Pro</span>
-      </header>
-      {/* Le header ci-dessus n'est PAS sticky (comportement d'origine conservé) :
-          il scrolle normalement avec la page. La barre de progression, elle,
-          est sticky top-0 et se retrouve donc seule fixée en haut lors du
-          scroll — aucune superposition avec le header n'est possible. */}
-      {progressBar}
-      <main>{children}</main>
+    <div data-question-id={id} className={cn("rounded-lg border bg-card p-4 sm:p-5", invalid ? "border-destructive" : "border-card-border")}>
+      {children}
     </div>
   );
 }
 
-// ─── Champ de question ────────────────────────────────────────────────────────
+function QuestionLabel({ required, children }: { required: boolean; children: ReactNode }) {
+  return (
+    <span className="text-base font-semibold leading-snug [overflow-wrap:anywhere]">
+      {children}
+      {required && <><span className="text-destructive" aria-hidden="true"> *</span><span className="sr-only"> (obligatoire)</span></>}
+    </span>
+  );
+}
 
-function QuestionField({ question, index, value, onChange, onToggleMulti, error }: {
+const optionClass = "flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 -mx-2 hover:bg-secondary/60";
+const checkClass = "h-5 w-5 shrink-0 accent-primary";
+
+function QuestionField({ question: q, index, value, onChange, error }: {
   question: Question;
   index: number;
   value: AnswerValue | undefined;
-  onChange: (val: AnswerValue) => void;
-  onToggleMulti: (opt: string) => void;
+  onChange: (value: AnswerValue | undefined) => void;
   error?: string;
 }) {
-  const labelEl = (
-    <Label className="text-sm font-semibold text-foreground block mb-2">
-      {index + 1}. {question.label}
-      {question.required && <span className="text-destructive ml-1">*</span>}
-    </Label>
-  );
+  const required = isRequired(q);
+  const label = <QuestionLabel required={required}>{index + 1}. {q.label}</QuestionLabel>;
+  const options = q.options ?? [];
+  const isGroup = q.type === "scale" || ((q.type === "choice" || q.type === "multi") && options.length > 0);
 
-  const errorId = `err-${question.id}`;
-  const errorEl = error ? (
-    <p id={errorId} className="text-sm text-destructive font-semibold mt-1">
-      {error}
-    </p>
-  ) : null;
+  // Une question à choix enregistrée sans aucun choix se répond en texte libre.
+  if (!isGroup) {
+    const props = {
+      value: typeof value === "string" ? value : "",
+      onChange: (e: { target: { value: string } }) => onChange(e.target.value),
+      "aria-required": required,
+      "data-testid": `field-${q.id}`,
+    };
+    return (
+      <Field label={label} error={error}>
+        {q.type === "textarea" ? <Textarea className="min-h-28" {...props} /> : <Input {...props} />}
+      </Field>
+    );
+  }
 
-  switch (question.type) {
-    case "text":
-      return (
-        <div>
-          {labelEl}
-          <Input
-            value={(value as string) ?? ""}
-            onChange={e => onChange(e.target.value)}
-            placeholder="Votre réponse…"
-            data-testid={`field-${question.id}`}
-            aria-invalid={!!error}
-            aria-describedby={error ? errorId : undefined}
-          />
-          {errorEl}
-        </div>
-      );
+  const errorId = `err-${q.id}`;
+  const described = error ? errorId : undefined;
+  return (
+    <fieldset className="min-w-0" aria-describedby={described} data-testid={q.type === "scale" ? `range-${q.id}` : undefined}>
+      <legend className="mb-3">{label}</legend>
 
-    case "textarea":
-      return (
-        <div>
-          {labelEl}
-          <Textarea
-            rows={4}
-            value={(value as string) ?? ""}
-            onChange={e => onChange(e.target.value)}
-            placeholder="Votre réponse…"
-            data-testid={`field-${question.id}`}
-            aria-invalid={!!error}
-            aria-describedby={error ? errorId : undefined}
-          />
-          {errorEl}
-        </div>
-      );
-
-    case "choice":
-      return (
-        <div>
-          {labelEl}
-          <div className="space-y-2">
-            {(question.options ?? []).map(opt => (
-              <label
-                key={opt}
-                className="flex items-center gap-2 cursor-pointer min-h-11 py-2 px-1 -mx-1 rounded-md hover:bg-black/5"
-              >
-                <input
-                  type="radio"
-                  name={question.id}
-                  value={opt}
-                  checked={(value as string) === opt}
-                  onChange={() => onChange(opt)}
-                  className="accent-primary h-5 w-5 shrink-0"
-                  data-testid={`radio-${question.id}-${opt}`}
-                  aria-invalid={!!error}
-                  aria-describedby={error ? errorId : undefined}
-                />
-                <span className="text-sm">{opt}</span>
+      {q.type === "scale" && (
+        <>
+          <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
+            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+              <label key={n} className="cursor-pointer">
+                <input type="radio" name={q.id} value={n} checked={value === n} onChange={() => onChange(n)} className="peer sr-only"
+                  aria-invalid={!!error} data-testid={`scale-${q.id}-${n}`} />
+                <span className="flex h-11 items-center justify-center rounded-md border border-input bg-card text-base font-semibold tabular-nums transition-colors hover:bg-secondary peer-checked:border-primary peer-checked:bg-primary peer-checked:text-primary-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2">
+                  {n}
+                </span>
               </label>
             ))}
-            {(question.options ?? []).length === 0 && (
-              <Input
-                value={(value as string) ?? ""}
-                onChange={e => onChange(e.target.value)}
-                placeholder="Votre réponse…"
-                aria-invalid={!!error}
-                aria-describedby={error ? errorId : undefined}
-              />
-            )}
           </div>
-          {errorEl}
-        </div>
-      );
-
-    case "multi":
-      return (
-        <div>
-          {labelEl}
-          <div className="space-y-2">
-            {(question.options ?? []).map(opt => {
-              const checked = Array.isArray(value) && value.includes(opt);
-              return (
-                <label
-                  key={opt}
-                  className="flex items-center gap-2 cursor-pointer min-h-11 py-2 px-1 -mx-1 rounded-md hover:bg-black/5"
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => onToggleMulti(opt)}
-                    className="accent-primary h-5 w-5 shrink-0"
-                    data-testid={`checkbox-${question.id}-${opt}`}
-                    aria-invalid={!!error}
-                    aria-describedby={error ? errorId : undefined}
-                  />
-                  <span className="text-sm">{opt}</span>
-                </label>
-              );
-            })}
+          <div className="mt-1.5 flex justify-between text-xs text-muted-foreground">
+            <span>1 : le plus faible</span>
+            <span>10 : le plus fort</span>
           </div>
-          {errorEl}
-        </div>
-      );
+        </>
+      )}
 
-    case "scale":
-      return (
-        <div>
-          {labelEl}
-          <div className="flex items-center gap-3 min-h-11">
-            <span className="text-xs text-muted-foreground w-6 text-center">1</span>
-            <input
-              type="range"
-              min={1}
-              max={10}
-              step={1}
-              value={(value as number) ?? 5}
-              onChange={e => onChange(Number(e.target.value))}
-              className="flex-1 accent-primary h-6"
-              data-testid={`range-${question.id}`}
-              aria-invalid={!!error}
-              aria-describedby={error ? errorId : undefined}
-            />
-            <span className="text-xs text-muted-foreground w-6 text-center">10</span>
-            <span className="font-bold text-primary w-8 text-center text-sm">
-              {(value as number) ?? 5}
-            </span>
-          </div>
-          {errorEl}
-        </div>
-      );
+      {q.type === "choice" && options.map((opt) => (
+        <label key={opt} className={optionClass}>
+          <input type="radio" name={q.id} value={opt} checked={value === opt} onChange={() => onChange(opt)} className={checkClass}
+            aria-invalid={!!error} data-testid={`radio-${q.id}-${opt}`} />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{opt}</span>
+        </label>
+      ))}
 
-    default:
-      return null;
-  }
+      {q.type === "multi" && options.map((opt) => {
+        const chosen = Array.isArray(value) ? value : [];
+        return (
+          <label key={opt} className={optionClass}>
+            <input type="checkbox" checked={chosen.includes(opt)} className={checkClass} aria-invalid={!!error} data-testid={`checkbox-${q.id}-${opt}`}
+              onChange={() => onChange(chosen.includes(opt) ? chosen.filter((v) => v !== opt) : [...chosen, opt])} />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{opt}</span>
+          </label>
+        );
+      })}
+
+      {/* Un bouton radio ne se décoche pas : sans cela, une réponse facultative donnée par erreur resterait. */}
+      {!required && q.type !== "multi" && value !== undefined && (
+        <Button type="button" variant="ghost" size="sm" className="mt-1 -ml-3 text-muted-foreground" onClick={() => onChange(undefined)} data-testid={`button-clear-${q.id}`}>
+          Effacer ma réponse
+        </Button>
+      )}
+      {error && <p id={errorId} role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+    </fieldset>
+  );
 }

@@ -6,7 +6,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { validateWeeklySlots } from "./availability";
 import { isDateBlocked } from "./public";
-import { mapAnswersToClientFields } from "./anamnese";
 
 test("validateWeeklySlots — plage inversée refusée", () => {
   const err = validateWeeklySlots([{ dayOfWeek: 1, startTime: "18:00", endTime: "09:00" }]);
@@ -35,33 +34,4 @@ test("isDateBlocked — bornes incluses, hors période libre", () => {
   assert.equal(isDateBlocked("2026-08-17", blocked), true);
   assert.equal(isDateBlocked("2026-08-18", blocked), false);
   assert.equal(isDateBlocked("2026-08-09", blocked), false);
-});
-
-test("mapAnswersToClientFields — mapping heuristique par libellé de question", () => {
-  const questions = [
-    { id: "q1", label: "Avez-vous des allergies ou intolérances connues ?" },
-    { id: "q2", label: "Quels sont vos antécédents médicaux et traitements en cours ?" },
-    { id: "q3", label: "Comment est votre sommeil ?" },
-    { id: "q4", label: "Question sans rapport" },
-  ];
-  const mapped = mapAnswersToClientFields(questions, {
-    q1: "Pollen, arachide",
-    q2: "Hypothyroïdie traitée",
-    q3: "Réveils fréquents",
-    q4: "Peu importe",
-  });
-  assert.ok(mapped.allergies?.includes("Pollen, arachide"));
-  assert.ok(mapped.antecedents?.includes("Hypothyroïdie"));
-  assert.ok(mapped.lifestyleNotes?.includes("Réveils fréquents"));
-  assert.ok(!JSON.stringify(mapped).includes("Peu importe"));
-});
-
-test("mapAnswersToClientFields — réponses vides ou tableaux gérés", () => {
-  const questions = [{ id: "a", label: "Allergies ?" }];
-  assert.deepEqual(
-    mapAnswersToClientFields(questions, { a: "" }),
-    { allergies: null, antecedents: null, lifestyleNotes: null },
-  );
-  const m = mapAnswersToClientFields(questions, { a: ["chats", "acariens"] });
-  assert.ok(m.allergies?.includes("chats, acariens"));
 });

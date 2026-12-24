@@ -510,6 +510,12 @@ export const anamnesisResponses = sqliteTable("anamnesis_responses", {
   // Lot 3a — score d'un bilan noté (0-100) et son interprétation, figés à la soumission.
   score: integer("score"),
   scoreLabel: text("score_label"),
+  // Questions telles que la cliente les a lues, copiées à l'envoi : le modèle peut changer ensuite.
+  questionsSnapshot: text("questions_snapshot"),
+  // Réponses en cours de saisie (lien personnel seulement), vidées à l'envoi. Jamais montrées à la praticienne.
+  draftAnswers: text("draft_answers"),
+  // Nom donné par la personne quand le lien n'est rattaché à aucune fiche.
+  respondentName: text("respondent_name"),
   createdAt: integer("created_at").notNull(),
 }, (t) => ({
   idx_anamnesis_resp_user: index("idx_anamnesis_resp_user").on(t.userId),

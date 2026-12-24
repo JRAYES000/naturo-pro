@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   deriveSafety, parseSafety, serializeSafety, parseList, serializeList,
   detectClientRisks, ageFromBirthDate, safetyAlerts, solutionsMentioned,
+  hasUnrecognizedTreatments, ageLimitOf, type SafetyKey,
 } from "./solutions";
 
 test("deriveSafety — exclusion = ci, sinon prudence, par phrase", () => {
@@ -64,4 +65,82 @@ test("solutionsMentioned — nom complet, nom sans parenthèse, pas de doublon c
     ["Romarin à cinéole (HE)", "Lavande vraie (HE)"],
   );
   assert.deepEqual(solutionsMentioned(["Tisane de thym le soir"], all).map((s) => s.name), ["Thym"]);
+});
+
+const NOW = new Date(2026, 9, 19);
+const risques = (c: Parameters<typeof detectClientRisks>[0]) => detectClientRisks(c, NOW).map((r) => r.key);
+
+test("detectClientRisks — marques courantes, une par une", () => {
+  const attendus: Record<string, SafetyKey> = {
+    "Lantus": "antidiabetique", "NovoRapid": "antidiabetique", "Humalog": "antidiabetique", "Toujeo": "antidiabetique",
+    "Mounjaro": "antidiabetique", "Galvus": "antidiabetique", "L-Thyroxin Henning": "thyroide", "Euthyrox": "thyroide",
+    "DuoPlavin": "anticoagulant", "Aspégic": "anticoagulant", "Arixtra": "anticoagulant", "CoAprovel": "cardio",
+    "Kenzen": "cardio", "Exforge": "cardio", "Entresto": "cardio", "Flécaïne": "cardio", "Cérazette": "hormonal",
+    "Adépal": "hormonal", "Jaydess": "hormonal", "Lutéran": "hormonal", "Slinda": "hormonal", "Stablon": "antidepresseur",
+    "Tofranil": "antidepresseur", "Urbanyl": "sedatif", "Donormyl": "sedatif", "Gardenal": "epilepsie",
+    "Zonegran": "epilepsie", "Micropakine": "epilepsie",
+  };
+  for (const [marque, classe] of Object.entries(attendus)) assert.deepEqual(risques({ currentTreatments: `${marque} 20 mg` }), [classe], marque);
+});
+
+test("detectClientRisks — traitement rangé dans les antécédents : repéré, avec sa provenance", () => {
+  const importe = "— Questionnaire « Bilan » du 01/10/2026 à 10:00 —\nSuivez-vous un traitement ?\n→ Zoloft 50 mg, Xarelto 20 mg";
+  assert.deepEqual(detectClientRisks({ antecedents: importe }, NOW), [
+    { key: "anticoagulant", reasons: ["xarelto, dans les antécédents"] },
+    { key: "antidepresseur", reasons: ["zoloft, dans les antécédents"] },
+  ]);
+});
+
+test("detectClientRisks — la question posée n'est pas une réponse", () => {
+  assert.deepEqual(risques({
+    currentTreatments: "Prenez-vous la pilule ou un anticoagulant ?\n→ Non",
+    antecedents: "Êtes-vous enceinte ou épileptique ?\n→ Non",
+  }), []);
+});
+
+test("detectClientRisks — ce qui est nié, arrêté ou familial n'alerte pas ; le doute alerte", () => {
+  for (const texte of ["Pas de pilule", "aucun anticoagulant", "Xanax arrêté en 2020", "sans contraception", "Allergie à l'aspirine"]) {
+    assert.deepEqual(risques({ currentTreatments: texte }), [], texte);
+  }
+  for (const texte of ["Mère sous Xarelto", "Pas d'épilepsie", "père épileptique"]) assert.deepEqual(risques({ antecedents: texte }), [], texte);
+  for (const texte of [
+    "Aucun traitement sauf Xarelto", "Xarelto, ne pas arrêter", "Xarelto jamais arrêté", "Pas d'aspirine, Xarelto le soir",
+    "Xarelto et tabac arrêté", "Comme ma mère je prends du Xarelto", "Pas de changement : Xarelto",
+  ]) assert.ok(risques({ currentTreatments: texte }).includes("anticoagulant"), texte);
+});
+
+test("detectClientRisks — grossesse et allaitement en cours, pas le passé ni la famille", () => {
+  for (const texte of ["Enceinte de 5 mois", "Grossesse en cours", "→ enceinte, 2e trimestre"]) {
+    assert.deepEqual(detectClientRisks({ antecedents: texte }, NOW), [{ key: "grossesse", reasons: ["antécédents : à vérifier"] }], texte);
+  }
+  assert.deepEqual(risques({ antecedents: "Allaite son bébé" }), ["allaitement"]);
+  for (const texte of [
+    "2 grossesses", "désir de grossesse", "mère diabétique", "n'est pas enceinte", "enceinte en 2019", "sœur enceinte",
+    "A allaité 6 mois", "A allaite 6 mois", "n'allaite plus", "Diabète quand elle était enceinte",
+  ]) assert.deepEqual(risques({ antecedents: texte }), [], texte);
+});
+
+test("hasUnrecognizedTreatments — signale un silence qui ne vaut pas feu vert", () => {
+  assert.equal(hasUnrecognizedTreatments("Machinol 5 mg"), true);
+  assert.equal(hasUnrecognizedTreatments("Kardégic 75 mg"), false);
+  for (const vide of [null, "", "Aucun traitement", "Néant", "Non", "Prenez-vous des médicaments ?\n→ Non"]) {
+    assert.equal(hasUnrecognizedTreatments(vide), false, String(vide));
+  }
+});
+
+test("ageLimitOf — l'âge écrit dans la fiche, le plus élevé", () => {
+  assert.equal(ageLimitOf("Interdit aux moins de 18 ans. Prudence < 6 ans."), 18);
+  assert.equal(ageLimitOf("Grossesse"), null);
+});
+
+test("solutionsMentioned — chaque conseil se lit seul, un aliment n'est pas une huile essentielle", () => {
+  const all = [
+    { name: "Romarin", category: "Plante" }, { name: "Romarin à cinéole (HE)", category: "Huile essentielle" },
+    { name: "Citron (HE)", category: "Huile essentielle" }, { name: "Olive (Olive)", category: "Fleur de Bach" },
+    { name: "Rescue (fleurs de Bach)", category: "Fleur de Bach" },
+  ];
+  const noms = (...items: string[]) => solutionsMentioned(items, all).map((s) => s.name);
+  assert.deepEqual(noms("Romarin à cinéole en friction", "Infusion de romarin"), ["Romarin", "Romarin à cinéole (HE)"]);
+  assert.deepEqual(noms("Eau tiède et citron le matin", "Huile d'olive à chaque repas"), []);
+  assert.deepEqual(noms("Citron : 2 gouttes en diffusion", "Rescue en cas de stress"), ["Citron (HE)", "Rescue (fleurs de Bach)"]);
 });

@@ -3,73 +3,59 @@
  * Route : /#/app/naturobot-bibliotheque
  *
  * Bibliothèque personnelle des réponses IA archivées depuis une discussion
- * (bouton « Enregistrer dans la bibliothèque » sur chaque réponse de Naturobot).
+ * (bouton « Bibliothèque » sous chaque réponse de Naturobot).
  */
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { BookMarked, Copy, Check, Trash2, ChevronDown, ChevronUp } from "lucide-react";
+import { Link } from "wouter";
+import { BookMarked, Copy, Trash2, ChevronDown } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Loading } from "@/components/Loading";
+import { LoadError } from "@/components/LoadError";
+import { Button } from "@/components/ui/button";
 import { NaturobotTabs } from "@/components/assistant/NaturobotTabs";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useCopy } from "@/hooks/use-copy";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";
+import { cn } from "@/lib/utils";
+import { formatDateCabinet } from "@shared/format";
 import type { AiSavedReply } from "@shared/schema";
 
 function SavedReplyCard({ reply, onDelete }: { reply: AiSavedReply; onDelete: () => void }) {
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  function copy() {
-    navigator.clipboard.writeText(reply.content).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  }
+  const copy = useCopy();
   return (
-    <li className="card-naturo" data-testid={`saved-reply-${reply.id}`}>
-      <div className="flex items-start justify-between gap-3">
-        <button className="flex-1 min-w-0 text-left" onClick={() => setOpen((o) => !o)} data-testid={`button-toggle-reply-${reply.id}`}>
-          <p className="font-bold truncate">{reply.title}</p>
-          <p className="text-xs text-muted-foreground">
-            Enregistrée le {new Date(reply.createdAt).toLocaleDateString("fr-FR")}
-          </p>
+    <li className="py-3" data-testid={`saved-reply-${reply.id}`}>
+      <div className="flex items-start gap-1">
+        <button
+          type="button"
+          className="flex min-h-11 min-w-0 flex-1 items-start gap-3 rounded-md py-1 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          data-testid={`button-toggle-reply-${reply.id}`}
+        >
+          <ChevronDown className={cn("mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} aria-hidden="true" />
+          <span className="min-w-0">
+            <span className={cn("block font-semibold [overflow-wrap:anywhere]", !open && "line-clamp-2")}>{reply.title}</span>
+            <span className="block text-sm text-muted-foreground">Enregistrée le {formatDateCabinet(reply.createdAt)}</span>
+          </span>
         </button>
-        <div className="flex gap-1 shrink-0">
-          <button
-            className="h-9 w-9 inline-flex items-center justify-center rounded-md hover:bg-secondary text-muted-foreground"
-            onClick={copy}
-            title="Copier le contenu"
-            aria-label="Copier le contenu"
-            data-testid={`button-copy-reply-${reply.id}`}
-          >
-            {copied ? <Check className="h-4 w-4 text-primary" /> : <Copy className="h-4 w-4" />}
-          </button>
-          <button
-            className="h-9 w-9 inline-flex items-center justify-center rounded-md hover:bg-destructive/10 text-destructive"
-            onClick={onDelete}
-            title="Supprimer"
-            aria-label="Supprimer"
-            data-testid={`button-delete-reply-${reply.id}`}
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
-          <button
-            className="h-9 w-9 inline-flex items-center justify-center rounded-md hover:bg-secondary text-muted-foreground"
-            onClick={() => setOpen((o) => !o)}
-            aria-label={open ? "Replier" : "Déplier"}
-          >
-            {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-          </button>
-        </div>
+        <Button variant="ghost" size="icon" onClick={() => void copy(reply.content, "Réponse copiée")} aria-label={`Copier « ${reply.title} »`} title="Copier" data-testid={`button-copy-reply-${reply.id}`}>
+          <Copy />
+        </Button>
+        <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive" onClick={onDelete} aria-label={`Supprimer « ${reply.title} »`} title="Supprimer" data-testid={`button-delete-reply-${reply.id}`}>
+          <Trash2 />
+        </Button>
       </div>
       {open && (
-        <div className="mt-3 pt-3 border-t border-border prose prose-sm max-w-none">
+        <div className="prose prose-sm mt-3 max-w-[75ch] overflow-x-auto pb-2 dark:prose-invert [overflow-wrap:anywhere] sm:pl-7">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{reply.content}</ReactMarkdown>
         </div>
       )}
@@ -80,7 +66,7 @@ function SavedReplyCard({ reply, onDelete }: { reply: AiSavedReply; onDelete: ()
 function SavedRepliesPage() {
   const { toast } = useToast();
   const confirm = useConfirm();
-  const { data: replies = [], isLoading } = useQuery<AiSavedReply[]>({ queryKey: ["/api/saved-replies"] });
+  const { data: replies = [], isPending, isError, error, refetch } = useQuery<AiSavedReply[]>({ queryKey: ["/api/saved-replies"] });
 
   const delMut = useMutation({
     mutationFn: (id: number) => apiRequest("DELETE", `/api/saved-replies/${id}`),
@@ -88,7 +74,7 @@ function SavedRepliesPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/saved-replies"] });
       toast({ title: "Réponse supprimée", variant: "success" });
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Suppression impossible", description: e.message, variant: "destructive" }),
   });
 
   return (
@@ -96,20 +82,23 @@ function SavedRepliesPage() {
       <NaturobotTabs />
       <PageHeader
         title="Bibliothèque Naturobot"
-        subtitle="Vos meilleures réponses IA, archivées pour ne pas reposer deux fois la même question."
+        subtitle="Les réponses de Naturobot que vous avez gardées."
         icon={BookMarked}
       />
-      {isLoading ? (
+      {isPending ? (
         <Loading variant="list" label="Chargement de la bibliothèque…" />
+      ) : isError ? (
+        <LoadError what="votre bibliothèque" error={error} onRetry={refetch} />
       ) : replies.length === 0 ? (
         <EmptyState
           icon={BookMarked}
           title="Aucune réponse enregistrée"
-          description="Dans une discussion Naturobot, survolez une réponse utile et cliquez sur l'icône marque-page pour l'archiver ici."
+          description="Sous une réponse de Naturobot, le bouton « Bibliothèque » la garde ici."
+          action={<Button asChild><Link href="/app/chat" data-testid="link-open-chat">Ouvrir une discussion</Link></Button>}
           testid="empty-saved-replies"
         />
       ) : (
-        <ul className="space-y-3 max-w-4xl">
+        <ul className="card-naturo divide-y divide-border py-1">
           {replies.map((r) => (
             <SavedReplyCard
               key={r.id}

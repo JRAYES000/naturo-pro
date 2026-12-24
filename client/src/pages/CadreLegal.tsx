@@ -6,7 +6,7 @@
  * naturopathie en France et des exemples de formulations alternatives.
  * Contenu informatif — ne remplace pas un conseil juridique.
  */
-import { Scale, Ban, Check, AlertTriangle, ShieldCheck } from "lucide-react";
+import { Scale, Ban, Check, AlertTriangle } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, RESSOURCES_TABS } from "@/components/SubNav";
 import { PageHeader } from "@/components/PageHeader";
@@ -62,86 +62,81 @@ const REFORMULATIONS: Array<{ eviter: string; preferer: string }> = [
 export default function CadreLegal() {
   return (
     <AppLayout>
-      <div className="max-w-4xl">
-        <SubNav group="ressources" tabs={RESSOURCES_TABS} />
-        <PageHeader
-          icon={Scale}
-          title="Cadre légal"
-          subtitle="Les repères pour exercer la naturopathie dans le cadre du bien-être, en France."
-        />
+      <SubNav group="ressources" tabs={RESSOURCES_TABS} />
+      <PageHeader
+        icon={Scale}
+        title="Cadre légal"
+        subtitle="Les repères pour exercer la naturopathie dans le cadre du bien-être, en France."
+      />
 
-        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 px-4 py-3 text-sm flex gap-2 items-start" data-testid="text-cadre-legal-disclaimer">
-          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-          <span>
-            Ce guide est un <strong>rappel pédagogique</strong>, pas un conseil juridique. En cas de doute sur une
-            situation précise, rapprochez-vous de votre syndicat professionnel (OMNES, SPN…) ou d'un avocat.
-          </span>
-        </div>
+      <div className="mb-8 flex items-start gap-2 rounded-lg bg-amber-100 px-4 py-3 text-sm text-amber-900" data-testid="text-cadre-legal-disclaimer">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>
+          Ce guide est un <strong>rappel pédagogique</strong>, pas un conseil juridique. En cas de doute sur une
+          situation précise, rapprochez-vous de votre syndicat professionnel (OMNES, SPN…) ou d'un avocat.
+        </span>
+      </div>
 
-        <div className="card-naturo mb-6">
-          <h2 className="text-xl font-bold mb-2 text-heading">Le principe</h2>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            En France, la naturopathie n'est pas une profession de santé réglementée : elle s'exerce dans le champ du{" "}
-            <strong className="text-foreground">bien-être et de l'éducation à la santé</strong>. Vous accompagnez la vitalité
-            d'une personne par l'hygiène de vie (alimentation, sommeil, gestion du stress, activité physique, plantes…) —
-            vous ne diagnostiquez pas, vous ne traitez pas, vous ne prescrivez pas. Rester dans ce cadre protège vos
-            clients, et vous protège juridiquement.
-          </p>
-        </div>
+      <div className="card-naturo">
+        <h2 className="text-xl">Le principe</h2>
+        <p className="max-w-[75ch]">
+          En France, la naturopathie n'est pas une profession de santé réglementée : elle s'exerce dans le champ du{" "}
+          <strong className="text-foreground">bien-être et de l'éducation à la santé</strong>. Vous accompagnez la vitalité
+          d'une personne par l'hygiène de vie (alimentation, sommeil, gestion du stress, activité physique, plantes…) —
+          vous ne diagnostiquez pas, vous ne traitez pas, vous ne prescrivez pas. Rester dans ce cadre protège vos
+          clients, et vous protège juridiquement.
+        </p>
+      </div>
 
-        <h2 className="text-xl font-bold mb-3 text-heading">Les grands interdits</h2>
-        <ul className="space-y-3 mb-8">
-          {INTERDITS.map((it, i) => (
-            <li key={i} className="card-naturo flex items-start gap-3" data-testid={`interdit-${i}`}>
-              <Ban className="h-5 w-5 text-destructive shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold">{it.titre}</p>
-                <p className="text-sm text-muted-foreground mt-1">{it.detail}</p>
-              </div>
+      <h2 className="mb-3 mt-10 text-xl">Les grands interdits</h2>
+      <ul className="grid gap-3 lg:grid-cols-2">
+        {INTERDITS.map((it, i) => (
+          <li key={i} className="card-naturo flex items-start gap-3" data-testid={`interdit-${i}`}>
+            <Ban className="mt-0.5 h-5 w-5 shrink-0 text-destructive" aria-hidden="true" />
+            <div>
+              <h3 className="text-base">{it.titre}</h3>
+              <p className="text-sm text-muted-foreground">{it.detail}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <h2 className="mb-3 mt-10 text-xl">Reformuler pour rester dans le cadre</h2>
+      <div className="card-naturo overflow-x-auto p-0">
+        <table className="table-naturo">
+          <thead>
+            <tr>
+              <th><span className="inline-flex items-center gap-1.5"><Ban className="h-3.5 w-3.5" aria-hidden="true" />À éviter</span></th>
+              <th><span className="inline-flex items-center gap-1.5"><Check className="h-3.5 w-3.5" aria-hidden="true" />À préférer</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {REFORMULATIONS.map((r, i) => (
+              <tr key={i} data-testid={`reformulation-${i}`}>
+                <td className="w-1/2 align-top text-destructive">{r.eviter}</td>
+                <td className="align-top font-medium">{r.preferer}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <h2 className="mb-3 mt-10 text-xl">Les bons réflexes au quotidien</h2>
+      <div className="card-naturo">
+        <ul className="max-w-[75ch] space-y-2">
+          {[
+            "Faire signer un document d'information précisant que la séance ne remplace pas une consultation médicale.",
+            "Tracer dans vos notes chaque orientation vers un médecin (date + motif).",
+            "Recueillir le consentement pour la conservation des données (RGPD) — vos fiches clients contiennent des données sensibles.",
+            "Relire vos supports de communication (site, réseaux, page publique) avec la grille de reformulation ci-dessus.",
+            "Souscrire une assurance responsabilité civile professionnelle couvrant explicitement la naturopathie.",
+          ].map((t, i) => (
+            <li key={i} className="flex items-start gap-2">
+              <Check className="mt-1 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+              <span>{t}</span>
             </li>
           ))}
         </ul>
-
-        <h2 className="text-xl font-bold mb-3 text-heading">Reformuler pour rester dans le cadre</h2>
-        <div className="card-naturo overflow-x-auto p-0 mb-8">
-          <table className="table-naturo">
-            <thead>
-              <tr>
-                <th><span className="inline-flex items-center gap-1.5"><Ban className="h-3.5 w-3.5" aria-hidden="true" />À éviter</span></th>
-                <th><span className="inline-flex items-center gap-1.5"><Check className="h-3.5 w-3.5" aria-hidden="true" />À préférer</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {REFORMULATIONS.map((r, i) => (
-                <tr key={i} data-testid={`reformulation-${i}`}>
-                  <td className="text-destructive/90">{r.eviter}</td>
-                  <td className="font-medium">{r.preferer}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="card-naturo mb-6">
-          <div className="flex items-center gap-2 mb-2">
-            <ShieldCheck className="h-5 w-5 text-primary" />
-            <h2 className="font-bold text-heading">Les bons réflexes au quotidien</h2>
-          </div>
-          <ul className="space-y-2 text-sm text-muted-foreground">
-            {[
-              "Faire signer un document d'information précisant que la séance ne remplace pas une consultation médicale.",
-              "Tracer dans vos notes chaque orientation vers un médecin (date + motif).",
-              "Recueillir le consentement pour la conservation des données (RGPD) — vos fiches clients contiennent des données sensibles.",
-              "Relire vos supports de communication (site, réseaux, page publique) avec la grille de reformulation ci-dessus.",
-              "Souscrire une assurance responsabilité civile professionnelle couvrant explicitement la naturopathie.",
-            ].map((t, i) => (
-              <li key={i} className="flex items-start gap-2">
-                <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                <span>{t}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
       </div>
     </AppLayout>
   );

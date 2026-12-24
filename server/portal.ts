@@ -10,6 +10,7 @@
  *     interprété par des paliers définis dans le modèle.
  */
 import crypto from "node:crypto";
+import type { Scoring } from "@shared/questionnaire";
 
 export const PORTAL_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 /** Lien demandé par la cliente depuis l'écran de connexion. */
@@ -88,26 +89,7 @@ export function adherenceStats(checkins: CheckinLike[], today: string, windowDay
 }
 
 // ── Bilans notés ─────────────────────────────────────────────────────────────
-export interface Scoring {
-  higherIsBetter: boolean;
-  /** Paliers croissants : le premier dont `upTo` ≥ score donne l'interprétation. */
-  bands: Array<{ upTo: number; label: string }>;
-}
-
-export function parseScoring(raw: string | null | undefined): Scoring | null {
-  if (!raw) return null;
-  try {
-    const v = JSON.parse(raw);
-    if (!v || !Array.isArray(v.bands)) return null;
-    const bands = v.bands
-      .filter((b: any) => typeof b?.upTo === "number" && typeof b?.label === "string" && b.label.trim())
-      .map((b: any) => ({ upTo: Math.max(0, Math.min(100, Math.round(b.upTo))), label: String(b.label).trim().slice(0, 120) }))
-      .sort((a: any, b: any) => a.upTo - b.upTo);
-    return { higherIsBetter: v.higherIsBetter !== false, bands };
-  } catch {
-    return null;
-  }
-}
+export { parseScoring, type Scoring } from "@shared/questionnaire";
 
 type QuestionLike = { id: string; type: string; reverse?: boolean };
 
