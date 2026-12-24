@@ -8,7 +8,7 @@
  * Ce module est la couche d'orchestration côté routes.
  */
 
-import { storage } from "../../storage";
+import { storage, serialiserParUser } from "../../storage";
 import {
   computeInvoiceTotals, computeItemTotal, buildPractitionerSnapshot,
   type InvoiceItemDraft,
@@ -16,7 +16,7 @@ import {
 import { provisionalNumber, clientKind } from "../../einvoicing/document";
 import { sirenFrom, siretFrom, normalizeVatNumber } from "../../einvoicing/identifiers";
 import { appointmentInvoiceAmounts, creditedByInvoice, isAwaiting, isInvoice } from "@shared/invoice-amounts";
-import type { Client, Invoice } from "@shared/schema-active";
+import type { Appointment, Client, Invoice } from "@shared/schema-active";
 
 /** Cumul des avoirs émis sur une facture. */
 export async function creditedCentsOf(inv: Pick<Invoice, "id" | "docType">): Promise<number> {
@@ -69,6 +69,44 @@ export function clientBillingFields(c: Client): Record<string, any> {
   };
 }
 
+/**
+ * Règlement à porter sur la facture d'une séance. Réglée en entier : le reçu couvre le total, ou le prix
+ * de la séance à l'arrondi de TVA près. L'émission marquera alors la facture payée.
+ */
+function appointmentPayment(appt: Appointment, amounts: { priceCents: number; prepaidCents: number }, totalCents: number, now: number) {
+  const { priceCents, prepaidCents: received } = amounts;
+  const settled = received > 0 && totalCents > 0
+    && (received >= totalCents || (received >= priceCents && Math.abs(totalCents - priceCents) <= 1));
+  if (!settled) return { prepaidCents: received || null, paidAt: null, paymentMethod: null };
+  // Un acompte en ligne complété au cabinet n'est pas un règlement par carte du jour de la réservation.
+  const paidOnline = !!appt.stripeSessionId && (appt.depositAmountCents || received) >= received;
+  return {
+    prepaidCents: totalCents,
+    paidAt: Math.min(now, (paidOnline ? appt.createdAt : appt.startAt) ?? now),
+    paymentMethod: paidOnline ? "card" : null,
+  };
+}
+
+/**
+ * Règlement saisi, corrigé ou retiré dans l'agenda : la facture encore en brouillon le suit, sinon elle
+ * réclamerait à la cliente ce qu'elle a déjà payé. Rend le brouillon mis à jour, ou rien s'il n'a pas changé.
+ */
+export function syncDraftPayment(appt: Appointment): Promise<Invoice | undefined> {
+  return serialiserParUser(appt.userId, async () => {
+    const inv = await storage.getInvoiceByAppointment(appt.userId, appt.id);
+    if (inv?.status !== "draft") return undefined;
+    const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
+    const payment = appointmentPayment(appt, appointmentInvoiceAmounts(appt, cat?.priceCents), inv.totalCents, Date.now());
+    if ((payment.prepaidCents || 0) === Math.min(inv.prepaidCents || 0, inv.totalCents)) return undefined;
+    // Date et mode déjà choisis : gardés, sauf quand le règlement qu'ils décrivaient est réduit ou retiré.
+    if (payment.paidAt || !inv.prepaidCents) {
+      payment.paidAt = inv.paidAt ?? payment.paidAt;
+      payment.paymentMethod = inv.paymentMethod ?? payment.paymentMethod;
+    }
+    return storage.updateInvoice(inv.id, payment);
+  });
+}
+
 export async function createInvoiceFromAppointment(
   userId: number,
   appt: any,
@@ -87,7 +125,8 @@ export async function createInvoiceFromAppointment(
   }
 
   const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-  const { priceCents, prepaidCents } = appointmentInvoiceAmounts(appt, cat?.priceCents);
+  const amounts = appointmentInvoiceAmounts(appt, cat?.priceCents);
+  const { priceCents } = amounts;
   const vatEnabled = !!user.billingVatEnabled;
   const vatRate = user.billingVatRate ?? 2000;
   // Le tarif affiché et encaissé est TTC, une ligne de facture est HT. À 10 % et 5,5 %, le total
@@ -96,11 +135,9 @@ export async function createInvoiceFromAppointment(
   const items: InvoiceItemDraft[] = [{ description: cat?.name || "Consultation", quantity: 1, unitPriceCents }];
   const totals = computeInvoiceTotals(items, vatEnabled, vatRate);
   const now = Date.now();
-  const settled = priceCents > 0 && prepaidCents >= priceCents;
-  const paidOnline = !!appt.stripeSessionId;
 
   // Brouillon : numéro provisoire, le numéro légal est attribué à l'émission.
-  const inv = await storage.createInvoice({
+  return storage.createInvoiceWithItems({
     userId,
     status: "draft",
     docType: "invoice",
@@ -118,26 +155,18 @@ export async function createInvoiceFromAppointment(
     totalCents: totals.totalCents,
     vatRate,
     vatEnabled,
-    prepaidCents: settled ? totals.totalCents : prepaidCents || null,
-    // Séance déjà réglée : le règlement est prêt, et l'émission marquera la facture payée.
-    paymentMethod: settled && paidOnline ? "card" : null,
-    paidAt: settled ? Math.min(now, (paidOnline ? appt.createdAt : appt.startAt) ?? now) : null,
+    ...appointmentPayment(appt, amounts, totals.totalCents, now),
     sentAt: null,
     notes: null,
     practitionerSnapshot: JSON.stringify(buildPractitionerSnapshot(user)),
     createdAt: now,
     updatedAt: now,
-  } as any);
-
-  await storage.replaceInvoiceItems(inv.id, items.map((it, i) => ({
-    invoiceId: inv.id,
+  } as any, items.map((it, i) => ({
     position: i,
     description: it.description,
     quantity: it.quantity,
     unitPriceCents: it.unitPriceCents,
     totalCents: computeItemTotal(it.quantity, it.unitPriceCents),
     kind: "service",
-  })) as any);
-
-  return inv;
+  })));
 }

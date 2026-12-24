@@ -540,6 +540,7 @@ export interface IStorage {
   getInvoice(id: number): Promise<Invoice | undefined>;
   getInvoiceItems(invoiceId: number): Promise<InvoiceItem[]>;
   createInvoice(data: InsertInvoice & { createdAt: number; updatedAt: number }): Promise<Invoice>;
+  createInvoiceWithItems(data: InsertInvoice & { createdAt: number; updatedAt: number }, items: Omit<InsertInvoiceItem, "invoiceId">[]): Promise<Invoice>;
   updateInvoice(id: number, patch: Partial<Invoice>): Promise<Invoice | undefined>;
   deleteInvoice(id: number): Promise<void>;
   replaceInvoiceItems(invoiceId: number, items: InsertInvoiceItem[]): Promise<InvoiceItem[]>;
@@ -1633,6 +1634,27 @@ export class DatabaseStorage implements IStorage {
 
   async createInvoice(data: InsertInvoice & { createdAt: number; updatedAt: number }): Promise<Invoice> {
     return dbInsertReturning<Invoice>(invoices, data);
+  }
+
+  /** Facture et lignes d'un bloc : une coupure entre les deux laissait un brouillon chiffré et sans ligne. */
+  async createInvoiceWithItems(
+    data: InsertInvoice & { createdAt: number; updatedAt: number }, items: Omit<InsertInvoiceItem, "invoiceId">[],
+  ): Promise<Invoice> {
+    const rows = (invoiceId: number) => items.map((it) => ({ ...it, invoiceId }));
+    if (DB_DRIVER !== "mysql") {
+      // better-sqlite3 refuse une transaction asynchrone.
+      return db.transaction((tx: any) => {
+        const inv: Invoice = tx.insert(invoices).values(data).returning().get();
+        if (items.length) tx.insert(invoiceItems).values(rows(inv.id)).run();
+        return inv;
+      });
+    }
+    const id: number = await db.transaction(async (tx: any) => {
+      const [{ insertId }] = await tx.insert(invoices).values(data);
+      if (items.length) await tx.insert(invoiceItems).values(rows(insertId));
+      return insertId;
+    });
+    return (await this.getInvoice(id))!;
   }
 
   async updateInvoice(id: number, patch: Partial<Invoice>): Promise<Invoice | undefined> {

@@ -146,6 +146,21 @@ test("facture automatique : créée une fois, et jamais sur un compte gratuit", 
   assert.equal(await storage.getInvoiceByAppointment(b.userId, b.id), undefined);
 });
 
+test("règlement saisi après « Terminer » : le brouillon le reçoit, et un échec n'empêche pas d'enregistrer", async (t) => {
+  await storage.updateUser(userId, { autoInvoiceOnCompleted: true, plan: "active" } as any);
+  const cat = await storage.createCategory({ userId, name: "Bilan", durationMinutes: 60, priceCents: 6000, color: "#186749" } as any);
+  const a = await creer({ categoryId: cat.id });
+  assert.equal((await api("PATCH", `/api/appointments/${a.id}`, { status: "completed" })).data.autoInvoice, "created");
+  await api("PATCH", `/api/appointments/${a.id}`, { paymentStatus: "paid", paymentAmountCents: 6000 });
+  const inv = (await storage.getInvoiceByAppointment(userId, a.id))!;
+  assert.deepEqual([inv.totalCents, inv.prepaidCents, !!inv.paidAt], [6000, 6000, true], "la facture émise réclamait encore 60 €");
+
+  t.mock.method(console, "error", () => undefined);
+  t.mock.method(storage, "getInvoiceByAppointment", async () => { throw new Error("base coupée"); });
+  const { status, data } = await api("PATCH", `/api/appointments/${a.id}`, { paymentStatus: "unpaid", paymentAmountCents: 0 });
+  assert.deepEqual([status, data.paymentStatus], [200, "unpaid"]);
+});
+
 test("une facture annulée n'empêche pas de refacturer la séance", async () => {
   const a = await creer();
   const inv = await storage.createInvoice({

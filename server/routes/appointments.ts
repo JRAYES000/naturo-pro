@@ -18,7 +18,7 @@ import { hasFullAccess } from "@shared/plan-access";
 import { occurrenceStarts } from "@shared/recurrence";
 import { syncApptAndSave, syncApptToGoogle, RAPPELS_A_ZERO } from "./helpers/google-sync";
 import { ficheConcordante } from "./helpers/booking";
-import { createInvoiceFromAppointment } from "./helpers/invoices";
+import { createInvoiceFromAppointment, syncDraftPayment } from "./helpers/invoices";
 import { notifyClientOfChange } from "./helpers/appointment-notice";
 import { formatRdvDate } from "../email";
 import { appointmentIcs, sendBookingConfirmationEmail, sendBookingRefusedEmail } from "./helpers/email-sending";
@@ -259,6 +259,9 @@ export function registerAppointmentRoutes(app: Express): void {
     const { avant, apres } = resultat;
     if (!avant || !apres) return res.status(404).json({ message: "Introuvable" });
     if (saisie.clientId !== undefined && saisie.clientId !== avant.clientId) await storage.setNoteClient(id, saisie.clientId);
+    if ((["paymentStatus", "paymentAmountCents", "depositAmountCents"] as const).some((k) => apres[k] !== avant[k])) {
+      await syncDraftPayment(apres).catch((e) => console.error("[facture] règlement du rendez-vous :", errorSummary(e)));
+    }
     const user = await storage.getUserById(req.userId!);
     const acceptation = avant.status === "pending" && apres.status === "confirmed" ? await apresAcceptation(user, apres) : undefined;
     const updated = acceptation?.appt ?? await syncApptAndSave("update", apres);
