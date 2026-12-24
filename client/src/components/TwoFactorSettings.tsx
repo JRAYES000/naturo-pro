@@ -8,11 +8,14 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { ShieldCheck, ShieldOff, KeyRound, Copy, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { QrCodeImage } from "@/components/QrCode";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useCopy } from "@/hooks/use-copy";
+import { Field } from "@/components/Field";
+import { LoadError } from "@/components/LoadError";
+import { formatDateCabinet } from "@/lib/format";
 
 interface TwoFactorState { enabled: boolean; enabledAt: number | null; backupCodesLeft: number }
 
@@ -27,7 +30,7 @@ function CodeInput({ value, onChange, testid }: { value: string; onChange: (v: s
 }
 
 function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
-  const { toast } = useToast();
+  const copy = useCopy();
   const text = `Naturo Pro — codes de secours (double authentification)\nChaque code ne sert qu'une fois.\n\n${codes.join("\n")}\n`;
   return (
     <div className="space-y-3" data-testid="block-backup-codes">
@@ -39,9 +42,7 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
         {codes.map((c) => <li key={c}>{c}</li>)}
       </ul>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={async () => {
-          try { await navigator.clipboard.writeText(text); toast({ title: "Codes copiés" }); } catch { toast({ title: "Copie impossible", variant: "destructive" }); }
-        }}>
+        <Button variant="outline" size="sm" onClick={() => copy(text, "Codes copiés")}>
           <Copy /> Copier
         </Button>
         <Button variant="outline" size="sm" onClick={() => {
@@ -60,11 +61,11 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
 
 export function TwoFactorSettings() {
   const { toast } = useToast();
-  const { data: state } = useQuery<TwoFactorState>({ queryKey: ["/api/auth/2fa"] });
+  const { data: state, error: loadError, refetch } = useQuery<TwoFactorState>({ queryKey: ["/api/auth/2fa"] });
   const [setup, setSetup] = useState<{ secret: string; otpauthUri: string } | null>(null);
   const [code, setCode] = useState("");
   const [backupCodes, setBackupCodes] = useState<string[] | null>(null);
-  const [mode, setMode] = useState<"idle" | "disable" | "regenerate">("idle");
+  const [mode, setMode] = useState<"idle" | "setup" | "disable" | "regenerate">("idle");
   const [password, setPassword] = useState("");
   const [factor, setFactor] = useState("");
 
@@ -72,11 +73,12 @@ export function TwoFactorSettings() {
     queryClient.invalidateQueries({ queryKey: ["/api/auth/2fa"] });
     queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
   };
-  const fail = (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" });
+  const fail = (e: any) => toast({ title: "Demande refusée", description: e.message, variant: "destructive" });
+  const reset = () => { setMode("idle"); setFactor(""); setPassword(""); };
 
   const setupMut = useMutation({
-    mutationFn: async () => (await apiRequest("POST", "/api/auth/2fa/setup", {})).json(),
-    onSuccess: (d) => { setSetup(d); setCode(""); },
+    mutationFn: async () => (await apiRequest("POST", "/api/auth/2fa/setup", { password })).json(),
+    onSuccess: (d) => { reset(); setSetup(d); setCode(""); },
     onError: fail,
   });
   const enableMut = useMutation({
@@ -89,23 +91,24 @@ export function TwoFactorSettings() {
   });
   const regenMut = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/auth/2fa/backup-codes", { code: factor })).json(),
-    onSuccess: (d) => { setMode("idle"); setFactor(""); setBackupCodes(d.backupCodes); refresh(); },
+    onSuccess: (d) => { reset(); setBackupCodes(d.backupCodes); refresh(); },
     onError: fail,
   });
   const disableMut = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/auth/2fa/disable", { password, code: factor })).json(),
     onSuccess: () => {
-      setMode("idle"); setPassword(""); setFactor(""); refresh();
+      reset(); refresh();
       toast({ title: "Double authentification désactivée", variant: "success" });
     },
     onError: fail,
   });
 
+  if (loadError) return <LoadError what="la double authentification" error={loadError} onRetry={refetch} />;
   return (
     <div className="card-naturo space-y-4" data-testid="section-two-factor">
       <div className="flex items-center gap-2">
-        <ShieldCheck className="h-5 w-5 text-heading" />
-        <h2 className="font-bold">Double authentification</h2>
+        <ShieldCheck className="h-5 w-5 text-heading" aria-hidden="true" />
+        <h3 className="text-lg">Double authentification</h3>
       </div>
 
       {backupCodes ? (
@@ -113,8 +116,8 @@ export function TwoFactorSettings() {
       ) : state?.enabled ? (
         <div className="space-y-3">
           <p className="text-sm" data-testid="text-2fa-enabled">
-            <strong className="text-emerald-700">Activée</strong>
-            {state.enabledAt ? ` depuis le ${new Date(state.enabledAt).toLocaleDateString("fr-FR")}` : ""}. À chaque
+            <strong className="text-emerald-700 dark:text-emerald-300">Activée</strong>
+            {state.enabledAt ? ` depuis le ${formatDateCabinet(state.enabledAt)}` : ""}. À chaque
             connexion, un code de votre application d'authentification vous est demandé.{" "}
             {state.backupCodesLeft} code{state.backupCodesLeft > 1 ? "s" : ""} de secours restant{state.backupCodesLeft > 1 ? "s" : ""}.
           </p>
@@ -128,17 +131,15 @@ export function TwoFactorSettings() {
               </Button>
             </div>
           ) : (
-            <div className="space-y-3 rounded-md border p-3">
+            <div className="max-w-md space-y-3 border-t pt-4">
               {mode === "disable" && (
-                <div>
-                  <Label htmlFor="twofa-password">Mot de passe</Label>
-                  <Input id="twofa-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="input-2fa-password" />
-                </div>
+                <Field label="Mot de passe">
+                  <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="input-2fa-password" />
+                </Field>
               )}
-              <div>
-                <Label htmlFor="twofa-factor">Code de l'application (ou code de secours)</Label>
-                <Input id="twofa-factor" value={factor} onChange={(e) => setFactor(e.target.value)} autoComplete="one-time-code" placeholder="123456" className="w-48" data-testid="input-2fa-factor" />
-              </div>
+              <Field label="Code de l'application (ou code de secours)">
+                <Input value={factor} onChange={(e) => setFactor(e.target.value)} autoComplete="one-time-code" placeholder="123456" className="max-w-48" data-testid="input-2fa-factor" />
+              </Field>
               <div className="flex gap-2">
                 <Button size="sm"
                   variant={mode === "disable" ? "destructive" : "default"}
@@ -147,7 +148,7 @@ export function TwoFactorSettings() {
                   data-testid="button-2fa-confirm">
                   {mode === "disable" ? "Désactiver" : "Générer de nouveaux codes"}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => { setMode("idle"); setFactor(""); setPassword(""); }}>Annuler</Button>
+                <Button size="sm" variant="ghost" onClick={reset}>Annuler</Button>
               </div>
             </div>
           )}
@@ -178,13 +179,25 @@ export function TwoFactorSettings() {
         </div>
       ) : (
         <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">
+          <p className="max-w-[75ch] text-sm text-muted-foreground">
             Protégez l'accès aux dossiers de vos clientes : en plus du mot de passe, un code à 6 chiffres généré par
             une application sur votre téléphone vous sera demandé à chaque connexion.
           </p>
-          <Button size="sm" onClick={() => setupMut.mutate()} disabled={setupMut.isPending || !state} data-testid="button-2fa-setup">
-            <ShieldCheck /> Activer la double authentification
-          </Button>
+          {mode === "setup" ? (
+            <form className="max-w-md space-y-3 border-t pt-4" onSubmit={(e) => { e.preventDefault(); setupMut.mutate(); }}>
+              <Field label="Votre mot de passe" help="Demandé pour que vous seule puissiez changer cette protection.">
+                <Input type="password" autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} data-testid="input-2fa-setup-password" />
+              </Field>
+              <div className="flex gap-2">
+                <Button type="submit" size="sm" disabled={!password || setupMut.isPending} data-testid="button-2fa-setup-confirm">Continuer</Button>
+                <Button type="button" size="sm" variant="ghost" onClick={reset}>Annuler</Button>
+              </div>
+            </form>
+          ) : (
+            <Button variant="outline" size="sm" onClick={() => setMode("setup")} disabled={!state} data-testid="button-2fa-setup">
+              <ShieldCheck /> Activer la double authentification
+            </Button>
+          )}
         </div>
       )}
     </div>
