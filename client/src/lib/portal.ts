@@ -28,6 +28,22 @@ export function clientDocumentStatus(
   return { label: "À régler", className: AMBER };
 }
 
+/**
+ * Programme pas encore commencé, ou terminé : le jour à annoncer à la cliente. Rien entre deux étapes,
+ * ni sans date. Une étape sans durée n'a pas de fin : le programme non plus.
+ */
+export function programmeTiming(
+  stages: Array<{ start: string | null; end: string | null }>,
+  today: string,
+): { state: "before" | "after"; day: string } | null {
+  const starts = stages.flatMap((s) => s.start ?? []).sort();
+  if (!starts.length) return null;
+  if (today < starts[0]) return { state: "before", day: starts[0] };
+  const ends = stages.flatMap((s) => s.end ?? []).sort();
+  const last = ends[ends.length - 1];
+  return ends.length === stages.length && today > last ? { state: "after", day: last } : null;
+}
+
 export type PortalFailure = "expired" | "missing" | "failed";
 
 /** Pourquoi une page de l'espace ne s'affiche pas : la suite à proposer n'est pas la même. */

@@ -43,7 +43,9 @@ export function PortalFailure({ error, onRetry, kind, slug }: PortalFailureProps
     <>
       {header}
       <PublicMessage icon={Link2Off} title={kind === "lien" ? "Votre lien a expiré" : "Votre session a expiré"} testid="portal-expired"
-        action={target && <Button asChild size="lg"><Link href={`/espace/connexion/${target}`} data-testid="link-portal-new-link">Recevoir un nouveau lien</Link></Button>}>
+        action={target
+          ? <Button asChild size="lg"><Link href={`/espace/connexion/${target}`} data-testid="link-portal-new-link">Recevoir un nouveau lien</Link></Button>
+          : <Button asChild size="lg" variant="outline"><Link href="/">Revenir à l'accueil</Link></Button>}>
         <p>{kind === "lien" ? "Un lien de connexion ne sert qu'une fois, pour protéger vos données." : "Pour protéger vos données, l'accès se referme au bout d'un moment."}</p>
         {target
           ? <p>Demandez-en un nouveau : il arrive par e-mail en quelques instants.</p>
