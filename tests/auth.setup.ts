@@ -13,7 +13,7 @@ import { FICHIER_SESSION } from "./session";
 setup("authentifier la praticienne de démonstration", async ({ page }) => {
   await page.goto("/#/login");
   await page.getByPlaceholder("vous@exemple.fr").fill("marie@demo.fr");
-  await page.getByPlaceholder("••••••••").fill("demo1234");
+  await page.getByTestId("input-password").fill("demo1234");
   await page.getByRole("button", { name: /Se connecter/i }).click();
   // La salutation du Dashboard est contextuelle (Bonjour / Bon après-midi / Bonsoir
   // selon l'heure) depuis le commit e8d3a5d. On accepte les trois variantes.

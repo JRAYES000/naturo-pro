@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { useForm } from "react-hook-form";
@@ -14,6 +14,7 @@ import { Logo } from "@/components/Logo";
 import { useAuth } from "@/lib/auth";
 import { TRIAL_DAYS } from "@shared/plan-access";
 import { MIN_PASSWORD_LENGTH } from "@shared/account";
+import { REGISTER_TITLE } from "@shared/page-titles";
 
 const schema = z.object({
   name: z.string().trim().min(2, "Indiquez votre nom"),
@@ -44,6 +45,8 @@ export default function Register() {
     resolver: zodResolver(schema),
     defaultValues: { name: "", email: "", password: "" },
   });
+
+  useEffect(() => { document.title = REGISTER_TITLE; }, []);
 
   async function onSubmit(values: z.infer<typeof schema>) {
     setLoading(true);
@@ -104,7 +107,7 @@ export default function Register() {
                 </FormItem>
               )} />
               {form.formState.errors.root && (
-                <p role="alert" className="text-sm text-destructive" data-testid="text-form-error">{form.formState.errors.root.message}</p>
+                <p role="alert" className="text-sm font-medium text-destructive" data-testid="text-form-error">{form.formState.errors.root.message}</p>
               )}
               <Button type="submit" disabled={loading} size="lg" className="w-full" data-testid="button-submit-register">
                 {loading ? "Création…" : "Créer mon compte"}

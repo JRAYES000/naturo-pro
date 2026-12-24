@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -22,6 +22,8 @@ export default function ForgotPassword() {
     defaultValues: { email: "" },
   });
 
+  useEffect(() => { document.title = "Mot de passe oublié · Naturo Pro"; }, []);
+
   async function onSubmit(values: z.infer<typeof schema>) {
     setLoading(true);
     try {
@@ -40,8 +42,8 @@ export default function ForgotPassword() {
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <Link href="/" className="inline-block mb-6"><Logo /></Link>
-          <h1 className="mb-2 text-3xl">Mot de passe oublié</h1>
-          <p className="text-muted-foreground">Indiquez votre adresse : nous vous enverrons un lien.</p>
+          <h1 className="mb-2 text-3xl">{submitted ? "Consultez vos e-mails" : "Mot de passe oublié"}</h1>
+          {!submitted && <p className="text-muted-foreground">Indiquez votre adresse : nous vous enverrons un lien.</p>}
         </div>
         <div className="card-naturo">
           {submitted ? (
@@ -65,8 +67,8 @@ export default function ForgotPassword() {
                   </FormItem>
                 )} />
                 {form.formState.errors.root && (
-                <p role="alert" className="text-sm text-destructive" data-testid="text-form-error">{form.formState.errors.root.message}</p>
-              )}
+                  <p role="alert" className="text-sm font-medium text-destructive" data-testid="text-form-error">{form.formState.errors.root.message}</p>
+                )}
                 <Button
                   type="submit"
                   disabled={loading}

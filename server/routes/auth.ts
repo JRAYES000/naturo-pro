@@ -279,7 +279,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
   });
 
   const resetSchema = z.object({
-    token: z.string().min(16),
+    token: z.string().min(16, "Ce lien est incomplet. Demandez-en un nouveau."),
     password: newPassword,
   });
   app.post("/api/auth/reset-password", authLimiter, async (req, res) => {
@@ -348,7 +348,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     if (!parsed.success) return res.status(400).json({ message: "Adresse e-mail et mot de passe requis" });
     const user = await storage.getUserByEmail(parsed.data.email);
     if (!checkPassword(parsed.data.password, user) || !user) {
-      return res.status(401).json({ message: "Identifiants incorrects" });
+      return res.status(401).json({ message: "Adresse e-mail ou mot de passe incorrect. Vérifiez les deux, ou choisissez un nouveau mot de passe." });
     }
     // Lot 2c — compte protégé par la double authentification : aucune session avant
     // le second facteur. Le défi signé (10 min) s'échange sur /api/auth/2fa/verify.
