@@ -27,7 +27,7 @@ import { PaidAction } from "./PaidAction";
 const LINK = "relative inline-block font-semibold text-primary underline-offset-2 hover:underline [overflow-wrap:anywhere] after:absolute after:inset-x-0 after:-bottom-4 after:-top-2";
 
 /** Au téléphone : deux boutons par ligne, un bouton seul prend la sienne. */
-const ACTIONS = "flex flex-wrap gap-2 max-sm:[&>*]:grow max-sm:[&>*]:basis-[calc(50%-0.25rem)] max-sm:[&>*]:px-2";
+const ACTIONS = "flex flex-wrap gap-2 max-sm:[&>*]:grow max-sm:[&>*]:basis-[calc(50%-0.25rem)] max-sm:[&>*]:px-2 sm:[&>*]:px-3";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (

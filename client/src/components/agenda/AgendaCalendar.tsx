@@ -115,7 +115,7 @@ export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate,
           return (
             <button type="button" className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
               <span className="w-14 shrink-0 text-sm font-bold tabular-nums text-foreground">{isAllDay(appt) ? "Journée" : formatHeureCabinet(appt.startAt)}</span>
-              <span className="h-3 w-3 shrink-0 rounded-full ring-1 ring-foreground/25" style={{ backgroundColor: look.fond, border: look.bord }} aria-hidden="true" />
+              <span className={`h-3 w-3 shrink-0 rounded-full ${look.bord ? "" : "ring-1 ring-foreground/25"}`} style={{ backgroundColor: look.fond, border: look.bord }} aria-hidden="true" />
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <span className="block text-sm font-semibold text-foreground">{nomRdv(appt)}</span>
                 {(cat || note) && <span className="block text-xs text-muted-foreground">{[note, cat].filter(Boolean).join(" · ")}</span>}
@@ -139,7 +139,7 @@ export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate,
               <span className="flex items-center gap-0.5" aria-hidden="true">
                 {ofDay.slice(0, 3).map((e) => {
                   const look = apparenceRdv(e.appt, cats);
-                  return <span key={e.id} className="h-2 w-2 rounded-full ring-1 ring-foreground/25" style={{ backgroundColor: look.fond, border: look.bord }} />;
+                  return <span key={e.id} className={`h-2 w-2 rounded-full ${look.bord ? "" : "ring-1 ring-foreground/25"}`} style={{ backgroundColor: look.fond, border: look.bord }} />;
                 })}
               </span>
               {ofDay.length > 3 && <span className="text-xs text-muted-foreground" aria-hidden="true">+{ofDay.length - 3}</span>}

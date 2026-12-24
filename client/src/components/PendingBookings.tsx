@@ -100,6 +100,7 @@ export function useBookingDecision(onDone?: () => void) {
 
 /** « Expire dans 14 min », « Expire demain à 14:00 ». Ambre sous 6 h : au-delà, la cliente reçoit un refus. */
 export function PendingExpiry({ appt, className = "" }: { appt: Appointment; className?: string }) {
+  if (!appt.createdAt) return null; // la liste de l'agenda ne l'envoie pas : l'échéance arrive avec la fiche
   const at = pendingExpiresAt(appt), now = Date.now();
   return (
     <span
