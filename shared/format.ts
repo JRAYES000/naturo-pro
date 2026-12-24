@@ -33,9 +33,9 @@ export function formatDateCourteCabinet(d: Instant, tz = CABINET_TZ): string {
   return premierDuMois(new Date(d).toLocaleDateString("fr-FR", { timeZone: tz, day: "numeric", month: "short", year: "numeric" }));
 }
 
-/** « lundi 3 août 2026 à 09:00 » */
+/** « lundi 3 août 2026 à 09:00 », sans coupure entre « à » et l'heure */
 export function formatDateHeureCabinet(d: Instant, tz = CABINET_TZ): string {
-  return `${formatJourCabinet(d, tz)} à ${formatHeureCabinet(d, tz)}`;
+  return `${formatJourCabinet(d, tz)} à${NBSP}${formatHeureCabinet(d, tz)}`;
 }
 
 /** « 45 min », « 1 h », « 1 h 30 » */

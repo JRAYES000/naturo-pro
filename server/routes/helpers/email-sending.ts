@@ -63,7 +63,7 @@ export async function sendToPractitioner(
 export function appointmentIcs(
   user: any, appt: any, cat: any, opts: { cancelled?: boolean; attendeeName?: string; attendeeEmail?: string; manageUrl?: string } = {},
 ): string {
-  const practitioner = user?.name || user?.email || "Votre praticienne";
+  const practitioner = user?.name || user?.email || "Votre naturopathe";
   const place = appointmentPlace(appt.location || cat?.location, user ?? {});
   const meet: string = appt.googleMeetLink || "";
   return buildIcsForAppointment({

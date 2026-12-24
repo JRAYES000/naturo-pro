@@ -238,7 +238,7 @@ test("créneau pris pendant le paiement : une seule alerte, même après trois p
     assert.equal((await creerRdvDepuisSessionPayee(await user(), s)).statut, attendu);
   }
   assert.deepEqual(mails.map((m) => m.to.split("@")[0].replace(/\d+/, "n")).sort(), ["parcours-n", "tard"]);
-  assert.match(mails.find((m) => m.to.startsWith("parcours-"))!.html, /18,00/);
+  assert.match(mails.find((m) => m.to.startsWith("parcours-"))!.html, /Montant : 18\s€/);
   assert.equal((await storage.listAllAppointments(userId)).length, 1);
   assert.doesNotMatch(mails.map((m) => m.html).join(" "), /vous sera rembours/);
 });

@@ -218,7 +218,7 @@ export default function BookingManage() {
           icon={CalendarX} title="Ce lien n'est plus valable" testid="manage-page-error"
           action={<DirectoryButton testid="button-go-home" />}
         >
-          <p>Vérifiez que l'adresse est complète, ou ouvrez le dernier e-mail reçu de votre praticienne.</p>
+          <p>Vérifiez que l'adresse est complète, ou ouvrez le dernier e-mail reçu de votre naturopathe.</p>
         </PublicMessage>
       );
     }
@@ -234,7 +234,7 @@ export default function BookingManage() {
 
   const { appointment: appt, canCancel, canReschedule, cancelNoticeHours } = data;
   const theme = brandThemeVars(appt.primaryColor, appt.accentColor);
-  const practitioner = appt.practitionerName || "Votre praticienne";
+  const practitioner = appt.practitionerName || "Votre naturopathe";
   const page = appt.practitionerSlug ? `/p/${appt.practitionerSlug}` : null;
   const date = formatDateHeureCabinet(appt.startAt);
   const deposit = appt.payment.paidCents;

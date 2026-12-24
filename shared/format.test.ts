@@ -13,12 +13,12 @@ test("durées et prix s'écrivent d'une seule façon", () => {
 });
 
 test("l'heure est celle du cabinet, en hiver comme en été", () => {
-  assert.equal(formatDateHeureCabinet(Date.UTC(2026, 11, 28, 8, 0)), "lundi 28 décembre 2026 à 09:00");
-  assert.equal(formatDateHeureCabinet(Date.UTC(2026, 6, 6, 7, 0)), "lundi 6 juillet 2026 à 09:00");
+  assert.equal(formatDateHeureCabinet(Date.UTC(2026, 11, 28, 8, 0)), "lundi 28 décembre 2026 à 09:00");
+  assert.equal(formatDateHeureCabinet(Date.UTC(2026, 6, 6, 7, 0)), "lundi 6 juillet 2026 à 09:00");
 });
 
 test("le premier du mois s'écrit « 1er », les autres jours ne changent pas", () => {
-  assert.equal(formatDateHeureCabinet(Date.UTC(2027, 0, 1, 8, 0)), "vendredi 1er janvier 2027 à 09:00");
+  assert.equal(formatDateHeureCabinet(Date.UTC(2027, 0, 1, 8, 0)), "vendredi 1er janvier 2027 à 09:00");
   assert.equal(formatDateCabinet(Date.UTC(2027, 0, 1, 12)), "1er janvier 2027");
   assert.equal(formatDateCabinet(Date.UTC(2027, 0, 11, 12)), "11 janvier 2027");
   assert.equal(formatDateCourteCabinet(Date.UTC(2027, 1, 1, 12)), "1er févr. 2027");

@@ -47,7 +47,7 @@ export default function PortalLogin() {
     return (
       <PublicMessage icon={UserX} title="Adresse introuvable" testid="portal-unknown"
         action={<Button asChild size="lg" variant="outline"><Link href="/">Revenir à l'accueil</Link></Button>}>
-        <p>Cette adresse ne correspond à aucune praticienne. Vérifiez le lien, ou demandez-le à votre praticienne.</p>
+        <p>Cette adresse ne correspond à aucun cabinet. Vérifiez le lien, ou demandez-le à votre naturopathe.</p>
       </PublicMessage>
     );
   }
@@ -78,7 +78,7 @@ export default function PortalLogin() {
               </div>
             ) : (
               <form onSubmit={submit} className="space-y-4">
-                <Field label="Votre adresse e-mail" help="Celle que vous avez donnée à votre praticienne." error={error}>
+                <Field label="Votre adresse e-mail" help="Celle que vous avez donnée à votre naturopathe." error={error}>
                   <Input id="portal-email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}
                     placeholder="vous@exemple.fr" data-testid="input-portal-email" />
                 </Field>

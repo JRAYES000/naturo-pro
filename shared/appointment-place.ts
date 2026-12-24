@@ -51,5 +51,5 @@ export function clientPlaceLabel(
   practice: { address?: string | null; city?: string | null },
 ): string {
   const place = appointmentPlace(location, practice);
-  return place.kind === "visio" && !meetLink ? "En visio, votre praticienne vous enverra le lien de connexion" : place.label;
+  return place.kind === "visio" && !meetLink ? "En visio, votre naturopathe vous enverra le lien de connexion" : place.label;
 }

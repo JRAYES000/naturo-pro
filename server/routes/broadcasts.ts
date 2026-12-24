@@ -23,7 +23,7 @@ import { getClientEmailConfig, getEmailConfigForUser } from "./helpers/email-sen
 import { zodMessage } from "../zod-message";
 import type { Client, ClientBroadcast } from "@shared/schema-active";
 
-const practitionerName = (user: any) => user.emailFromName || user.name || "votre praticienne";
+const practitionerName = (user: any) => user.emailFromName || user.name || "votre naturopathe";
 
 /** Envois qui tournent dans ce processus. « sending » en base sans être ici : coupé par un redémarrage. */
 const running = new Set<number>();

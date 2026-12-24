@@ -138,7 +138,7 @@ export async function annulerRdvParCliente(user: any, apptId: number, appUrl: st
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
     const acompte = acompteEncaisse(appt);
     await sendBookingCancellationEmail(user, appt, cat, acompte
-      ? `Vous aviez versé un acompte de ${formatTarif(acompte)}. Pour savoir ce qu'il devient, contactez ${user.name || "votre praticienne"}.`
+      ? `Vous aviez versé un acompte de ${formatTarif(acompte)}. Pour savoir ce qu'il devient, contactez ${user.name || "votre naturopathe"}.`
       : undefined);
 
     await sendToPractitioner(user, renderClientCancellationEmail({

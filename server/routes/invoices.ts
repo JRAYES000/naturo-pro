@@ -711,7 +711,7 @@ export function registerInvoiceRoutes(app: Express): void {
       const email = renderInvoiceEmail({
         invoiceNumber: inv.number,
         clientFirstName: inv.clientFirstName || "",
-        practitionerName: snapshot.companyName || user.name || "votre praticienne",
+        practitionerName: snapshot.companyName || user.name || "votre naturopathe",
         totalCents: inv.totalCents,
         paidCents: (inv.prepaidCents || 0) + credited,
         settled: inv.docType === "invoice" && dueCents(inv, credited) === 0,

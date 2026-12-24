@@ -33,7 +33,7 @@ import { listRecentPaidSessions } from "../../stripe";
 import { formatRdvDate, sendEmail } from "../../email";
 import { emailShell, FOOTER_SYSTEM } from "../../email-templates/defaults";
 import { escapeHtml } from "../../html-shell";
-import { formatPrice } from "@shared/format";
+import { formatTarif } from "@shared/format";
 import { BOOKING_LIMITS } from "@shared/booking-form";
 import type { Appointment, AppointmentCategory } from "@shared/schema-active";
 import { ficheConcordante } from "./booking";
@@ -72,7 +72,7 @@ async function signalerAcompteSansRdv(user: any, session: any, statut: "creneau_
     return;
   }
   const m = session.metadata || {};
-  const montant = formatPrice(acompteDe(session));
+  const montant = formatTarif(acompteDe(session));
   const date = formatRdvDate(Number(m.startAt));
   const nom = `${couper(m.firstName, 100)} ${couper(m.lastName, 100)}`.trim() || "Une cliente";
   const prestation = couper(m.categoryName, 255);
@@ -95,7 +95,7 @@ async function signalerAcompteSansRdv(user: any, session: any, statut: "creneau_
     }, `stripe-booking session=${session.id}`);
   }
   if (m.email) {
-    const praticienne = user.name || "Votre praticienne";
+    const praticienne = user.name || "Votre naturopathe";
     const sujet = "Votre acompte est reçu, mais le rendez-vous n'est pas réservé";
     const phrases = [
       `Votre paiement de ${montant} pour le ${date} est bien arrivé, mais ce créneau n'a pas pu être réservé.`,

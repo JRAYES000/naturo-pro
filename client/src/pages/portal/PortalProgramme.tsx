@@ -73,7 +73,7 @@ export default function PortalProgramme() {
     mutationFn: () => apiRequest("POST", `/api/portal/programmes/${id}/checkins`, { adherence, energy, note: note.trim() || null }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: key });
-      toast({ title: "Relevé enregistré", description: "Votre praticienne le retrouve dans votre suivi.", variant: "success" });
+      toast({ title: "Relevé enregistré", description: "Votre naturopathe le retrouve dans votre suivi.", variant: "success" });
     },
     onError: (e: Error) => {
       toast({ title: "Relevé non enregistré", description: e.message, variant: "destructive" });
@@ -146,7 +146,7 @@ export default function PortalProgramme() {
                 ))}
               </div>
             </fieldset>
-            <Field label="Une remarque pour votre praticienne" optional>
+            <Field label="Une remarque pour votre naturopathe" optional>
               <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={1000} data-testid="input-checkin-note" />
             </Field>
             <Button size="lg" className="w-full sm:w-auto" onClick={submit} disabled={save.isPending} data-testid="button-save-checkin">
@@ -162,7 +162,7 @@ export default function PortalProgramme() {
         ) : (
           <section className="card-naturo flex items-start gap-3" role="status" data-testid="portal-checkin-paused">
             <Info className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-            <p>Votre praticienne ne reçoit pas les relevés en ce moment. Pour lui dire comment vous allez, contactez-la directement.</p>
+            <p>Votre naturopathe ne reçoit pas les relevés en ce moment. Pour lui dire comment vous allez, contactez-la directement.</p>
           </section>
         )}
 

@@ -246,7 +246,7 @@ export default function BookingFlow() {
           icon={CalendarOff} title="Page introuvable" testid="booking-page-error"
           action={<DirectoryButton testid="button-back-error" />}
         >
-          <p>Cette page de réservation n'existe pas ou n'est plus en ligne. Vérifiez le lien, ou demandez-le à votre praticienne.</p>
+          <p>Cette page de réservation n'existe pas ou n'est plus en ligne. Vérifiez le lien, ou demandez-le à votre naturopathe.</p>
         </PublicMessage>
       );
     }

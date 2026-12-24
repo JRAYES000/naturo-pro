@@ -117,7 +117,7 @@ export function registerPortalRoutes(app: Express): void {
   // ── Connexion ──────────────────────────────────────────────────────────────
   app.get("/api/public/portal/practitioner/:slug", async (req, res) => {
     const u = await storage.getUserBySlug(req.params.slug.toLowerCase());
-    if (!u) return res.status(404).json({ message: "Cette adresse ne correspond à aucune praticienne." });
+    if (!u) return res.status(404).json({ message: "Cette adresse ne correspond à aucun cabinet." });
     res.json({ name: u.name, slug: u.slug, photoUrl: u.photoUrl ?? null, hasPublicPage: !!u.publicPageEnabled });
   });
 
@@ -266,7 +266,7 @@ export function registerPortalRoutes(app: Express): void {
     const parsed = checkinSchema.safeParse(req.body ?? {});
     if (!parsed.success) return res.status(400).json({ message: "Relevé invalide" });
     if (!hasFullAccess(await storage.getUserById(p.userId))) {
-      return res.status(409).json({ message: "Votre praticienne ne reçoit pas les relevés en ce moment. Contactez-la directement." });
+      return res.status(409).json({ message: "Votre naturopathe ne reçoit pas les relevés en ce moment. Contactez-la directement." });
     }
     const today = zonedDateKey(Date.now());
     const day = parsed.data.day ?? today;

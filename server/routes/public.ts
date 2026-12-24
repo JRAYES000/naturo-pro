@@ -194,7 +194,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     const u = userId && sessionId ? await storage.getUserById(userId) : undefined;
     if (!u || !u.stripeSecretKey) {
       return sendPage(res, 400, "error", "Lien de retour incomplet",
-        "Si vous venez de payer, votre paiement est enregistré : ne payez pas une seconde fois et contactez votre praticienne.", [bookAgain(u, true)]);
+        "Si vous venez de payer, votre paiement est enregistré : ne payez pas une seconde fois et contactez votre naturopathe.", [bookAgain(u, true)]);
     }
     const nom = escapeHtmlMin(nameOf(u));
 
@@ -261,7 +261,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     let appt = await storage.getAppointmentByConfirmToken(token);
     if (!appt) {
       return sendPage(res, 404, "error", "Ce lien n'est plus valable",
-        "Votre rendez-vous a peut-être été déplacé depuis cet e-mail. Ouvrez le message le plus récent, ou contactez votre praticienne.", [bookAgain(null)]);
+        "Votre rendez-vous a peut-être été déplacé depuis cet e-mail. Ouvrez le message le plus récent, ou contactez votre naturopathe.", [bookAgain(null)]);
     }
     const u = await storage.getUserById(appt.userId);
     const date = `<strong>${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong>`;
@@ -291,13 +291,13 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     const appt = await storage.getAppointmentByCancelToken(token);
     if (!appt) {
       return sendPage(res, 404, "error", "Ce lien n'est plus valable",
-        "Vérifiez que le lien est complet, ou contactez votre praticienne pour annuler.", [bookAgain(null)]);
+        "Vérifiez que le lien est complet, ou contactez votre naturopathe pour annuler.", [bookAgain(null)]);
     }
     const u = await storage.getUserById(appt.userId);
     const date = `<strong>${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong>`;
     if (estAnnule(appt)) {
       return sendPage(res, 200, "warning", "Ce rendez-vous est déjà annulé",
-        `Le rendez-vous du ${date} n'est plus prévu. Si c'est une erreur, contactez votre praticienne.`, [bookAgain(u)]);
+        `Le rendez-vous du ${date} n'est plus prévu. Si c'est une erreur, contactez votre naturopathe.`, [bookAgain(u)]);
     }
     return sendPage(res, 200, "info", "Annuler ou déplacer votre rendez-vous",
       `Votre rendez-vous du ${date} est toujours prévu. Choisissez à l'étape suivante : l'annuler ou le déplacer.`,

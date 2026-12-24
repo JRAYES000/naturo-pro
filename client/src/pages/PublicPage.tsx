@@ -75,7 +75,7 @@ export default function PublicPage() {
         icon={CalendarOff} title="Page introuvable" testid="public-page-error"
         action={<DirectoryButton testid="link-go-home" />}
       >
-        <p>Cette page n'existe pas ou n'est plus en ligne. Vérifiez le lien, ou demandez-le à votre praticienne.</p>
+        <p>Cette page n'existe pas ou n'est plus en ligne. Vérifiez le lien, ou demandez-le à votre naturopathe.</p>
       </PublicMessage>
     ) : (
       <PublicMessage

@@ -21,7 +21,7 @@ test("une adresse saisie à la main passe telle quelle", () => {
 });
 
 test("visio sans lien : la cliente sait que le lien viendra", () => {
-  assert.equal(clientPlaceLabel("visio", null, {}), "En visio, votre praticienne vous enverra le lien de connexion");
+  assert.equal(clientPlaceLabel("visio", null, {}), "En visio, votre naturopathe vous enverra le lien de connexion");
   assert.equal(clientPlaceLabel("visio", "https://meet.example.test/x", {}), "En visio");
   assert.equal(clientPlaceLabel("cabinet", null, { city: "Lyon" }), "Au cabinet, Lyon");
 });
