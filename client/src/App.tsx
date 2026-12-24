@@ -39,6 +39,7 @@ const PRIVATE_PAGES: [path: string, Page: ComponentType][] = [
   ["/app/agenda", lazyPage(() => import("@/pages/Agenda"), "/app/agenda")],
   ["/app/clients", lazyPage(() => import("@/pages/Clients"), "/app/clients")],
   ["/app/clients/:id", lazyPage(() => import("@/pages/ClientDetail"))],
+  ["/app/notes/sans-rendez-vous/:noteId", lazyPage(() => import("@/pages/ConsultationNote"))],
   ["/app/notes/:appointmentId", lazyPage(() => import("@/pages/ConsultationNote"))],
   ["/app/categories", lazyPage(() => import("@/pages/Categories"), "/app/categories")],
   ["/app/availability", lazyPage(() => import("@/pages/Availability"), "/app/availability")],
@@ -116,6 +117,7 @@ function AppRouter() {
       <Route path="/manage/:token" component={BookingManage} />
       <Route path="/anamnese/:token" component={AnamnesePublic} />
       <Route path="/espace/connexion/:slug" component={PortalLogin} />
+      <Route path="/espace/acces/:slug/:token" component={PortalAccess} />
       <Route path="/espace/acces/:token" component={PortalAccess} />
       <Route path="/espace/programme/:id" component={PortalProgramme} />
       <Route path="/espace" component={PortalHome} />

@@ -173,6 +173,7 @@ export default function Agenda() {
       toast({ title: "Rendez-vous supprimé", variant: "success" });
       setSelectedId(null);
     },
+    onError: (e: any) => toast({ title: "Suppression impossible", description: e.message, variant: "destructive" }),
   });
 
   // Lot 5 (QC Agenda) — déplacement par glisser-déposer : PATCH du RDV, avec le
