@@ -108,9 +108,7 @@ export default function PublicPage() {
       <main>
         <section className="leaf-bg">
           <div className="mx-auto grid max-w-5xl grid-cols-1 items-center gap-8 px-4 py-10 sm:px-6 lg:grid-cols-[224px,1fr] lg:gap-12 lg:py-16">
-            {naturo.photoPending
-              ? <Skeleton className="mx-auto h-44 w-44 rounded-full sm:h-56 sm:w-56" />
-              : <PractitionerPhoto name={name} photoUrl={naturo.photoUrl} className={`mx-auto ${PHOTO}`} />}
+            <PractitionerPhoto name={name} photoUrl={naturo.photoUrl} className={`mx-auto ${PHOTO}`} />
             <div className="min-w-0">
               <h1 className="text-3xl leading-tight text-primary [overflow-wrap:anywhere] sm:text-4xl lg:text-5xl" data-testid="text-practitioner-name">{name}</h1>
               <p className="mt-1 text-lg font-semibold">{practitionerTitle(city)}</p>

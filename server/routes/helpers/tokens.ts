@@ -9,6 +9,7 @@
 import { randomBytes } from "node:crypto";
 import { hasFullAccess } from "@shared/plan-access";
 import { isAdminUser, isProtectedEmail } from "../../auth";
+import { photoLink } from "../../seo-pages";
 
 export function genToken(): string {
   return randomBytes(24).toString("hex");
@@ -64,4 +65,13 @@ export function publicUser(u: any) {
     isAdmin: isAdminUser(rest),
     isProtected: isProtectedEmail(rest.email),
   };
+}
+
+/**
+ * Compte rendu à la connexion, puis à chaque ouverture et retour sur l'onglet : l'adresse de la
+ * photo au lieu de l'image, et pas de logo. Les réglages les lisent en entier (/api/profile).
+ */
+export function sessionUser(u: any) {
+  const { billingLogoBase64: _logo, ...user } = publicUser(u)!;
+  return { ...user, photoUrl: photoLink(u) };
 }

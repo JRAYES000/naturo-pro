@@ -20,7 +20,7 @@ import {
   generateTotpSecret, verifyTotp, otpauthUri, formatSecret, generateBackupCodes, hashBackupCode,
   consumeBackupCode, verifyChallenge,
 } from "../totp";
-import { publicUser } from "./helpers/tokens";
+import { sessionUser } from "./helpers/tokens";
 import { twoFactorLimiter } from "./limiters";
 
 const PURPOSE = "totp-secrets";
@@ -189,6 +189,6 @@ export function registerTwoFactorRoutes(app: Express): void {
     await storage.updateUser(u.id, { lastLoginAt: Date.now() } as any);
     setSessionCookie(res, await createSessionFor(u.id));
     const fresh = await storage.getUserById(u.id);
-    res.json({ user: publicUser(fresh), usedBackupCode: !!r.usedBackup, backupCodesLeft: backupHashes(fresh).length });
+    res.json({ user: sessionUser(fresh), usedBackupCode: !!r.usedBackup, backupCodesLeft: backupHashes(fresh).length });
   });
 }

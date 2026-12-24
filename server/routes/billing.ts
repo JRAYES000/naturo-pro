@@ -25,7 +25,7 @@ import {
   readSubscription,
 } from "../stripe-subscription";
 import { applySubscription, openSubscriptionsOf, rewardFirstPayment } from "../subscription";
-import { publicUser } from "./helpers/tokens";
+import { sessionUser } from "./helpers/tokens";
 import { zodMessage } from "../zod-message";
 import { appUrl } from "../app-url";
 
@@ -205,7 +205,7 @@ export function registerBillingRoutes(app: Express): void {
         ? { status: user.subscriptionStatus, periodEndsAt: null, endsAt: null }
         : { status: sub.status, periodEndsAt: sub.periodEndsAt, endsAt: sub.endsAt };
     }
-    res.json({ user: publicUser(user), checkoutAvailable: cfg.configured, firstChargeAt: firstChargeAt(user), subscription });
+    res.json({ user: sessionUser(user), checkoutAvailable: cfg.configured, firstChargeAt: firstChargeAt(user), subscription });
   });
 }
 

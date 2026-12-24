@@ -18,7 +18,7 @@ import {
   MIN_PROFILES_PER_CITY, renderRegisterBody, renderHomeBody,
   renderDirectoryIndex, renderSoftwarePage, REGISTER_TITLE, renderLoginBody,
   renderCityMissing, renderCityPage, buildHomeJsonLd, buildProfileJsonLd, LOGIN_TITLE, LOGIN_DESCRIPTION, REGISTER_DESCRIPTION,
-  renderProfileBody, type SeoProfile,
+  renderProfileBody, photoLink, type SeoProfile,
 } from "./seo-pages";
 import { publicProfile } from "./routes/public";
 
@@ -469,9 +469,16 @@ describe("routes publiques en production", () => {
 
   before(async () => {
     const dir = mkdtempSync(join(tmpdir(), "naturo-static-"));
-    writeFileSync(join(dir, "index.html"), TEMPLATE);
+    writeFileSync(join(dir, "index.html"), TEMPLATE.replace("</head>", `<script type="module" src="/assets/index-a0.js"></script></head>`));
     mkdirSync(join(dir, "fonts"));
     writeFileSync(join(dir, "fonts", "nunito-400.woff2"), "police");
+    mkdirSync(join(dir, "assets"));
+    for (const [file, code] of Object.entries({
+      "index-a0.js": "", "socle-a1.js": "", "plus-tard-a2.js": "",
+      "icone-a3.js": `import{b}from"./socle-a1.js";import"./index-a0.js";`,
+      "Landing-a4.js": `import{a}from"./icone-a3.js";import"./socle-a1.js";const x=()=>import("./plus-tard-a2.js");`,
+      "Login-a5.js": "", "LoginSettings-a6.js": "", "PublicPage-a7.js": "", "BookingFlow-a8.js": "", "AppShell-a9.js": "",
+    })) writeFileSync(join(dir, "assets", file), code);
     const fiches: Record<string, SeoProfile> = {
       marie: profile({ slug: "marie", photoUrl: `data:image/png;base64,${PNG}`, bio: `Séance à 60 $& ${"x".repeat(320)}` }),
       "ancien-nom": profile({ slug: "marie" }),
@@ -484,7 +491,7 @@ describe("routes publiques en production", () => {
     mock.method(storage, "getSeoProfileBySlug", lire);
     mock.method(storage, "getPublicPage", async (slug: string) => {
       const p = await lire(slug);
-      return p && { profile: p, user: { ...p, specialties: JSON.stringify(p.specialties) }, categories: [] };
+      return p && { profile: p, user: { ...p, publicPageEnabled: true, specialties: JSON.stringify(p.specialties) }, categories: [] };
     });
     mock.method(storage, "listPublicProfilesForSeo", async () => [profile()]);
     mock.method(console, "error", () => {});
@@ -512,6 +519,7 @@ describe("routes publiques en production", () => {
       assert.match(html, /name="robots" content="noindex/);
       assert.match(html, /<title>Marie Dupont/);
       assert.match(html, /rel="canonical" href="https:\/\/app\.ecole-naturo\.fr\/p\/marie"/);
+      assert.match(html, /<div id="root"><div aria-hidden="true"[^>]*><svg/, "pas de page blanche pendant le chargement");
     }
     assert.equal((await get("/p/inconnue/book")).status, 404);
     assert.equal((await get("/p/marie/book/abc")).status, 404);
@@ -566,6 +574,19 @@ describe("routes publiques en production", () => {
     assert.match((await get("/fonts/nunito-400.woff2")).headers.get("cache-control")!, /max-age=31536000, immutable/);
   });
 
+  test("chaque page annonce les fichiers de son écran, ceux dont ils dépendent, et rien d'autre", async () => {
+    const announced = async (path: string, headers: Record<string, string> = {}) => {
+      const html = await (await fetch(base + path, { headers })).text();
+      return Array.from(html.matchAll(/<link rel="(?:modulepreload|preload)"[^>]* href="\/(?:assets|fonts)\/([^"]+)"/g), (m) => m[1]);
+    };
+    assert.deepEqual(await announced("/"), ["Landing-a4.js", "icone-a3.js", "socle-a1.js", "spectral-600.woff2"]);
+    assert.deepEqual(await announced("/", { authorization: `Bearer ${"a".repeat(64)}` }), ["AppShell-a9.js"]);
+    assert.deepEqual(await announced("/login"), ["Login-a5.js"]);
+    assert.deepEqual(await announced("/p/marie"), ["PublicPage-a7.js"]);
+    assert.deepEqual(await announced("/p/marie/book/3"), ["BookingFlow-a8.js"]);
+    assert.deepEqual(await announced("/espace"), []);
+  });
+
   test("sous-domaine : la page de la praticienne, ou 404", async () => {
     try {
       tenant = { tenantSlug: "marie" };
@@ -590,14 +611,24 @@ describe("routes publiques en production", () => {
 
 // ── Données de la fiche posées dans la page ──────────────────────────────────
 
-test("publicDataScript — la bio ne peut pas fermer le script, la photo importée reste dehors", () => {
-  const user = { name: "Claire", slug: "claire", bio: "</script><b>x</b>", photoUrl: "data:image/jpeg;base64,AAAA", stripeSecretKey: "sk_test_x" };
+test("publicDataScript — la bio ne peut pas fermer le script, la photo importée y est par son adresse", () => {
+  const user = {
+    name: "Claire", slug: "claire", bio: "</script><b>x</b>", photoUrl: "data:image/jpeg;base64,AAAA", stripeSecretKey: "sk_test_x",
+    publicPageEnabled: true, createdAt: 5, publicPageUpdatedAt: 9,
+  };
   const html = publicDataScript(publicProfile(user, []));
   assert.equal(html.match(/<\/script>/g)?.length, 1);
   assert.doesNotMatch(html, /base64|sk_test_x/);
   const data = JSON.parse(html.replace(/^<script[^>]*>|<\/script>$/g, ""));
   assert.equal(data.naturo.bio, user.bio);
-  assert.equal(data.naturo.photoPending, true);
+  assert.equal(data.naturo.photoUrl, "/p/claire/photo?v=9");
+});
+
+test("photoLink — l'image ne reste dans la réponse que si son adresse ne répondrait pas", () => {
+  const jpeg = "data:image/jpeg;base64,AAAA", svg = "data:image/svg+xml;base64,AAAA", web = "https://images.unsplash.com/photo-1";
+  const link = (photoUrl: string | null, publicPageEnabled = true) =>
+    photoLink({ slug: "claire", photoUrl, publicPageEnabled, createdAt: 5, publicPageUpdatedAt: null });
+  assert.deepEqual([link(jpeg), link(jpeg, false), link(svg), link(web), link(null)], ["/p/claire/photo?v=5", jpeg, svg, web, null]);
 });
 
 test("profileTitle — une ville qui ne tient pas est retirée entière, jamais coupée après « à »", () => {

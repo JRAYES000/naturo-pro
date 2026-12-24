@@ -92,6 +92,8 @@ le 24/12/2026. ↗
 - **Tout passe par `storage`**, jamais de Drizzle direct dans les routes. **Zod sur chaque body**
   avant la DB, refus rendu par `zodMessage` (`server/zod-message.ts`).
 - **Lien absolu : `appUrl()`** (`server/app-url.ts`). E-mail : `emailShell` ou `renderUserTemplate`.
+- **Photo d'une praticienne dans une réponse : `photoLink()`** (`server/seo-pages.ts`), jamais
+  `photoUrl` brut : l'image en base64 pèse des centaines de Ko. Seul `/api/profile` la rend.
 - **Drizzle better-sqlite3 est synchrone** : `.get()` (un), `.all()` (liste), `.run()`
   (mutation). Ne jamais destructurer le query builder.
 - **Nouvelle table = 3 fichiers** : `shared/schema.ts`, `shared/schema-mysql.ts`,

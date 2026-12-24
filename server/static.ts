@@ -25,7 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { storage, type PublicPage } from "./storage";
 import { appUrl } from "./app-url";
-import type { AuthedRequest } from "./auth";
+import { readSessionToken, type AuthedRequest } from "./auth";
 import { errorSummary } from "./errors";
 import { publicProfile } from "./routes/public";
 import { atCity, profileTitle, titleCase } from "@shared/display-name";
@@ -35,7 +35,7 @@ import {
   citySlug, groupByCity, isIndexable, renderDirectoryIndex, renderCityPage, renderCityMissing,
   renderSoftwarePage, renderProfileBody, buildProfileJsonLd, renderHomeBody, buildHomeJsonLd,
   renderRegisterBody, REGISTER_TITLE, REGISTER_DESCRIPTION, renderLoginBody, LOGIN_TITLE,
-  LOGIN_DESCRIPTION, decodePhoto, profilePhotoUrl, type SeoProfile,
+  LOGIN_DESCRIPTION, decodePhoto, profilePhotoUrl, BOOT_SCREEN, type SeoProfile,
 } from "./seo-pages";
 
 /**
@@ -122,14 +122,9 @@ function shareImage(p: SeoProfile, base: string): ShareImage {
   }
 }
 
-/**
- * Données de la fiche, posées dans la page : React affiche tout de suite la vraie page au lieu
- * d'un squelette. Sans la photo importée, trop lourde, que l'API rend ensuite.
- */
+/** Données de la fiche, posées dans la page : React affiche tout de suite la vraie page au lieu d'un squelette. */
 export function publicDataScript(profile: ReturnType<typeof publicProfile>): string {
-  const embedded = !!profile.naturo.photoUrl?.startsWith("data:");
-  const data = { ...profile, naturo: { ...profile.naturo, ...(embedded ? { photoUrl: null, photoPending: true } : {}) } };
-  return `<script type="application/json" id="public-data">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
+  return `<script type="application/json" id="public-data">${JSON.stringify(profile).replace(/</g, "\\u003c")}</script>`;
 }
 
 /**
@@ -391,6 +386,32 @@ const sendHtml = (res: Response, html: string, status = 200) =>
   // no-cache : revalidé à chaque visite, sinon une mise en ligne laisserait des fichiers disparus.
   res.status(status).set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" }).send(html);
 
+// Police du grand titre de l'accueil : demandée avec le reste, elle arrive avant le texte au lieu de le déplacer.
+const LANDING_FONT = `<link rel="preload" href="/fonts/spectral-600.woff2" as="font" type="font/woff2" crossorigin />`;
+
+/**
+ * Page de l'application, avec dans son <head> les fichiers de l'écran qu'elle ouvre. Sans ces
+ * lignes, le navigateur ne les demande qu'une fois le premier fichier lancé : un aller-retour de plus.
+ */
+function pageTemplate(clientDir: string, screen: string): string {
+  const html = fs.readFileSync(path.resolve(clientDir, "index.html"), "utf-8");
+  if (!screen) return html;
+  const assets = path.resolve(clientDir, "assets");
+  const files: string[] = [];
+  const add = (file: string) => {
+    if (files.includes(file) || html.includes(`/assets/${file}`)) return;
+    files.push(file);
+    // Seulement ce qu'il importe d'office : un import("…") ne se charge qu'au besoin.
+    const imports = fs.readFileSync(path.join(assets, file), "utf-8").matchAll(/(?:from|import)\s*"\.\/([^"]+\.js)"/g);
+    Array.from(imports, (m) => m[1]).forEach(add);
+  };
+  // Vite nomme chaque fichier d'après son écran : Landing-7GfLn1FQ.js.
+  fs.readdirSync(assets).filter((f) => f.startsWith(`${screen}-`) && f.endsWith(".js")).forEach(add);
+  const links = files.map((f) => `<link rel="modulepreload" crossorigin href="/assets/${f}" />`);
+  if (screen === "Landing") links.push(LANDING_FONT);
+  return html.replace("</head>", () => `  ${links.join("\n    ")}\n  </head>`);
+}
+
 /**
  * Enregistre les routes SEO. Appelée AVANT la bifurcation dev/prod dans
  * server/index.ts : ces routes doivent être testables via `npm run dev`
@@ -398,9 +419,13 @@ const sendHtml = (res: Response, html: string, status = 200) =>
  */
 export function registerSeoRoutes(app: Express, clientDir?: string) {
   const isProd = process.env.NODE_ENV === "production";
-  // Lu à la première page servie : en développement, ce fichier n'existe pas.
-  let indexHtml: string | undefined;
-  const template = () => (indexHtml ??= fs.readFileSync(path.resolve(clientDir ?? builtClientDir(), "index.html"), "utf-8"));
+  // Lue à la première demande de chaque écran : en développement, ces fichiers n'existent pas.
+  const templates = new Map<string, string>();
+  const template = (screen = "") => {
+    const html = templates.get(screen) ?? pageTemplate(clientDir ?? builtClientDir(), screen);
+    templates.set(screen, html);
+    return html;
+  };
   const queryOf = (req: Request) => {
     const mark = req.originalUrl.indexOf("?");
     return mark === -1 ? "" : req.originalUrl.slice(mark);
@@ -458,7 +483,7 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
   // cause, même correctif. On passe par applySeoHead, qui RETIRE le
   // title/description génériques au lieu d'en ajouter par-dessus (comme le fait
   // /p/:slug) : sans ce nettoyage, la page aurait deux <title>.
-  const prerendered = (routePath: string, title: string, description: string, body: () => string) =>
+  const prerendered = (routePath: string, screen: string, title: string, description: string, body: () => string) =>
     app.get(routePath, (_req, res, next) => {
       if (!isProd) return next();
       const base = appUrl();
@@ -483,11 +508,11 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
         `<meta name="twitter:title" content="${esc(title)}" />`,
         `<meta name="twitter:description" content="${esc(description)}" />`,
       ].join("\n    ");
-      sendHtml(res, applySeoBody(applySeoHead(template(), seoHead), body()));
+      sendHtml(res, applySeoBody(applySeoHead(template(screen), seoHead), body()));
     });
 
-  prerendered("/inscription", REGISTER_TITLE, REGISTER_DESCRIPTION, renderRegisterBody);
-  prerendered("/login", LOGIN_TITLE, LOGIN_DESCRIPTION, renderLoginBody);
+  prerendered("/inscription", "Register", REGISTER_TITLE, REGISTER_DESCRIPTION, renderRegisterBody);
+  prerendered("/login", "Login", LOGIN_TITLE, LOGIN_DESCRIPTION, renderLoginBody);
 
   /**
    * Page de l'application avec le <head> de la praticienne, et son texte si demandé.
@@ -500,7 +525,7 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
     const data = `\n    ${publicDataScript(publicProfile(user, categories))}`;
     // og:url garde l'adresse de réservation : Facebook ouvre celle-là, pas la canonique.
     const seoHead = buildSeoHead(p, bookingPath ? `${appUrl()}${bookingPath}` : canonical, canonical, { noindex: !!bookingPath }) + data;
-    const seoBody = bookingPath ? "" : renderProfileBody(p);
+    const seoBody = bookingPath ? BOOT_SCREEN : renderProfileBody(p);
     if (!isProd) {
       // Dev : le HTML doit passer par vite.transformIndexHtml (setupVite, en aval)
       // pour que le runtime React Refresh soit injecté — sans lui, React ne se
@@ -510,7 +535,7 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
       res.locals.seoBody = seoBody;
       return next();
     }
-    sendHtml(res, applySeoBody(applySeoHead(template(), seoHead), seoBody));
+    sendHtml(res, applySeoBody(applySeoHead(template(bookingPath ? "BookingFlow" : "PublicPage"), seoHead), seoBody));
   };
 
   /** Base injoignable : « réessayez plus tard », jamais « introuvable », que Google retiendrait. */
@@ -544,7 +569,9 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
       `<link rel="canonical" href="${esc(base)}/" />`,
       `<script type="application/ld+json">${JSON.stringify(buildHomeJsonLd(base)).replace(/</g, "\\u003c")}</script>`,
     ].join("\n    ");
-    sendHtml(res, applySeoBody(template().replace(/<\/head>/, () => `  ${head}\n  </head>`), renderHomeBody(count)));
+    // Connectée, elle ouvre son espace (/#/app), que cette même adresse sert.
+    const html = template(readSessionToken(req) ? "AppShell" : "Landing");
+    sendHtml(res, applySeoBody(html.replace("</head>", () => `  ${head}\n  </head>`), renderHomeBody(count)));
   });
 
   // ── /p/:slug/photo — photo importée, à sa propre adresse ────────────────────

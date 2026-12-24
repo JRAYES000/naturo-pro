@@ -73,6 +73,20 @@ test("connexion : un ancien mot de passe court marche encore, une demande mal fo
   }
 });
 
+test("session, relue à chaque ouverture : ni logo, ni image de la photo ; la base, elle, les garde", async () => {
+  const photoUrl = "data:image/jpeg;base64,AAAA", billingLogoBase64 = "data:image/png;base64,BBBB";
+  const u = await createTestUser({ photoUrl, billingLogoBase64, publicPageEnabled: true, publicPageUpdatedAt: 7 });
+  const login = await app.anonymous("POST", "/api/auth/login", { email: u.email, password: TEST_PASSWORD });
+  const me = await (await app.as(u))("GET", "/api/auth/me");
+  for (const r of [login, me]) {
+    assert.equal(r.status, 200);
+    assert.doesNotMatch(r.text, /base64/);
+    assert.deepEqual([r.data.user.photoUrl, r.data.user.hasFullAccess], [`/p/${u.slug}/photo?v=7`, true]);
+  }
+  const saved = (await storage.getUserById(u.id))!;
+  assert.deepEqual([saved.photoUrl, saved.billingLogoBase64], [photoUrl, billingLogoBase64]);
+});
+
 test("salle de formation : un compte bloqué ne bloque pas les autres, et les confirmations ne ferment pas l'inscription", async () => {
   const room = await startTestApp((a) => registerAuthRoutes(a, createContext()));
   try {

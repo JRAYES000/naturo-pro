@@ -37,6 +37,7 @@ import { getClientEmailConfig } from "./helpers/email-sending";
 import { notifyPractitioner } from "./helpers/practitioner-notice";
 import { bookingLimiter } from "./limiters";
 import { appUrl } from "../app-url";
+import { photoLink } from "../seo-pages";
 
 type PortalRequest = Request & { portal?: { userId: number; clientId: number; tokenHash: string } };
 
@@ -85,7 +86,7 @@ function setPortalCookie(res: Response, token: string) {
 /** Ce qu'une page sans session peut dire de la praticienne : son nom, sa photo, son adresse de connexion. */
 async function practitionerOf(userId: number): Promise<{ practitioner?: { name: string; slug: string; photoUrl: string | null } }> {
   const u = await storage.getUserById(userId);
-  return u ? { practitioner: { name: u.name, slug: u.slug, photoUrl: u.photoUrl ?? null } } : {};
+  return u ? { practitioner: { name: u.name, slug: u.slug, photoUrl: photoLink(u) } } : {};
 }
 
 async function requirePortal(req: PortalRequest, res: Response, next: NextFunction) {
@@ -118,7 +119,7 @@ export function registerPortalRoutes(app: Express): void {
   app.get("/api/public/portal/practitioner/:slug", async (req, res) => {
     const u = await storage.getUserBySlug(req.params.slug.toLowerCase());
     if (!u) return res.status(404).json({ message: "Cette adresse ne correspond à aucun cabinet." });
-    res.json({ name: u.name, slug: u.slug, photoUrl: u.photoUrl ?? null, hasPublicPage: !!u.publicPageEnabled });
+    res.json({ name: u.name, slug: u.slug, photoUrl: photoLink(u), hasPublicPage: !!u.publicPageEnabled });
   });
 
   app.post("/api/public/portal/request-link", bookingLimiter, async (req, res) => {
@@ -221,7 +222,7 @@ export function registerPortalRoutes(app: Express): void {
 
     res.json({
       client: { firstName: client.firstName, lastName: client.lastName, email: client.email },
-      practitioner: { name: user.name, slug: user.slug, photoUrl: user.photoUrl ?? null, phone: user.phone ?? null, email: user.emailReplyTo || user.email },
+      practitioner: { name: user.name, slug: user.slug, photoUrl: photoLink(user), phone: user.phone ?? null, email: user.emailReplyTo || user.email },
       bookingUrl: user.publicPageEnabled ? `/p/${user.slug}` : null,
       upcoming, invoices, programmes, questionnaires, bilans, documents,
     });
@@ -245,7 +246,7 @@ export function registerPortalRoutes(app: Express): void {
     const [checkins, practitioner] = await Promise.all([storage.listProgramCheckins(p.id, p.clientId), storage.getUserById(p.userId)]);
     res.json({
       id: p.id, title: p.title, startDate: p.startDate ?? null, today,
-      practitioner: practitioner && { name: practitioner.name, photoUrl: practitioner.photoUrl ?? null, phone: practitioner.phone ?? null, email: practitioner.emailReplyTo || practitioner.email },
+      practitioner: practitioner && { name: practitioner.name, photoUrl: photoLink(practitioner), phone: practitioner.phone ?? null, email: practitioner.emailReplyTo || practitioner.email },
       // Elle ne peut plus lire les relevés : la cliente doit le savoir, sans connaître la raison.
       practitionerActive: hasFullAccess(practitioner),
       stages, current: currentStage(stages, today)?.index ?? null,

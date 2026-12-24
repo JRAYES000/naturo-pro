@@ -32,7 +32,7 @@ import {
   sendEmail, getSystemEmailConfig,
   renderWelcomeVerifyEmail, renderPasswordResetEmail, renderEmailChangeEmail,
 } from "../email";
-import { slugify, publicUser } from "./helpers/tokens";
+import { slugify, publicUser, sessionUser } from "./helpers/tokens";
 import { writeAccountExport } from "./helpers/account-export";
 import { stopSubscription } from "../subscription";
 import { passwordConfirmed } from "./two-factor";
@@ -360,7 +360,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     // 12 mois (action 11, décision 6).
     await storage.updateUser(user.id, { lastLoginAt: Date.now() } as any);
     setSessionCookie(res, await createSessionFor(user.id));
-    res.json({ user: publicUser(user) });
+    res.json({ user: sessionUser(user) });
   });
 
   app.post("/api/auth/logout", async (req: AuthedRequest, res) => {
@@ -374,7 +374,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     if (!req.userId) return res.status(401).json({ message: "Non authentifié" });
     const user = await storage.getUserById(req.userId);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
-    res.json({ user: publicUser(user) });
+    res.json({ user: sessionUser(user) });
   });
 
   // ---------- PHASE 3 LOT 5 — GDPR (export + suppression compte) ----------

@@ -9,7 +9,7 @@ export function PractitionerPhoto({ name, photoUrl, className, alt = name }: { n
   // L'adresse en échec, pas un booléen : une nouvelle photo a de nouveau sa chance.
   const [failed, setFailed] = useState<string | null>(null);
   if (photoUrl && photoUrl !== failed) {
-    return <img src={photoUrl} alt={alt} className={cn("shrink-0 rounded-full object-cover", className)} onError={() => setFailed(photoUrl)} />;
+    return <img src={photoUrl} alt={alt} className={cn("shrink-0 rounded-full bg-muted object-cover", className)} onError={() => setFailed(photoUrl)} />;
   }
   return (
     <span

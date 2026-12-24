@@ -15,8 +15,6 @@ export interface PublicCategory {
 export interface PublicData {
   naturo: {
     name: string; slug: string; bio: string | null; photoUrl: string | null;
-    /** Photo importée, pas encore chargée (données posées dans la page par le serveur). */
-    photoPending?: boolean;
     city: string | null; address: string | null; specialties: string[];
     primaryColor: string | null; accentColor: string | null;
     instagram: string | null; facebook: string | null; websiteUrl: string | null;

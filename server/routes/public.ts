@@ -33,6 +33,7 @@ import { bookingRules, clampSlotWindow, creneauProposable, creneauxLibres } from
 import { creerRdvDepuisSessionPayee } from "./helpers/stripe-booking";
 import { escapeHtmlMin, htmlFeedbackPage, type FeedbackAction } from "./helpers/html";
 import type { RouteContext } from "./_context";
+import { photoLink } from "../seo-pages";
 import { background } from "../background";
 import { errorSummary } from "../errors";
 
@@ -53,7 +54,7 @@ export function publicProfile(u: any, categories: AppointmentCategory[]) {
   const rules = bookingRules(u);
   return {
     naturo: {
-      name: nameOf(u), slug: u.slug, bio: u.bio, photoUrl: u.photoUrl,
+      name: nameOf(u), slug: u.slug, bio: u.bio, photoUrl: photoLink(u),
       city: cityOf(u), address: u.address,
       specialties: JSON.parse(u.specialties || "[]"),
       primaryColor: u.primaryColor, accentColor: u.accentColor,
@@ -349,7 +350,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
         payment: appointmentPayment(appt, cat?.priceCents ?? null),
         practitionerName: nameOf(u) || null,
         practitionerSlug: slug,
-        practitionerPhotoUrl: u?.photoUrl || null,
+        practitionerPhotoUrl: u ? photoLink(u) : null,
         // Déjà en signature de chaque e-mail de rendez-vous : le délai dépassé, il faut pouvoir écrire.
         practitionerEmail: u?.emailReplyTo || u?.email || null,
         primaryColor: u?.primaryColor || null,

@@ -18,6 +18,7 @@ import { programmeFromMarkdown } from "./helpers/programme-bridge";
 import { recordEvent } from "../analytics";
 import { sendEmail, sendErrorMessage } from "../email";
 import { emailButtons, emailShell } from "../email-templates/defaults";
+import { photoLink } from "../seo-pages";
 import { getClientEmailConfig } from "./helpers/email-sending";
 import { escapeHtml } from "../html-shell";
 import { appUrl } from "../app-url";
@@ -194,7 +195,7 @@ function forPractitioner({ draftAnswers: _draft, ...resp }: AnamnesisResponse) {
 /** Ce que la cliente voit de sa praticienne : de quoi la reconnaître et retrouver sa page. */
 const practitionerCard = (user: User | undefined) => ({
   name: user?.name || "Votre naturopathe",
-  photoUrl: user?.photoUrl ?? null,
+  photoUrl: user ? photoLink(user) : null,
   slug: user?.publicPageEnabled ? user.slug : null,
 });
 

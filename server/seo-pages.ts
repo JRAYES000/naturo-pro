@@ -85,13 +85,25 @@ export function decodePhoto(photoUrl: string | null): { type: string; bytes: Buf
   return m ? { type: m[1], bytes: Buffer.from(m[2], "base64") } : null;
 }
 
-/** Adresse publique de la photo d'une fiche. L'image importée a la sienne : /p/:slug/photo. */
+type PhotoOwner = Pick<SeoProfile, "slug" | "photoUrl" | "publicPageUpdatedAt" | "createdAt">;
+
+/** Adresse de la photo importée. Elle change avec la page : une nouvelle photo se voit aussitôt. */
+const photoPath = (p: PhotoOwner) =>
+  p.photoUrl && PHOTO_DATA_URL.test(p.photoUrl) ? `/p/${p.slug}/photo?v=${p.publicPageUpdatedAt ?? p.createdAt}` : null;
+
+/** Adresse publique, complète, de la photo d'une fiche. */
 export function profilePhotoUrl(p: SeoProfile, base: string): string | null {
-  if (!p.photoUrl) return null;
-  if (/^https?:\/\//.test(p.photoUrl)) return p.photoUrl;
-  if (!PHOTO_DATA_URL.test(p.photoUrl)) return null;
-  return `${base.replace(/\/$/, "")}/p/${p.slug}/photo?v=${p.publicPageUpdatedAt ?? p.createdAt}`;
+  if (/^https?:\/\//.test(p.photoUrl ?? "")) return p.photoUrl;
+  const photo = photoPath(p);
+  return photo && base.replace(/\/$/, "") + photo;
 }
+
+/**
+ * Photo à mettre dans une réponse : son adresse plutôt que l'image, qui pèse plusieurs centaines
+ * de Ko et repartirait à chaque appel. Page non publiée : cette adresse ne répond pas, l'image reste.
+ */
+export const photoLink = (u: PhotoOwner & { publicPageEnabled: boolean | null }): string | null =>
+  (u.publicPageEnabled && photoPath(u)) || u.photoUrl;
 
 /**
  * Un profil est-il assez complet pour être indexé (A11) ?
@@ -569,7 +581,8 @@ export function renderProfileBody(p: SeoProfile): string {
 </div>`;
 }
 
-const BOOT_LOGO = LOGO.replace('width="32" height="32"', 'width="56" height="56"');
+/** Logo centré, montré pendant que l'application se charge : sans lui, la page reste blanche. */
+export const BOOT_SCREEN = `<div aria-hidden="true" style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#faf8f4">${LOGO.replace('width="32" height="32"', 'width="56" height="56"')}</div>`;
 
 /**
  * Corps pré-rendu de l'accueil, de l'inscription et de la connexion (A1). Il existe pour les
@@ -580,7 +593,7 @@ const BOOT_LOGO = LOGO.replace('width="32" height="32"', 'width="56" height="56"
  * chaque ouverture de l'application. Il reste lisible dessous, rien n'est masqué aux moteurs.
  */
 function prerenderedBody(title: string, html: string): string {
-  return `<div aria-hidden="true" style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#faf8f4">${BOOT_LOGO}</div>
+  return `${BOOT_SCREEN}
 <div style="max-width:720px;margin:0 auto;padding:28px 20px;line-height:1.65">
   <h1 style="font-size:1.75rem;margin:0 0 12px">${title}</h1>
   ${html}
