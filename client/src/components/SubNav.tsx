@@ -103,7 +103,7 @@ export const RESSOURCES_TABS: SubNavTab[] = [
 ];
 
 export const PAGE_PUBLIQUE_TABS: SubNavTab[] = [
-  { href: "/app/public-page", label: "Page publique", icon: Globe, id: "page-publique" },
+  { href: "/app/public-page", label: "Ma page publique", icon: Globe, id: "page-publique" },
   { href: "/app/categories", label: "Prestations", icon: Tag, id: "prestations" },
   { href: "/app/availability", label: "Disponibilités", icon: Clock, id: "disponibilites" },
 ];

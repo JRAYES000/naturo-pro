@@ -7,13 +7,14 @@ import { SettingsCard } from "@/components/settings/SettingsCard";
 import { FeatureGateInline } from "@/components/FeatureGate";
 import { useGoogleStatus } from "@/components/GoogleStatusBanner";
 import { LoadError } from "@/components/LoadError";
+import { refreshAppointments } from "@/components/PendingBookings";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useToast } from "@/hooks/use-toast";
+import { plural } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
 /** Page entière : le serveur lit la session, signe la demande et renvoie vers Google. */
 const connect = () => { window.location.href = "/api/auth/google"; };
-const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? (word.endsWith("eau") ? "x" : "s") : ""}`;
 
 export function GoogleAgendaCard({ fullAccess }: { fullAccess: boolean }) {
   const { toast } = useToast();
@@ -24,15 +25,15 @@ export function GoogleAgendaCard({ fullAccess }: { fullAccess: boolean }) {
     mutationFn: async () => (await apiRequest("POST", "/api/google/disconnect", {})).json(),
     onSuccess: ({ removedBlocks = 0 }: { removedBlocks?: number }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/google/status"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/appointments"] });
-      toast({ title: "Google Agenda déconnecté", description: removedBlocks ? `${plural(removedBlocks, "créneau")} de nouveau libre${removedBlocks > 1 ? "s" : ""} à la réservation.` : undefined });
+      refreshAppointments();
+      toast({ title: "Google Agenda déconnecté", description: removedBlocks ? `${plural(removedBlocks, "créneau", "créneaux")} de nouveau libre${removedBlocks > 1 ? "s" : ""} à la réservation.` : undefined });
     },
     onError: (e: any) => toast({ title: "Déconnexion impossible", description: e.message, variant: "destructive" }),
   });
   const importNow = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/google/sync-import", {})).json(),
     onSuccess: ({ created = 0, updated = 0, deleted = 0 }: { created?: number; updated?: number; deleted?: number }) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/appointments"] });
+      refreshAppointments();
       queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
       queryClient.invalidateQueries({ queryKey: ["/api/google/status"] });
       toast({

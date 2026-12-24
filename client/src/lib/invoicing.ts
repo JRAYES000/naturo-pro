@@ -1,4 +1,13 @@
+import { dateKey, parseSlot } from "@/lib/agenda-time";
 import { queryClient } from "@/lib/queryClient";
+
+export type ClientKind = "particulier" | "entreprise" | "association" | "public";
+export const CLIENT_KINDS: Array<[ClientKind, string]> = [
+  ["particulier", "Particulier"],
+  ["entreprise", "Entreprise ou professionnel"],
+  ["association", "Association"],
+  ["public", "Organisme public"],
+];
 
 export const PAYMENT_METHODS: Array<[value: string, label: string]> = [
   ["cash", "Espèces"], ["check", "Chèque"], ["transfer", "Virement"], ["card", "Carte"],
@@ -11,10 +20,6 @@ export function invalidateBilling(): void {
   }
 }
 
-/** Champ date ↔ horodatage. Midi : la date reste la même au cabinet et chez le lecteur. */
-export function toDateInput(ms: number | null | undefined): string {
-  if (!ms) return "";
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-export const fromDateInput = (v: string): number | null => (v ? new Date(`${v}T12:00:00`).getTime() : null);
+/** Champ date ↔ horodatage, au jour du cabinet. Midi : la date reste la même partout où on la lit. */
+export const toDateInput = (ms: number | null | undefined): string => (ms ? dateKey(ms) : "");
+export const fromDateInput = (v: string): number | null => parseSlot(v, "12:00");

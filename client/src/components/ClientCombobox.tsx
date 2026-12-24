@@ -17,6 +17,8 @@ interface ClientComboboxProps {
   id?: string;
   disabled?: boolean;
   testid?: string;
+  "aria-invalid"?: boolean;
+  "aria-describedby"?: string;
 }
 
 export function ClientCombobox({ clients, value, onChange, emptyLabel = "Nouvelle personne", testid = "select-client", ...trigger }: ClientComboboxProps) {
@@ -29,10 +31,10 @@ export function ClientCombobox({ clients, value, onChange, emptyLabel = "Nouvell
         <Button
           {...trigger}
           type="button"
-          variant="outline"
+          variant="ghost"
           role="combobox"
           aria-expanded={open}
-          className="w-full justify-between font-normal"
+          className="h-9 w-full justify-between border-input bg-card px-3 text-left font-normal tactile:h-11 aria-[invalid=true]:border-destructive"
           data-testid={testid}
         >
           <span className="truncate">{selected ? `${selected.firstName} ${selected.lastName}` : emptyLabel}</span>

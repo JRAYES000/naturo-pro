@@ -14,6 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useCopyBookingLink } from "@/hooks/use-copy";
 import { apiRequest, queryClient, SESSION_KEY } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
+import { parseSpecialties } from "@/lib/public-page";
 import { tenantPathUrl } from "@/lib/tenant";
 import { isExampleHours } from "@shared/account";
 
@@ -49,7 +50,7 @@ export default function Onboarding() {
   const [submitting, setSubmitting] = useState(false);
   const [initial] = useState<Profile>(() => ({
     phone: user?.phone || "", city: user?.city || "", address: user?.address || "", bio: user?.bio || "",
-    specialties: parseList(user?.specialties),
+    specialties: parseSpecialties(user?.specialties),
   }));
   const [data, setData] = useState<Profile>(initial);
   const [customSpecialty, setCustomSpecialty] = useState("");
@@ -304,13 +305,4 @@ export default function Onboarding() {
       </div>
     </main>
   );
-}
-
-function parseList(raw: string | undefined): string[] {
-  try {
-    const list = JSON.parse(raw || "[]");
-    return Array.isArray(list) ? list.filter((s) => typeof s === "string") : [];
-  } catch {
-    return [];
-  }
 }

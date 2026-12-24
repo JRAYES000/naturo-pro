@@ -21,7 +21,7 @@ import { apiRequest, queryClient, SESSION_KEY } from "@/lib/queryClient";
 import { BILLING_KEY } from "@/lib/billing";
 import { useAuth } from "@/lib/auth";
 
-export const SUBSCRIBE_LABEL = "Passer à Naturo Pro (19 €/mois)";
+export const SUBSCRIBE_LABEL = "Passer à Naturo\u00a0Pro (19\u00a0€/mois)";
 
 /**
  * Démarre la souscription : trace le clic (analytics, action 9) puis redirige

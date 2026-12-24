@@ -7,6 +7,7 @@ import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { plural } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { decodeTextFile } from "@/lib/read-file";
 
@@ -18,8 +19,6 @@ interface ImportReport {
   colonnesIgnorees: string[];
   exemples?: Array<{ ligne: number; firstName: string; lastName: string; email: string | null; phone: string | null }>;
 }
-
-const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
 function Lines({ title, items }: { title: string; items: string[] }) {
   if (!items.length) return null;
@@ -100,7 +99,7 @@ export function ClientsImportDialog({ file, onClose, onPickAnother }: { file: Fi
               <Button variant="outline" className="tactile:h-11" onClick={onPickAnother} disabled={save.isPending}>Choisir un autre fichier</Button>
               {report && report.crees > 0 && (
                 <Button className="tactile:h-11" onClick={() => save.mutate()} disabled={save.isPending} data-testid="button-confirm-import">
-                  {save.isPending ? <Loader2 className="animate-spin" /> : <Upload />} {save.isPending ? "Import en cours…" : `Importer ${plural(report.crees, "fiche", "fiches")}`}
+                  {save.isPending ? <Loader2 className="animate-spin" /> : <Upload />} {save.isPending ? "Import en cours…" : `Importer ${plural(report.crees, "fiche")}`}
                 </Button>
               )}
             </>

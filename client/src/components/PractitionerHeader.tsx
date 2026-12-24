@@ -11,10 +11,12 @@ interface PractitionerHeaderProps {
   action?: ReactNode;
   /** Largeur du contenu de la page, pour rester aligné avec lui. */
   className?: string;
+  /** Faux : ne reste pas en haut de l'écran au téléphone, quand la page y a déjà sa propre barre. */
+  stickyOnPhone?: boolean;
 }
 
 /** En-tête des pages ouvertes par une cliente : elle doit reconnaître sa praticienne, pas le logiciel. */
-export function PractitionerHeader({ name, photoUrl, href, action, className = "max-w-3xl" }: PractitionerHeaderProps) {
+export function PractitionerHeader({ name, photoUrl, href, action, className = "max-w-3xl", stickyOnPhone = true }: PractitionerHeaderProps) {
   const identity = (
     <>
       {photoUrl ? (
@@ -30,7 +32,7 @@ export function PractitionerHeader({ name, photoUrl, href, action, className = "
   const identityClass = "flex min-h-11 min-w-0 items-center gap-3";
 
   return (
-    <header className="sticky top-0 z-30 border-b border-border bg-background">
+    <header className={cn("top-0 z-30 border-b border-border bg-background", stickyOnPhone ? "sticky" : "sm:sticky")}>
       <div className={cn("mx-auto flex items-center justify-between gap-3 px-4 py-2.5 sm:px-6", className)}>
         {href ? (
           <Link href={href} className={cn(identityClass, "rounded-md hover:text-primary")} data-testid="link-practitioner">

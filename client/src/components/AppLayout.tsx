@@ -44,7 +44,7 @@ const NAV_ITEMS: NavItem[] = [
 
 // Visible d'une administratrice seulement ; le serveur vérifie à chaque requête.
 const ADMIN_ITEMS: NavItem[] = [
-  { href: "/admin/users", label: "Admin", icon: Shield, testId: "nav-admin" },
+  { href: "/admin/users", label: "Comptes (admin)", icon: Shield, testId: "nav-admin" },
   { href: "/admin/assistant", label: "Naturobot (admin)", icon: BookOpen, testId: "nav-admin-assistant" },
   { href: "/admin/analytics", label: "Conversion (admin)", icon: BarChart2, testId: "nav-admin-analytics" },
 ];
@@ -109,8 +109,9 @@ function Navigation({ user, location, onNavigate, onLogout }: {
   onLogout: () => void;
 }) {
   return (
-    <>
-      <nav aria-label="Menu principal" className="flex-1 overflow-y-auto px-3 py-4">
+    // Le compte défile avec le menu : sur un écran bas, il ne laissait que deux entrées visibles.
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <nav aria-label="Menu principal" className="flex-1 shrink-0 px-3 py-4">
         <NavLinks items={NAV_ITEMS} location={location} free={user?.hasFullAccess === false} onNavigate={onNavigate} />
         {user?.isAdmin && (
           <div className="mt-4 border-t border-sidebar-border pt-4">
@@ -118,7 +119,7 @@ function Navigation({ user, location, onNavigate, onLogout }: {
           </div>
         )}
       </nav>
-      <div className="space-y-1 border-t border-sidebar-border p-3">
+      <div className="shrink-0 space-y-1 border-t border-sidebar-border p-3">
         {user && (
           <div className="mb-1 flex items-center gap-3 px-2 py-2">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-bold text-primary" aria-hidden="true">
@@ -130,7 +131,7 @@ function Navigation({ user, location, onNavigate, onLogout }: {
             </div>
           </div>
         )}
-        {user && (
+        {user?.publicPageEnabled && (
           <a
             href={`/p/${user.slug}`}
             target="_blank"
@@ -153,7 +154,7 @@ function Navigation({ user, location, onNavigate, onLogout }: {
           Déconnexion
         </button>
       </div>
-    </>
+    </div>
   );
 }
 

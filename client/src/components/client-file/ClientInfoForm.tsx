@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ClientEdits, ClientForm } from "@/lib/client-file";
 import { ageFromDateOfBirth, computeImc, imcLabel, poidsIdealCreff } from "@/lib/imc";
+import { CLIENT_KINDS } from "@/lib/invoicing";
 
 interface ClientInfoFormProps {
   form: ClientForm;
@@ -68,10 +69,7 @@ export function ClientInfoForm({ form, optedOutAt, fullAccess, onChange }: Clien
             <Select value={form.clientType} onValueChange={(clientType) => onChange({ clientType })}>
               <SelectTrigger id="client-type" data-testid="select-client-type"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="particulier">Particulier</SelectItem>
-                <SelectItem value="entreprise">Entreprise ou professionnel</SelectItem>
-                <SelectItem value="association">Association</SelectItem>
-                <SelectItem value="public">Organisme public</SelectItem>
+                {CLIENT_KINDS.map(([kind, label]) => <SelectItem key={kind} value={kind}>{label}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { MailWarning } from "lucide-react";
+import { Notice } from "@/components/Notice";
 import { formatDate } from "@/lib/format";
 
 /**
@@ -11,12 +12,15 @@ export function EmailFailureNotice() {
   const user = data?.user;
   if (!user?.lastEmailError) return null;
   return (
-    <div role="status" className="mb-6 flex items-start gap-3 rounded-lg bg-red-100 px-4 py-3 text-sm text-red-900 dark:bg-red-500/15 dark:text-red-200" data-testid="banner-email-failure">
-      <MailWarning className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-      <div>
-        <p className="font-bold">Un e-mail n'est pas parti{user.lastEmailErrorAt ? ` le ${formatDate(user.lastEmailErrorAt)}` : ""}</p>
-        <p>{user.lastEmailError}</p>
-      </div>
-    </div>
+    <Notice
+      className="mb-6"
+      tone="danger"
+      icon={MailWarning}
+      role="status"
+      title={`Un e-mail n'est pas parti${user.lastEmailErrorAt ? ` le ${formatDate(user.lastEmailErrorAt)}` : ""}`}
+      testid="banner-email-failure"
+    >
+      {user.lastEmailError}
+    </Notice>
   );
 }

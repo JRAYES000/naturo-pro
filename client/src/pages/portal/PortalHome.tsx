@@ -14,7 +14,7 @@ import { Loading } from "@/components/Loading";
 import { PractitionerHeader } from "@/components/PractitionerHeader";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { formatDateCabinet, formatDateHeureCabinet, formatPrice, fuseauDifferentDuCabinet } from "@/lib/format";
+import { formatDateCabinet, formatDateHeureCabinet, formatPrice, fuseauDifferentDuCabinet, telHref } from "@/lib/format";
 import { clientDocumentStatus } from "@/lib/portal";
 import { STATUS_PILL } from "@/lib/status";
 import { PortalFailure, type PortalPractitioner } from "./PortalFailure";
@@ -216,7 +216,7 @@ export function PortalContact({ practitioner }: { practitioner: { name: string; 
       <p>Une question ? Contactez {practitioner.name}.</p>
       <div className="flex flex-wrap justify-center gap-x-5">
         {practitioner.email && <a href={`mailto:${practitioner.email}`} className={`${link} ${NAME}`}><Mail className="h-4 w-4 shrink-0" aria-hidden="true" /> {practitioner.email}</a>}
-        {practitioner.phone && <a href={`tel:${practitioner.phone.replace(/[^\d+]/g, "")}`} className={link}><Phone className="h-4 w-4 shrink-0" aria-hidden="true" /> {practitioner.phone}</a>}
+        {practitioner.phone && <a href={telHref(practitioner.phone)} className={link}><Phone className="h-4 w-4 shrink-0" aria-hidden="true" /> {practitioner.phone}</a>}
       </div>
     </section>
   );

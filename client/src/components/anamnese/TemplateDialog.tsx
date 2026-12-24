@@ -16,6 +16,7 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { useDialogGuard } from "@/hooks/use-dialog-guard";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { newQuestion, STARTER_TEMPLATES, TYPE_LABELS } from "@/lib/starter-questionnaires";
+import { moveItem } from "@/lib/utils";
 import {
   cleanQuestions, commitPendingOption, parseQuestions, parseScoring, templateProblem,
   type DraftQuestion, type DraftScoring, type QuestionType, type TemplateProblem,
@@ -113,11 +114,7 @@ export function TemplateDialog({ editing, received, receivedWithoutCopy, onClose
     // Après l'affichage de la nouvelle question.
     requestAnimationFrame(() => document.getElementById(fieldId({ field: "label", index }))?.focus());
   };
-  const moveQuestion = (idx: number, dir: -1 | 1) => updateQuestions((qs) => {
-    const next = [...qs];
-    [next[idx], next[idx + dir]] = [next[idx + dir], next[idx]];
-    return next;
-  });
+  const moveQuestion = (idx: number, dir: -1 | 1) => updateQuestions((qs) => moveItem(qs, idx, dir));
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) void requestClose(); }}>

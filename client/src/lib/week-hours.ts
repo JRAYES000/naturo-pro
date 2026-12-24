@@ -1,4 +1,5 @@
 /** Semaine type de la page Disponibilités : comparaison avec l'enregistré, erreurs de saisie. */
+import { EXAMPLE_HOURS } from "@shared/account";
 import { minutesOf } from "@shared/zoned-time";
 
 export type DraftSlot = { dayOfWeek: number; startTime: string; endTime: string };
@@ -13,10 +14,8 @@ export const DAYS = [
   { dow: 0, label: "Dimanche" },
 ];
 
-export const STANDARD_WEEK: DraftSlot[] = [1, 2, 3, 4, 5].flatMap((dayOfWeek) => [
-  { dayOfWeek, startTime: "09:00", endTime: "12:00" },
-  { dayOfWeek, startTime: "14:00", endTime: "18:00" },
-]);
+/** « Semaine type » : les horaires posés à l'inscription. */
+export const STANDARD_WEEK: DraftSlot[] = EXAMPLE_HOURS;
 
 /** Deux semaines identiques, quel que soit l'ordre de saisie des plages. */
 export function sameWeek(a: DraftSlot[], b: DraftSlot[]): boolean {

@@ -18,7 +18,8 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { nomRdv } from "@/lib/agenda";
 import { isAllDay } from "@/lib/agenda-time";
 import { useAuth } from "@/lib/auth";
-import { durationLabel, formatDateHeureCabinet, formatJourCabinet, formatPrice, formatTarif } from "@/lib/format";
+import { durationLabel, formatDateHeureCabinet, formatJourCabinet, formatPrice, formatTarif, telHref } from "@/lib/format";
+import { invalidateBilling } from "@/lib/invoicing";
 import { noticeText, type ChangeRequest } from "./NotifyClient";
 import { PaidAction } from "./PaidAction";
 
@@ -123,8 +124,7 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
     mutationFn: async () => (await apiRequest("PATCH", `/api/appointments/${appt.id}`, { status: "completed" })).json(),
     onSuccess: (r: { autoInvoice?: "created" | "failed" }) => {
       refreshAppointments();
-      queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/stats/overview"] });
+      invalidateBilling();
       toast(r.autoInvoice === "failed"
         ? { title: "Consultation terminée, mais facture non créée", description: "Utilisez « Créer une facture » dans la fenêtre du rendez-vous.", variant: "destructive" }
         : { title: "Consultation terminée", description: r.autoInvoice === "created" ? "Sa facture est prête en brouillon." : undefined, variant: "success" });
@@ -179,7 +179,7 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
             {!google && !blocked && (
               <Row label="Prestation">{cat ? `${cat.name} · ${formatTarif(cat.priceCents)}` : "Sans prestation"}</Row>
             )}
-            {phone && <Row label="Téléphone"><a className={LINK} href={`tel:${phone.replace(/[^\d+]/g, "")}`} data-testid="link-appointment-phone">{phone}</a></Row>}
+            {phone && <Row label="Téléphone"><a className={LINK} href={telHref(phone)} data-testid="link-appointment-phone">{phone}</a></Row>}
             {email && <Row label="E-mail"><a className={LINK} href={`mailto:${email}`} data-testid="link-appointment-email">{email}</a></Row>}
             {(appt.location || (!google && !blocked)) && <Row label="Lieu">{google ? appt.location : place.label}</Row>}
             {appt.googleMeetLink ? (

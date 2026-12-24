@@ -1,5 +1,6 @@
 import { Mail, Phone } from "lucide-react";
 import { useCopy } from "@/hooks/use-copy";
+import { telHref } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 interface ContactLinksProps {
@@ -9,12 +10,10 @@ interface ContactLinksProps {
   className?: string;
 }
 
-export const telHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
-
 /** E-mail et téléphone d'une cliente : un appui écrit ou appelle, Alt+clic copie. */
 export function ContactLinks({ client: c, icons, className }: ContactLinksProps) {
   const copy = useCopy();
-  if (!c.email && !c.phone) return icons ? null : <span className="text-sm text-muted-foreground">Pas de coordonnées</span>;
+  if (!c.email && !c.phone) return icons ? null : <span className={cn("text-sm text-muted-foreground", className)}>Pas de coordonnées</span>;
   const onAlt = (e: React.MouseEvent, value: string) => {
     if (!e.altKey) return;
     e.preventDefault();

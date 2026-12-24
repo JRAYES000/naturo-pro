@@ -56,7 +56,7 @@ export function PageHeader({ title, subtitle, icon: Icon, backTo, actions }: Pag
           </div>
         </div>
         {/* Sur téléphone, les actions prennent la ligne et passent dessous au lieu de sortir de l'écran. */}
-        {actions && <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">{actions}</div>}
+        {actions && <div className="page-actions flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">{actions}</div>}
       </div>
     </div>
   );

@@ -29,7 +29,6 @@ const PRIMARY = "#186749";
 const ACCENT = "#17EC9B";
 const DARK = "#16382b";
 const CREAM = "#FAF8F4";
-const MINT = "#d8f3dc";
 const HEADING = "#1b4332";
 const INK = "#2f3a34";
 const SANS = '"Nunito", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';

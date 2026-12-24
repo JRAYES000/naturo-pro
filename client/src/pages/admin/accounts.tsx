@@ -9,7 +9,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { formatDateCabinet } from "@/lib/format";
+import { formatDateCabinet, plural } from "@/lib/format";
 import { planStatus } from "@/lib/status";
 import type { ApiError } from "@/lib/api-error";
 
@@ -29,11 +29,10 @@ export type AdminUser = {
 };
 
 const DAY_MS = 86_400_000;
-const count = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
 /** « 2 rendez-vous », « 1 cliente », « 6 factures ». */
 export const activity = ({ _stats: s }: AdminUser) => [
-  count(s.appointments, "rendez-vous", "rendez-vous"), count(s.clients, "cliente", "clientes"), count(s.invoices, "facture", "factures"),
+  plural(s.appointments, "rendez-vous", "rendez-vous"), plural(s.clients, "cliente"), plural(s.invoices, "facture"),
 ];
 
 export function PlanBadge({ user }: { user: AdminUser }) {

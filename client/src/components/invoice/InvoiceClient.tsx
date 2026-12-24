@@ -3,8 +3,7 @@ import { Field } from "@/components/Field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-
-export type ClientKind = "particulier" | "entreprise" | "association" | "public";
+import { CLIENT_KINDS, type ClientKind } from "@/lib/invoicing";
 
 /** Coordonnées figées dans le document, distinctes de la fiche de la cliente. */
 export interface InvoiceClientFields {
@@ -20,12 +19,6 @@ export interface InvoiceClientFields {
   clientCity: string;
 }
 
-const CLIENT_KINDS: Array<[ClientKind, string]> = [
-  ["particulier", "Particulier"],
-  ["entreprise", "Entreprise ou professionnel"],
-  ["association", "Association"],
-  ["public", "Organisme public"],
-];
 const isPro = (v: InvoiceClientFields) => v.clientType !== "particulier";
 
 export function clientDisplayName(v: InvoiceClientFields): string {

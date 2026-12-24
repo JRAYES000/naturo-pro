@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   filterPrograms, countByStatus, cleanSections, untitledSectionsWithContent,
-  stageSchedule, programEndDate, moveItem, normalizeText, PROGRAM_TEMPLATES,
+  stageSchedule, programEndDate, normalizeText, PROGRAM_TEMPLATES,
   type ProgramListItem,
 } from "./programmes";
+import { moveItem } from "./utils";
 
 const prog = (id: number, title: string, opts: Partial<ProgramListItem> = {}): ProgramListItem => ({
   id, title, clientId: null, status: "draft", createdAt: id, updatedAt: id,

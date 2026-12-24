@@ -44,8 +44,9 @@ import {
 import {
   type ProgramSection, type ProgramListItem, type StatusFilter, type SortKey, type ProgramTemplate,
   parseSections, filterPrograms, countByStatus, cleanSections, untitledSectionsWithContent,
-  stageSchedule, programEndDate, formatDayFR, moveItem, PROGRAM_TEMPLATES,
+  stageSchedule, programEndDate, formatDayFR, PROGRAM_TEMPLATES,
 } from "@/lib/programmes";
+import { moveItem } from "@/lib/utils";
 import type { Client, NaturalSolution } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";

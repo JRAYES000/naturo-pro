@@ -26,9 +26,9 @@ const buttonVariants = cva(
       // Hauteurs minimales : un libellé long agrandit le bouton au lieu de déborder.
       // `tactile` : 44 px sous le doigt (PRODUCT.md), plus compact à la souris.
       size: {
-        default: "min-h-9 px-4 py-2 tactile:min-h-11 tactile:min-w-11",
+        default: "min-h-9 px-4 py-1.5 tactile:min-h-11 tactile:min-w-11",
         sm: "min-h-8 px-3 py-1 text-xs tactile:min-h-11 tactile:min-w-11",
-        lg: "min-h-12 px-6 text-base",
+        lg: "min-h-12 px-4 py-2.5 text-base sm:px-6",
         icon: "h-9 w-9 shrink-0 tactile:h-11 tactile:w-11",
       },
     },

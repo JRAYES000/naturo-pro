@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useToast } from "@/hooks/use-toast";
+import { plural } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { readAsBase64 } from "@/lib/read-file";
 
@@ -30,7 +31,6 @@ type Item = Consultation & { key: number; shown: FieldKey[] };
 const MAX_BYTES = 5 * 1024 * 1024;
 const localToday = () => new Date().toLocaleDateString("en-CA");
 const isFilled = (c: Consultation) => FIELDS.some(([k]) => c[k].trim());
-const count = (n: number) => `${n} consultation${n > 1 ? "s" : ""}`;
 
 export function NotesImportDialog({ clientId, open, onClose }: { clientId: number; open: boolean; onClose: () => void }) {
   const { toast } = useToast();
@@ -69,7 +69,7 @@ export function NotesImportDialog({ clientId, open, onClose }: { clientId: numbe
         setItems(filled.slice(created));
         return setPartial(`${created} sur ${total} enregistrées. Celles qui restent sont ci-dessous : réessayez dans un instant.`);
       }
-      toast({ title: "Notes importées", description: `${count(created)} dans l'historique.`, variant: "success" });
+      toast({ title: "Notes importées", description: `${plural(created, "consultation")} dans l'historique.`, variant: "success" });
       reset();
       onClose();
     },
@@ -145,7 +145,7 @@ export function NotesImportDialog({ clientId, open, onClose }: { clientId: numbe
             <div className="space-y-4">
               {partial
                 ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive" data-testid="text-import-partial">{partial}</p>
-                : <p className="text-sm">{count(items.length)} à relire. Vérifiez les dates et les rubriques avant d'enregistrer.</p>}
+                : <p className="text-sm">{plural(items.length, "consultation")} à relire. Vérifiez les dates et les rubriques avant d'enregistrer.</p>}
               {truncated && <p className="rounded-md bg-secondary px-3 py-2 text-sm">Texte long : seuls les 40 000 premiers caractères ont été analysés. Importez la suite ensuite.</p>}
               {items.map((c, i) => {
                 const hidden = FIELDS.filter(([k]) => !c.shown.includes(k));
@@ -182,7 +182,7 @@ export function NotesImportDialog({ clientId, open, onClose }: { clientId: numbe
             <DialogFooter className="sm:justify-between">
               <Button variant="ghost" className="tactile:h-11" disabled={save.isPending} onClick={async () => { if (await discard()) { setItems(null); setPartial(""); } }}>Recommencer</Button>
               <Button className="tactile:h-11" onClick={() => save.mutate(filled)} disabled={!filled.length || future || save.isPending} data-testid="button-import-save">
-                {save.isPending ? "Enregistrement…" : `Enregistrer ${count(filled.length)}`}
+                {save.isPending ? "Enregistrement…" : `Enregistrer ${plural(filled.length, "consultation")}`}
               </Button>
             </DialogFooter>
           </>

@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ThumbsDown } from "lucide-react";
 import { Loading } from "@/components/Loading";
 import { LoadError } from "@/components/LoadError";
+import { plural } from "@/lib/format";
 
 type Negative = { messageId: number; question: string; answer: string; createdAt: number };
 
@@ -13,7 +14,6 @@ export function FeedbackReview() {
   const { data, isLoading, isError, error, refetch } = useQuery<{ negative: Negative[]; negativeTotal: number; total: number }>({
     queryKey: ["/api/admin/assistant/feedback"],
   });
-  const plural = (n: number) => (n > 1 ? "s" : "");
   return (
     <div className="card-naturo mb-6" data-testid="card-naturobot-feedback">
       <h2 className="mb-1 flex items-center gap-2 text-lg">
@@ -21,7 +21,7 @@ export function FeedbackReview() {
       </h2>
       <p className="text-sm text-muted-foreground mb-3">
         {data?.total
-          ? `${data.negativeTotal} réponse${plural(data.negativeTotal)} notée${plural(data.negativeTotal)} « pouce bas » sur ${data.total} avis.${data.negativeTotal > data.negative.length ? ` Les ${data.negative.length} plus récentes :` : ""}`
+          ? `${plural(data.negativeTotal, "réponse notée", "réponses notées")} « pouce bas » sur ${data.total} avis.${data.negativeTotal > data.negative.length ? ` Les ${data.negative.length} plus récentes :` : ""}`
           : "Avis des praticiennes sur les réponses de Naturobot."}
       </p>
       {isError ? (

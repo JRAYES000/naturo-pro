@@ -1,5 +1,4 @@
 import { mysqlTable, varchar, text, longtext, int, boolean, bigint, uniqueIndex, index } from "drizzle-orm/mysql-core";
-import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 

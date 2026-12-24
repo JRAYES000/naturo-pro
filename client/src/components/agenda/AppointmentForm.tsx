@@ -25,6 +25,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { dateKey, parseSlot, timeKey } from "@/lib/agenda-time";
 import { durationLabel, formatTarif } from "@/lib/format";
+import { invalidateBilling } from "@/lib/invoicing";
 import { NotifyClient, noticeText } from "./NotifyClient";
 
 export type FormTarget =
@@ -169,7 +170,7 @@ export function AppointmentForm({ target, cats, clients, onClose }: { target: Fo
     onSuccess: (r: { autoInvoice?: "created" | "failed"; clientNotified?: boolean } | unknown[]) => {
       refreshAppointments();
       queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
+      invalidateBilling();
       const result = Array.isArray(r) ? {} : (r as { autoInvoice?: string; clientNotified?: boolean });
       const failed = result.autoInvoice === "failed" || result.clientNotified === false;
       const upcoming = !blocked && startAt !== null && startAt > Date.now();

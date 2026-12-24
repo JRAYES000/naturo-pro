@@ -89,7 +89,10 @@ export function brandThemeVars(primaryHex?: string | null, accentHex?: string | 
   const p = readablePrimary(primaryHex);
   const a = hexToHsl(accentHex || DEFAULT_ACCENT);
   const pale = paleTint(p);
+  const line = (l: number) => `${pale.h} ${Math.min(pale.s, 40)}% ${l}%`;
   return {
+    // Les filets verts du thème détonnent autour d'une page prune ou océan.
+    ...((primaryHex || DEFAULT_PRIMARY).toLowerCase() !== DEFAULT_PRIMARY && { "--border": line(85), "--card-border": line(88) }),
     "--primary": `${p.h} ${p.s}% ${p.l}%`,
     // Lisible sur le crème de la page, donc aussi sous du texte blanc.
     "--primary-foreground": "0 0% 100%",

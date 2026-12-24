@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { appointmentSummary, clientSince, noteAppointment } from "@/lib/client-file";
 import { CABINET_TZ } from "@/lib/format";
-import { STATUS_PILL } from "@/lib/status";
+import { RED, STATUS_PILL } from "@/lib/status";
 import { withIntent } from "@/lib/url-intent";
 import type { Appointment, Client } from "@shared/schema";
 
@@ -50,7 +50,7 @@ export function ClientSummary({ client, appts, notesCount, anamneseReceived, onS
               {client.email ? (
                 <span className={`${STATUS_PILL} gap-1 bg-secondary text-primary`} data-testid="badge-email-ok"><Check className="h-3 w-3" aria-hidden="true" /> E-mail renseigné</span>
               ) : (
-                <span className={`${STATUS_PILL} gap-1 bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300`} title="Sans e-mail, cette cliente ne reçoit ni confirmation ni rappel automatique." data-testid="badge-email-missing">
+                <span className={`${STATUS_PILL} gap-1 ${RED}`} title="Sans e-mail, cette cliente ne reçoit ni confirmation ni rappel automatique." data-testid="badge-email-missing">
                   <X className="h-3 w-3" aria-hidden="true" /> Sans e-mail
                 </span>
               )}

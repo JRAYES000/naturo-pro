@@ -3,7 +3,7 @@ import { Switch, Route, Router, Redirect } from "wouter";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "./lib/queryClient";
 import { useHashLocation } from "./lib/hash-location";
-import { lazyPage } from "./lib/lazy-page";
+import { lazyPage, preloadRoute } from "./lib/lazy-page";
 import { Toaster } from "@/components/ui/toaster";
 import { AuthProvider, ProtectedRoute } from "@/lib/auth";
 import { ConfirmProvider } from "@/hooks/use-confirm";
@@ -133,6 +133,12 @@ const hashMode = () => window.location.hash.startsWith("#/");
 /** Charge le code de la page demandée avant le premier affichage : pas d'écran d'attente à l'ouverture. */
 export async function preloadOpeningPage(): Promise<void> {
   const path = hashMode() ? window.location.hash.slice(1) : window.location.pathname;
+  if (/^\/(app|admin)(\/|\?|$)/.test(path)) {
+    // Le code arrive pendant que la session se vérifie ; il ne retarde pas l'affichage.
+    void AppShell.preload().catch(() => {});
+    preloadRoute(path.split("?")[0]);
+    return;
+  }
   const page =
     path === "/" ? (onTenant ? PublicPage : Landing)
     : /^(\/p\/[^/]+)?\/book(\/|$)/.test(path) ? BookingFlow

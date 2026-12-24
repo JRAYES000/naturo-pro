@@ -23,12 +23,10 @@ import { useToast } from "@/hooks/use-toast";
 import { nomRdv } from "@/lib/agenda";
 import { dateKey, nextQuarter, rangeAround, timeKey, toCalendar } from "@/lib/agenda-time";
 import { useAuth } from "@/lib/auth";
-import { formatDateHeureCabinet, fuseauDifferentDuCabinet } from "@/lib/format";
+import { formatDateHeureCabinet, fuseauDifferentDuCabinet, plural } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { consumeIntent } from "@/lib/url-intent";
 import { format } from "date-fns";
-
-const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
 /** Une réservation en ligne arrive à tout moment : l'agenda resté ouvert la montre dans la minute. */
 const FRESH = { refetchInterval: 60_000, refetchOnWindowFocus: true } as const;
@@ -124,7 +122,7 @@ export default function Agenda() {
       toast({
         title: "Google Agenda synchronisé",
         description: created || updated || deleted
-          ? [created && plural(created, "ajouté", "ajoutés"), updated && plural(updated, "modifié", "modifiés"), deleted && plural(deleted, "retiré", "retirés")].filter(Boolean).join(", ")
+          ? [created && plural(created, "ajouté"), updated && plural(updated, "modifié"), deleted && plural(deleted, "retiré")].filter(Boolean).join(", ")
           : "Rien de nouveau.",
         variant: "success",
       });

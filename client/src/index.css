@@ -59,8 +59,8 @@
 @tailwind components;
 @tailwind utilities;
 
-/* LIGHT MODE — Naturo Pro green palette */
-:root {
+/* Thème clair. `.theme-clair` : un bloc qui reste clair dans l'espace en mode sombre (aperçu de la page publique). */
+:root, .theme-clair {
   color-scheme: light;
   --button-outline: rgba(27, 67, 50, 0.24);
   --badge-outline: rgba(0, 0, 0, 0.05);
@@ -211,7 +211,6 @@
   h2 { font-weight: 700; letter-spacing: -0.02em; }
   h3 { font-weight: 600; letter-spacing: -0.015em; }
   h4 { font-weight: 600; letter-spacing: -0.01em; }
-  .dark h1, .dark h2, .dark h3, .dark h4 { color: hsl(36 38% 95%); }
 
   /* Plus d'air au-dessus d'un titre qu'en dessous : le titre appartient à ce qui suit. */
   h2 + p, h3 + p, h4 + p { margin-top: 0.35rem; }
@@ -250,6 +249,11 @@
     background-color: hsl(var(--muted));
   }
 
+  /* En-tête de page au téléphone : une action seule prend la ligne. Le menu « … » et une pastille gardent leur taille. */
+  @media (max-width: 639px) {
+    .page-actions > :is(a, button, div):only-child:not(.w-9) { width: 100%; }
+  }
+
   /* Serif de titrage (art direction de la landing marketing) */
   .font-display {
     font-family: "Spectral", Georgia, "Times New Roman", serif;
@@ -266,12 +270,6 @@
 }
 
 @layer utilities {
-  /* Avertissements ambrés écrits pour le thème clair : lisibles aussi en sombre. Un fond
-     bg-amber-50 opaque reste clair, son texte foncé aussi. */
-  .dark .text-amber-700:not([class*="bg-amber"], .bg-amber-50 *) { color: rgb(252 211 77); }
-  .dark .bg-amber-50\/60 { background-color: rgb(245 158 11 / 0.12); }
-  .dark .bg-amber-50\/60 .text-amber-900 { color: rgb(253 230 138); }
-
   input[type='search']::-webkit-search-cancel-button { @apply hidden; }
   [contenteditable][data-placeholder]:empty::before {
     content: attr(data-placeholder);

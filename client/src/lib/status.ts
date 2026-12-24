@@ -6,13 +6,12 @@ export type StatusMeta = { label: string; className: string };
 /** Classe de base d'une pilule de statut (fond clair teinté + texte foncé). */
 export const STATUS_PILL = "inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-bold whitespace-nowrap";
 
-// Couleurs sémantiques avec variantes dark (fond translucide + texte clair).
-const AMBER = "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300";
-const EMERALD = "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300";
-const RED = "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300";
-const NEUTRAL = "bg-muted text-muted-foreground";
-
-const SKY = "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300";
+// Tons, avec leur variante sombre (fond translucide, texte clair).
+export const AMBER = "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300";
+export const EMERALD = "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300";
+export const RED = "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300";
+export const NEUTRAL = "bg-muted text-muted-foreground";
+export const SKY = "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300";
 
 export const INVOICE_STATUS: Record<string, StatusMeta> = {
   draft: { label: "Brouillon", className: NEUTRAL },
@@ -58,7 +57,7 @@ export const REMINDER_STATUS: Record<string, StatusMeta> = {
   failed: { label: "Échec", className: RED },
   cancelled: { label: "Annulé", className: NEUTRAL },
   late: { label: "Pris trop tard", className: NEUTRAL },
-  past: { label: "Passé", className: NEUTRAL },
+  past: { label: "Non envoyé", className: NEUTRAL },
 };
 
 /** Questionnaire envoyé à une cliente. */
@@ -71,6 +70,12 @@ export const QUESTIONNAIRE_STATUS: Record<string, StatusMeta> = {
 export const AVAILABILITY_STATUS: Record<string, StatusMeta> = {
   active: { label: "Actif", className: EMERALD },
   inactive: { label: "Inactif", className: NEUTRAL },
+};
+
+/** Forfait de séances d'une cliente. */
+export const PACKAGE_STATUS: Record<string, StatusMeta> = {
+  active: { label: "En cours", className: EMERALD },
+  done: { label: "Terminé", className: NEUTRAL },
 };
 
 /** Formule d'un compte. « expired » se déduit de la date (planStatus), la base ne le stocke pas. */
@@ -94,6 +99,7 @@ export const STATUS_DOMAINS = {
   reminder: REMINDER_STATUS,
   questionnaire: QUESTIONNAIRE_STATUS,
   availability: AVAILABILITY_STATUS,
+  package: PACKAGE_STATUS,
   plan: PLAN_STATUS,
 } as const;
 
@@ -103,5 +109,5 @@ export type StatusDomain = keyof typeof STATUS_DOMAINS;
 export function statusMeta(domain: StatusDomain, status: string | null | undefined): StatusMeta {
   const map = STATUS_DOMAINS[domain] as Record<string, StatusMeta>;
   if (status && map[status]) return map[status];
-  return { label: status || "—", className: "bg-muted text-muted-foreground" };
+  return { label: status || "—", className: NEUTRAL };
 }

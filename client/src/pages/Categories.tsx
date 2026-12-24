@@ -90,7 +90,7 @@ export default function CategoriesPage() {
       />
       <ExampleNotice />
 
-      {cats?.some((c) => c.location === "visio") && <GoogleStatusBanner visioContext />}
+      {cats?.some((c) => c.location === "visio") && <GoogleStatusBanner />}
 
       <HelpNote>
         <p>

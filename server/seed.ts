@@ -85,7 +85,6 @@ export async function seedIfEmpty() {
   for (const c of clientsData) created.push(await storage.createClient(user.id, c));
 
   // Appointments — past and future
-  const day = 24 * 3600 * 1000;
   const cats = [cat1, cat2, cat3];
   const dates = [-10, -7, -3, 0, 1, 3, 5, 8].map(d => {
     const t = new Date(); t.setHours(10, 0, 0, 0); t.setDate(t.getDate() + d); return t;

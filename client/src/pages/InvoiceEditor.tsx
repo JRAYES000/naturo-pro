@@ -21,7 +21,7 @@ import {
   ComplianceCard, EInvoiceCard, MarkPaidCard, PaidOnline, PublicLinkCard, type ComplianceIssue,
 } from "@/components/invoice/InvoiceCards";
 import {
-  InvoiceClientForm, InvoiceClientView, clientDisplayName, type ClientKind, type InvoiceClientFields,
+  InvoiceClientForm, InvoiceClientView, clientDisplayName, type InvoiceClientFields,
 } from "@/components/invoice/InvoiceClient";
 import { InvoiceLinesEditor, InvoiceLinesView } from "@/components/invoice/InvoiceLines";
 import { OverdueBadge } from "@/components/invoice/OverdueBadge";
@@ -38,7 +38,7 @@ import { useCopy } from "@/hooks/use-copy";
 import { useToast } from "@/hooks/use-toast";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useAuth } from "@/lib/auth";
-import { fromDateInput, invalidateBilling, toDateInput } from "@/lib/invoicing";
+import { fromDateInput, invalidateBilling, toDateInput, type ClientKind } from "@/lib/invoicing";
 import { formatDateCabinet, formatPrice } from "@/lib/format";
 import { checkLines, draftTotals, newLine, vatFor, type DraftLine, type LineKind, type LineProblem } from "@/lib/invoice-draft";
 import { statusDisplay } from "@/lib/invoices-list";

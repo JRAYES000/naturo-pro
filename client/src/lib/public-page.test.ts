@@ -47,6 +47,13 @@ test("contraste — palettes proposées lisibles, couleur trop claire signalée"
   }
 });
 
+test("filets : verts d'origine avec le vert de marque, dans la teinte choisie sinon", () => {
+  const vars = (hex?: string) => brandThemeVars(hex) as Record<string, string>;
+  assert.equal(vars()["--border"], undefined);
+  assert.equal(vars("#186749")["--card-border"], undefined);
+  assert.match(vars("#7a2e4f")["--border"], new RegExp(`^${hexToHsl("#7a2e4f").h} `));
+});
+
 test("displayBio — paragraphes gardés, lignes vides en trop retirées", () => {
   assert.equal(displayBio(" Un.\n\n\n\nDeux.\nTrois. "), "Un.\n\nDeux.\nTrois.");
   assert.match(displayBio("  "), /^Naturopathe à votre écoute/);

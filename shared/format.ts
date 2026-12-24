@@ -9,6 +9,10 @@ export const CABINET_TZ = "Europe/Paris";
 type Instant = Date | string | number;
 const NBSP = "\u00a0";
 
+/** Le premier du mois s'écrit « 1er janvier » ; le navigateur rend « 1 janvier ». */
+export const premierDuMois = (date: string): string =>
+  date.replace(/(^|\s)1(\s)(?=\D)/, (_m, before: string, after: string) => `${before}1er${after}`);
+
 /** « 09:00 » */
 export function formatHeureCabinet(d: Instant, tz = CABINET_TZ): string {
   return new Date(d).toLocaleTimeString("fr-FR", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -16,12 +20,17 @@ export function formatHeureCabinet(d: Instant, tz = CABINET_TZ): string {
 
 /** « lundi 3 août 2026 » */
 export function formatJourCabinet(d: Instant, tz = CABINET_TZ): string {
-  return new Date(d).toLocaleDateString("fr-FR", { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  return premierDuMois(new Date(d).toLocaleDateString("fr-FR", { timeZone: tz, weekday: "long", day: "numeric", month: "long", year: "numeric" }));
 }
 
 /** « 3 août 2026 » */
 export function formatDateCabinet(d: Instant, tz = CABINET_TZ): string {
-  return new Date(d).toLocaleDateString("fr-FR", { timeZone: tz, day: "numeric", month: "long", year: "numeric" });
+  return premierDuMois(new Date(d).toLocaleDateString("fr-FR", { timeZone: tz, day: "numeric", month: "long", year: "numeric" }));
+}
+
+/** « 3 août 2026 », « 24 déc. 2026 » : listes et colonnes étroites. */
+export function formatDateCourteCabinet(d: Instant, tz = CABINET_TZ): string {
+  return premierDuMois(new Date(d).toLocaleDateString("fr-FR", { timeZone: tz, day: "numeric", month: "short", year: "numeric" }));
 }
 
 /** « lundi 3 août 2026 à 09:00 » */

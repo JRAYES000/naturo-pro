@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useIsFetching, useMutation, useQuery } from "@tanstack/react-query";
 import { useSearch } from "wouter";
 import {
-  AlertTriangle, CheckCircle2, CreditCard, Mail, Moon, Settings as SettingsIcon, Star, Unplug, UserRound,
+  AlertTriangle, CheckCircle2, CreditCard, Mail, Settings as SettingsIcon, Star, Unplug, UserRound,
 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, PARAMETRES_TABS } from "@/components/SubNav";

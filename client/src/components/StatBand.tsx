@@ -10,6 +10,7 @@
  * dernière cellule impaire prend toute la ligne : pas de case vide de la couleur du filet.
  */
 import type { ReactNode } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 export function StatBand({ children, className }: { children: ReactNode; className?: string }) {
@@ -38,9 +39,9 @@ interface StatCellProps {
 
 export function StatCell({ label, value, sub, valueClassName = "text-heading", testid }: StatCellProps) {
   return (
-    <div className="bg-card px-4 py-3.5" data-testid={testid}>
+    <div className="bg-card px-3 py-3.5 sm:px-4" data-testid={testid}>
       <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={`mt-1 text-2xl font-bold tabular-nums ${valueClassName}`}>{value}</p>
+      <p className={`mt-1 text-xl font-bold tabular-nums sm:text-2xl ${valueClassName}`}>{value}</p>
       {sub && <p className="text-xs text-muted-foreground mt-0.5">{sub}</p>}
     </div>
   );
@@ -49,9 +50,9 @@ export function StatCell({ label, value, sub, valueClassName = "text-heading", t
 /** Cellule de chargement, aux mêmes dimensions qu'une StatCell remplie. */
 export function StatCellSkeleton() {
   return (
-    <div className="bg-card px-4 py-3.5">
-      <div className="h-3 w-24 rounded-sm bg-muted animate-pulse" />
-      <div className="h-7 w-28 rounded-sm bg-muted animate-pulse mt-2" />
+    <div className="bg-card px-3 py-3.5 sm:px-4">
+      <Skeleton className="h-3 w-24 max-w-full rounded-sm" />
+      <Skeleton className="mt-2 h-7 w-28 max-w-full rounded-sm" />
     </div>
   );
 }

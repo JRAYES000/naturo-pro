@@ -82,9 +82,9 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
     return (
       <div className="rounded-md border p-3 text-sm space-y-2" data-testid="block-platform-connected">
         <p className="font-semibold text-foreground flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           Plateforme agréée : {p.name}
-          {p.env === "sandbox" && <span className="text-xs font-normal text-amber-700">(bac à sable)</span>}
+          {p.env === "sandbox" && <span className="text-xs font-normal text-amber-700 dark:text-amber-300">(bac à sable)</span>}
         </p>
         <p className="text-muted-foreground">
           {p.companyName}{p.companyNumber ? `, SIREN ${p.companyNumber}` : ""}.
@@ -178,7 +178,7 @@ export function EInvoicingStatus() {
       </div>
 
       <p className="text-sm flex gap-2">
-        <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+        <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
         <span>
           Vos factures et avoirs émis sont au format <strong>Factur-X</strong> (PDF/A-3 + XML EN 16931),
           le format reconnu par les plateformes agréées, avec les mentions obligatoires de la réforme.
@@ -187,7 +187,7 @@ export function EInvoicingStatus() {
 
       {data.readiness.length === 0 ? (
         <p className="text-sm flex gap-2" data-testid="text-einvoicing-ready">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
           Vos informations légales de facturation sont complètes.
         </p>
       ) : (
@@ -196,7 +196,7 @@ export function EInvoicingStatus() {
             <li key={i.code} className="flex gap-2">
               {i.level === "erreur"
                 ? <CircleAlert className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
-                : <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />}
+                : <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />}
               <span>{i.message}</span>
             </li>
           ))}
@@ -213,7 +213,7 @@ export function EInvoicingStatus() {
           </div>
           <Progress value={pct} className="h-2" />
           {f.revenueCents >= f.thresholdCents * 0.8 && (
-            <p className="text-xs text-amber-700 flex gap-1.5">
+            <p className="text-xs text-amber-700 dark:text-amber-300 flex gap-1.5">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
               Au-delà de {formatPrice(f.thresholdCents)} encaissés dans l'année, la franchise cesse au 1er janvier suivant ;
               au-delà de {formatPrice(f.majoredCents)}, la TVA est due dès le dépassement.
@@ -225,7 +225,7 @@ export function EInvoicingStatus() {
       <ul className="space-y-1 text-xs text-muted-foreground">
         {data.milestones.map((m) => (
           <li key={m.date} className="flex gap-2">
-            <CalendarClock className={`h-3.5 w-3.5 shrink-0 mt-0.5 ${m.date <= today ? "text-emerald-600" : ""}`} />
+            <CalendarClock className={`h-3.5 w-3.5 shrink-0 mt-0.5 ${m.date <= today ? "text-emerald-600 dark:text-emerald-400" : ""}`} />
             <span><strong>{dateFr(m.date)}</strong> : {m.label}</span>
           </li>
         ))}

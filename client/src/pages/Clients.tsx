@@ -29,6 +29,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { triggerDownload } from "@/lib/download";
 import { CABINET_TZ, formatDateHeureCabinet, formatDateNum } from "@/lib/format";
+import { CLIENT_KINDS } from "@/lib/invoicing";
 import { zonedDateKey } from "@shared/zoned-time";
 import { consumeIntent } from "@/lib/url-intent";
 import {
@@ -485,10 +486,7 @@ function NewClientDialog({ open, onClose, existing, onCreated }: { open: boolean
             <Select value={data.clientType} onValueChange={v => setData({ ...data, clientType: v })}>
               <SelectTrigger id="new-client-type" className="mt-1.5" data-testid="select-new-client-type"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="particulier">Particulier</SelectItem>
-                <SelectItem value="entreprise">Entreprise ou professionnel</SelectItem>
-                <SelectItem value="association">Association</SelectItem>
-                <SelectItem value="public">Organisme public</SelectItem>
+                {CLIENT_KINDS.map(([kind, label]) => <SelectItem key={kind} value={kind}>{label}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>

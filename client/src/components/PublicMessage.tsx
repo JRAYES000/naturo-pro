@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, type CSSProperties, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
 interface PublicMessageProps {
@@ -14,6 +14,12 @@ interface PublicMessageProps {
 
 /** Page publique réduite à un message : lien expiré, page introuvable, demande envoyée… */
 export function PublicMessage({ icon: Icon, title, children, action, style, testid }: PublicMessageProps) {
+  // L'onglet dit la même chose que la page ; il reprend son titre si le message disparaît.
+  useEffect(() => {
+    const before = document.title;
+    document.title = title;
+    return () => { if (document.title === title) document.title = before; };
+  }, [title]);
   return (
     <main className="leaf-bg flex min-h-screen items-center justify-center px-4 py-10" style={style} data-testid={testid}>
       <div className="card-naturo w-full max-w-md text-center">

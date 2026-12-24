@@ -379,7 +379,7 @@ export default function PublicPageEditor() {
         <div className="card-naturo mb-5 space-y-3" data-testid="card-completeness">
           <div className="flex items-center justify-between">
             <h2 className="text-base">Complétude de votre page</h2>
-            <span className={`text-sm font-bold ${pct >= 80 ? "text-primary" : "text-amber-700"}`}>{pct}&nbsp;%</span>
+            <span className={`text-sm font-bold ${pct >= 80 ? "text-primary" : "text-amber-700 dark:text-amber-300"}`}>{pct}&nbsp;%</span>
           </div>
           <div className="h-2.5 rounded-full bg-secondary overflow-hidden">
             <div
@@ -412,7 +412,7 @@ export default function PublicPageEditor() {
               de l'annuaire : autant dire lesquels champs la bloquent. */}
           {seo && (
             <div className="flex items-start gap-2 text-xs pt-3 border-t border-border" data-testid="text-seo-status">
-              <Search className={`h-3.5 w-3.5 mt-0.5 shrink-0 ${seo.indexable ? "text-primary" : "text-amber-700"}`} />
+              <Search className={`h-3.5 w-3.5 mt-0.5 shrink-0 ${seo.indexable ? "text-primary" : "text-amber-700 dark:text-amber-300"}`} />
               {seo.indexable ? (
                 <p>
                   <span className="font-bold text-primary">Référencée.</span>{" "}
@@ -420,7 +420,7 @@ export default function PublicPageEditor() {
                 </p>
               ) : (
                 <p>
-                  <span className="font-bold text-amber-700">Pas encore proposée à Google.</span>{" "}
+                  <span className="font-bold text-amber-700 dark:text-amber-300">Pas encore proposée à Google.</span>{" "}
                   <span className="text-muted-foreground">
                     Il manque {seo.missing.join(", ")}. Votre page reste accessible par son lien direct.
                   </span>
@@ -518,7 +518,7 @@ export default function PublicPageEditor() {
                   Un portrait souriant, de face, sur fond clair : c'est la première chose que vos clientes regardent.
                 </p>
                 {/^https?:/.test(draft.photoUrl) && !draft.photoUrl.startsWith("https://images.unsplash.com/") && (
-                  <p className="mt-1 text-xs text-amber-700" data-testid="text-external-photo">
+                  <p className="mt-1 text-xs text-amber-700 dark:text-amber-300" data-testid="text-external-photo">
                     Cette photo vient d'un autre site et ne s'affiche pas sur votre page. Importez-la depuis votre appareil.
                   </p>
                 )}
@@ -541,7 +541,7 @@ export default function PublicPageEditor() {
                     <div className={`h-full ${bioLength >= BIO_RECOMMENDED ? "bg-primary" : "bg-amber-500"}`}
                       style={{ width: `${Math.min(100, (bioLength / BIO_RECOMMENDED) * 100)}%` }} />
                   </div>
-                  <p className={`text-xs shrink-0 ${bioLength >= BIO_RECOMMENDED ? "text-muted-foreground" : "text-amber-700"}`} data-testid="text-bio-counter">
+                  <p className={`text-xs shrink-0 ${bioLength >= BIO_RECOMMENDED ? "text-muted-foreground" : "text-amber-700 dark:text-amber-300"}`} data-testid="text-bio-counter">
                     {bioLength} / {BIO_RECOMMENDED} caractères recommandés
                   </p>
                 </div>
@@ -565,7 +565,7 @@ export default function PublicPageEditor() {
                 <Field
                   label="Ville" error={errorOf("city")}
                   help={cityMissing && (
-                    <span className="text-amber-700" data-testid="text-city-warning">
+                    <span className="text-amber-700 dark:text-amber-300" data-testid="text-city-warning">
                       {online ? "Recommandée." : "Obligatoire pour publier."} Sans ville, votre fiche n'apparaît pas sur « naturopathe [votre ville] ».
                     </span>
                   )}

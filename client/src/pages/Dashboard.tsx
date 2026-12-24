@@ -26,7 +26,7 @@ import { triggerDownload } from "@/lib/download";
 import { useCopyBookingLink } from "@/hooks/use-copy";
 import { useToast } from "@/hooks/use-toast";
 import { FeatureGateInline } from "@/components/FeatureGate";
-import { PendingBookings } from "@/components/PendingBookings";
+import { PendingBookings, refreshAppointments } from "@/components/PendingBookings";
 import {
   type Periode, getPeriodeRange, getComparison, getPeriodeLabel, deltaPct,
   apptsToClose, billingTodo, groupByDay, dayHeading, isSameCabinetDay, untilLabel, withDashboardNote,
@@ -314,7 +314,7 @@ function TodoCard({ toClose, todo, loading, error, onRetry, className = "" }: Lo
   const closeMut = useMutation({
     mutationFn: async (id: number) => (await apiRequest("PATCH", `/api/appointments/${id}`, { status: "completed" })).json(),
     onSuccess: ({ autoInvoice }: { autoInvoice?: "created" | "failed" }) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/appointments"] });
+      refreshAppointments();
       invalidateBilling();
       toast(autoInvoice === "failed"
         ? { title: "Consultation terminée, facture non créée", description: "Créez-la depuis le rendez-vous, dans l'agenda.", variant: "destructive" }
