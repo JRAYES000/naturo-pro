@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { Calendar, CalendarPlus, Copy, Plus, RefreshCw } from "lucide-react";
+import { Calendar, CalendarPlus, Check, Copy, Plus, RefreshCw } from "lucide-react";
 import type { View } from "react-big-calendar";
 import type { Appointment, AppointmentCategory, AvailabilitySlot, Client } from "@shared/schema";
 import { noticePossible } from "@shared/booking";
@@ -13,6 +13,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { GoogleStatusBanner, useGoogleStatus } from "@/components/GoogleStatusBanner";
 import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
+import { Notice } from "@/components/Notice";
 import { PageHeader } from "@/components/PageHeader";
 import { PendingBookings, refreshAppointments } from "@/components/PendingBookings";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { useCopyBookingLink } from "@/hooks/use-copy";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useToast } from "@/hooks/use-toast";
-import { nomRdv } from "@/lib/agenda";
+import { apparenceRdv, nomRdv } from "@/lib/agenda";
 import { dateKey, nextQuarter, rangeAround, timeKey, toCalendar } from "@/lib/agenda-time";
 import { useAuth } from "@/lib/auth";
 import { formatDateHeureCabinet, fuseauDifferentDuCabinet, plural } from "@/lib/format";
@@ -44,9 +45,13 @@ function ColorLegend({ showGoogle }: { showGoogle: boolean }) {
           <span className="h-3 w-3 shrink-0 rounded-full border border-dashed border-primary" />
           Bord pointillé : demande à valider.
         </li>
+        <li className="flex items-center gap-2">
+          <Check className="h-3 w-3 shrink-0" strokeWidth={3} aria-hidden="true" />
+          Coche : la cliente a confirmé sa présence.
+        </li>
         {showGoogle && (
           <li className="flex items-center gap-2">
-            <span className="h-3 w-3 shrink-0 rounded-full bg-gray-400" />
+            <span className="h-3 w-3 shrink-0 rounded-full ring-1 ring-foreground/25" style={{ backgroundColor: apparenceRdv({ source: "google" }, []).fond }} />
             Gris : importé de Google Agenda, à modifier dans Google.
           </li>
         )}
@@ -95,11 +100,12 @@ export default function Agenda() {
     ...FRESH,
   });
   const catsQuery = useQuery<AppointmentCategory[]>({ queryKey: ["/api/categories"] });
-  const { data: slots = [] } = useQuery<AvailabilitySlot[]>({ queryKey: ["/api/availability"] });
+  const slotsQuery = useQuery<AvailabilitySlot[]>({ queryKey: ["/api/availability"] });
   const clientsQuery = useQuery<Client[]>({ queryKey: ["/api/clients"] });
   const { data: google } = useGoogleStatus();
   const appts = useMemo(() => apptsQuery.data ?? [], [apptsQuery.data]);
   const cats = useMemo(() => catsQuery.data ?? [], [catsQuery.data]);
+  const slots = useMemo(() => slotsQuery.data ?? [], [slotsQuery.data]);
   const clients = clientsQuery.data ?? [];
 
   // La fiche ouverte suit les données fraîches, et s'ouvre aussi hors de la période affichée.
@@ -162,14 +168,14 @@ export default function Agenda() {
   });
 
   const failed = (apptsQuery.isError && !apptsQuery.data && apptsQuery) || (catsQuery.isError && !catsQuery.data && catsQuery) || null;
-  const loading = !apptsQuery.data || !catsQuery.data;
+  // Les horaires décident de l'heure en haut de la grille, posée une seule fois à l'ouverture.
+  const loading = !apptsQuery.data || !catsQuery.data || slotsQuery.isPending;
 
   return (
     <AppLayout wide>
       <PageHeader
         title="Agenda"
         icon={Calendar}
-        subtitle="Vos rendez-vous par semaine, par mois, par jour ou en liste."
         actions={
           <>
             {google?.configured && google.connected && (
@@ -178,7 +184,7 @@ export default function Agenda() {
                 {importMut.isPending ? "Synchronisation…" : "Synchroniser Google"}
               </Button>
             )}
-            <Button onClick={() => openNew()} className="flex-1 sm:flex-none" data-testid="button-new-appointment"><Plus /> Nouveau RDV</Button>
+            <Button onClick={() => openNew()} className="flex-1 sm:flex-none" data-testid="button-new-appointment"><Plus /> Nouveau rendez-vous</Button>
           </>
         }
       />
@@ -197,6 +203,14 @@ export default function Agenda() {
         <Loading variant="list" count={6} label="Chargement de l'agenda…" />
       ) : (
         <>
+          {view !== "agenda" && appts.every((a) => a.status === "cancelled") && (
+            <Notice
+              className="mb-4" icon={CalendarPlus} testid="notice-empty-grid"
+              action={copyLink && <Button variant="outline" size="sm" onClick={() => void copyLink()} data-testid="button-grid-copy-link"><Copy /> Copier mon lien</Button>}
+            >
+              Aucun rendez-vous pour l'instant. Choisissez une case pour en ajouter un{copyLink && ", ou envoyez votre lien de réservation"}.
+            </Notice>
+          )}
           <AgendaCalendar
             appts={appts}
             cats={cats}
@@ -218,7 +232,7 @@ export default function Agenda() {
                 testid="empty-agenda"
                 action={
                   <div className="flex flex-wrap justify-center gap-2">
-                    <Button variant="outline" onClick={() => openNew()} data-testid="button-empty-new-appointment"><Plus /> Nouveau RDV</Button>
+                    <Button variant="outline" onClick={() => openNew()} data-testid="button-empty-new-appointment"><Plus /> Nouveau rendez-vous</Button>
                     {copyLink && <Button variant="outline" onClick={() => void copyLink()} data-testid="button-empty-copy-link"><Copy /> Copier mon lien</Button>}
                   </div>
                 }

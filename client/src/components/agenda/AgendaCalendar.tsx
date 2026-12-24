@@ -1,22 +1,23 @@
 /** Calendrier : semaine, mois, jour ou liste. Dates à l'heure du cabinet (voir lib/agenda-time.ts). */
 import { useMemo, type ReactNode } from "react";
-import { Calendar, dateFnsLocalizer, type View } from "react-big-calendar";
+import { Calendar, dateFnsLocalizer, type ToolbarProps, type View } from "react-big-calendar";
 import withDragAndDrop from "react-big-calendar/lib/addons/dragAndDrop";
 import "react-big-calendar/lib/css/react-big-calendar.css";
 import "react-big-calendar/lib/addons/dragAndDrop/styles.css";
 import "./agenda.css";
-import { endOfWeek, format, getDay, isSameDay, parse, startOfDay, startOfWeek } from "date-fns";
+import { endOfDay, endOfWeek, format, getDay, isSameDay, parse, startOfDay, startOfWeek } from "date-fns";
 import { fr } from "date-fns/locale";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { Appointment, AppointmentCategory, AvailabilitySlot } from "@shared/schema";
-import { apparenceRdv, FORMATS_AGENDA, nomRdv, titreRdv } from "@/lib/agenda";
-import { dayBounds, firstOpening, fromCalendar, isAllDay, toCalendar } from "@/lib/agenda-time";
+import { apparenceRdv, FORMATS_AGENDA, initialesRdv, nomRdv, titreRdv } from "@/lib/agenda";
+import { dayBounds, firstOpening, fromCalendar, isAllDay, scrollStart, toCalendar } from "@/lib/agenda-time";
 import { formatHeureCabinet } from "@/lib/format";
 
 export type CalendarEvent = { id: number; title: string; start: Date; end: Date; allDay: boolean; appt: Appointment };
 
 const DnDCalendar = withDragAndDrop<CalendarEvent>(Calendar);
 const VIEWS: View[] = ["month", "week", "day", "agenda"];
+const VIEW_NAMES: Partial<Record<View, string>> = { month: "Mois", week: "Semaine", day: "Jour", agenda: "Liste" };
 const DAY = 86400000;
 
 const localizer = dateFnsLocalizer({
@@ -25,9 +26,30 @@ const localizer = dateFnsLocalizer({
   locales: { fr },
 });
 
-const arrow = (Icon: typeof ChevronLeft, label: string) => (
-  <><Icon className="h-4 w-4" aria-hidden="true" /><span className="sr-only">{label}</span></>
+function Toolbar({ label, view, onNavigate, onView }: ToolbarProps<CalendarEvent>) {
+  return (
+    <div className="rbc-toolbar">
+      <div className="rbc-btn-group">
+        <button type="button" onClick={() => onNavigate("TODAY")}>Aujourd'hui</button>
+        <button type="button" onClick={() => onNavigate("PREV")} aria-label="Précédent"><ChevronLeft className="h-4 w-4" aria-hidden="true" /></button>
+        <button type="button" onClick={() => onNavigate("NEXT")} aria-label="Suivant"><ChevronRight className="h-4 w-4" aria-hidden="true" /></button>
+      </div>
+      <h2 className="rbc-toolbar-label" aria-live="polite">{label}</h2>
+      <div className="rbc-btn-group" role="group" aria-label="Affichage">
+        {VIEWS.map((v) => (
+          <button key={v} type="button" aria-pressed={v === view} className={v === view ? "rbc-active" : undefined} onClick={() => onView(v)}>{VIEW_NAMES[v]}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Mois et ligne « Journée » : la bibliothèque n'y rend pas le rendez-vous atteignable au clavier. */
+const RowEvent = ({ children }: { children: ReactNode }) => (
+  <button type="button" className="block w-full truncate text-left focus:outline-none">{children}</button>
 );
+
+const PRESENCE = "Présence confirmée";
 
 export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate, phone, empty, onOpen, onNew, onMove }: {
   appts: Appointment[];
@@ -52,34 +74,58 @@ export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate,
 
   const hours = useMemo(() => dayBounds(slots, appts), [slots, appts]);
   const dots = phone && view === "month";
+  const initials = phone && view === "week";
 
   // La ligne « Journée » ne prend de la place que si elle montre quelque chose.
   const [from, to] = view === "week"
     ? [startOfWeek(date, { weekStartsOn: 1 }), endOfWeek(date, { weekStartsOn: 1 })]
-    : [startOfDay(date), new Date(startOfDay(date).getTime() + DAY - 1)];
+    : [startOfDay(date), endOfDay(date)];
   const hasAllDay = events.some((e) => (e.allDay || +e.end - +e.start >= DAY) && e.start <= to && e.end > from);
 
-  const components = useMemo(() => ({
-    agenda: {
-      event: ({ event: { appt } }: { event: CalendarEvent }) => {
-        const look = apparenceRdv(appt, cats);
-        const cat = cats.find((c) => c.id === appt.categoryId)?.name;
-        const note = appt.status === "pending" ? "À valider" : appt.status === "completed" ? "Terminé" : appt.clientConfirmedAt ? "Présence confirmée" : "";
+  const components = useMemo(() => {
+    const category = (appt: Appointment) => cats.find((c) => c.id === appt.categoryId)?.name;
+    /** Semaine et jour : la personne, puis la prestation. */
+    const block = {
+      // `slotStart` : seulement sur la ligne « Journée ».
+      event: ({ event: { appt }, slotStart }: { event: CalendarEvent; slotStart?: Date }) => {
+        if (slotStart) return <RowEvent>{nomRdv(appt)}</RowEvent>;
+        const pending = appt.status === "pending";
+        const detail = [pending && "À valider", category(appt)].filter(Boolean).join(" · ");
+        if (initials) return <><span aria-hidden="true">{initialesRdv(appt)}</span><span className="sr-only">{[nomRdv(appt), detail].filter(Boolean).join(", ")}</span></>;
         return (
-          <button type="button" className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-            <span className="w-14 shrink-0 text-sm font-bold tabular-nums text-foreground">{isAllDay(appt) ? "Journée" : formatHeureCabinet(appt.startAt)}</span>
-            <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: look.fond, border: look.bord }} aria-hidden="true" />
-            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              <span className="block text-sm font-semibold text-foreground">{nomRdv(appt)}</span>
-              {(cat || note) && <span className="block text-xs text-muted-foreground">{[note, cat].filter(Boolean).join(" · ")}</span>}
+          <>
+            <span className="flex items-center gap-1">
+              <span className="min-w-0 truncate">{nomRdv(appt)}</span>
+              {!pending && appt.clientConfirmedAt ? <><Check className="h-3 w-3 shrink-0" strokeWidth={3} aria-hidden="true" /><span className="sr-only">{PRESENCE}</span></> : null}
             </span>
-          </button>
+            {detail && <span className="block truncate text-xs font-normal leading-4">{detail}</span>}
+          </>
         );
       },
-    },
-    // Sur téléphone, une case du mois fait 50 px : des pastilles, et le jour s'ouvre au toucher.
-    ...(dots ? {
-      month: {
+    };
+    return {
+      toolbar: Toolbar,
+      week: block,
+      day: block,
+      agenda: {
+        event: ({ event: { appt } }: { event: CalendarEvent }) => {
+          const look = apparenceRdv(appt, cats);
+          const cat = category(appt);
+          const note = appt.status === "pending" ? "À valider" : appt.status === "completed" ? "Terminé" : appt.clientConfirmedAt ? PRESENCE : "";
+          return (
+            <button type="button" className="flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+              <span className="w-14 shrink-0 text-sm font-bold tabular-nums text-foreground">{isAllDay(appt) ? "Journée" : formatHeureCabinet(appt.startAt)}</span>
+              <span className={`h-3 w-3 shrink-0 rounded-full ${look.bord ? "" : "ring-1 ring-foreground/25"}`} style={{ backgroundColor: look.fond, border: look.bord }} aria-hidden="true" />
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <span className="block text-sm font-semibold text-foreground">{nomRdv(appt)}</span>
+                {(cat || note) && <span className="block text-xs text-muted-foreground">{[note, cat].filter(Boolean).join(" · ")}</span>}
+              </span>
+            </button>
+          );
+        },
+      },
+      // Sur téléphone, une case du mois fait 50 px : des pastilles, et le jour s'ouvre au toucher.
+      month: dots ? {
         dateHeader: ({ date: day, label, onDrillDown, isOffRange }: { date: Date; label: string; onDrillDown: (e: React.MouseEvent) => void; isOffRange: boolean }) => {
           const ofDay = events.filter((e) => isSameDay(e.start, day));
           return (
@@ -87,32 +133,39 @@ export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate,
               type="button"
               onClick={onDrillDown}
               className={`flex min-h-16 w-full flex-col items-center gap-1 rounded-sm pt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${isOffRange ? "text-muted-foreground" : "text-foreground"}`}
-              aria-label={`${format(day, "EEEE d MMMM", { locale: fr })}, ${ofDay.length} rendez-vous`}
+              aria-label={`${FORMATS_AGENDA.agendaDateFormat(day)}, ${ofDay.length} rendez-vous`}
             >
               <span className="text-sm">{Number(label)}</span>
               <span className="flex items-center gap-0.5" aria-hidden="true">
                 {ofDay.slice(0, 3).map((e) => {
                   const look = apparenceRdv(e.appt, cats);
-                  return <span key={e.id} className="h-2 w-2 rounded-full" style={{ backgroundColor: look.fond, border: look.bord }} />;
+                  return <span key={e.id} className={`h-2 w-2 rounded-full ${look.bord ? "" : "ring-1 ring-foreground/25"}`} style={{ backgroundColor: look.fond, border: look.bord }} />;
                 })}
               </span>
               {ofDay.length > 3 && <span className="text-xs text-muted-foreground" aria-hidden="true">+{ofDay.length - 3}</span>}
             </button>
           );
         },
+      } : {
+        event: ({ event: { appt, allDay } }: { event: CalendarEvent }) => (
+          <RowEvent>
+            {!allDay && <span className="font-normal tabular-nums">{formatHeureCabinet(appt.startAt)} </span>}
+            {nomRdv(appt)}
+            {appt.status === "pending" && <span className="sr-only">, à valider</span>}
+          </RowEvent>
+        ),
       },
-    } : {}),
-  }), [cats, events, dots]);
+    };
+  }, [cats, events, dots, initials]);
 
   const messages = useMemo(() => ({
-    allDay: "Journée", previous: arrow(ChevronLeft, "Précédent"), next: arrow(ChevronRight, "Suivant"), today: "Aujourd'hui",
-    month: "Mois", week: "Semaine", day: "Jour", agenda: "Liste", date: "Date", time: "Heure", event: "Rendez-vous",
+    allDay: "Journée", date: "Date", time: "Heure", event: "Rendez-vous",
     noEventsInRange: empty as string,
     showMore: (n: number) => (phone ? `+${n}` : `+ ${n} ${n > 1 ? "autres" : "autre"}`),
   }), [empty, phone]);
 
   return (
-    <div className={hasAllDay ? undefined : "agenda-sans-journee"} data-testid="calendar-agenda">
+    <div className={`${hasAllDay ? "" : "agenda-sans-journee"} ${initials ? "agenda-initiales" : ""}`} data-testid="calendar-agenda">
       <DnDCalendar
         localizer={localizer}
         culture="fr"
@@ -127,9 +180,10 @@ export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate,
         getNow={() => toCalendar(Date.now())}
         min={hours.min}
         max={hours.max}
+        scrollToTime={scrollStart({ from, to, now: toCalendar(Date.now()), min: hours.min, slots, events })}
         step={30}
         timeslots={2}
-        popup
+        dayLayoutAlgorithm="no-overlap"
         style={{ height: view === "agenda" ? "auto" : "70vh", minHeight: view === "agenda" ? undefined : 480 }}
         components={components}
         eventPropGetter={(e) => {
@@ -138,6 +192,11 @@ export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate,
           return { style: { backgroundColor: look.fond, color: look.encre, ...(look.bord ? { border: look.bord } : {}) } };
         }}
         onSelectEvent={(e) => onOpen(e.id)}
+        onKeyPressEvent={(ev, e) => {
+          if (!["Enter", " "].includes((e as unknown as React.KeyboardEvent).key)) return;
+          e.preventDefault();
+          onOpen(ev.id);
+        }}
         selectable
         onSelectSlot={({ start }) => {
           if (dots) { onDate(start); onView("day"); return; }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { CalendarCheck, CalendarOff, Clock, CopyPlus, Plus, ShieldCheck, Trash2 } from "lucide-react";
@@ -15,10 +15,13 @@ import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToastAction } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useToast } from "@/hooks/use-toast";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
+import { formatDateCourteCabinet } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { withIntent } from "@/lib/url-intent";
 import { DAYS, sameWeek, STANDARD_WEEK, weekErrors, type DraftSlot } from "@/lib/week-hours";
@@ -58,7 +61,7 @@ export default function Availability() {
 
   async function applyStandardWeek() {
     if (draft.length > 0 && !(await confirm({
-      title: "Remplacer vos horaires par la semaine type ?",
+      title: "Remplacer vos horaires par des horaires types ?",
       description: `Du lundi au vendredi, de 9 h à 12 h et de 14 h à 18 h.${dirty ? " Vos modifications non enregistrées seront perdues." : ""} Rien n'est publié avant l'enregistrement.`,
       confirmLabel: "Remplacer",
       destructive: true,
@@ -89,35 +92,35 @@ export default function Availability() {
           subtitle="Les jours et les heures où vos clientes peuvent réserver."
           icon={Clock}
           actions={
-            <Button variant="outline" className="h-auto min-h-10 w-full whitespace-normal py-2 sm:w-auto" onClick={applyStandardWeek} disabled={!data} data-testid="button-preset-standard">
-              <CalendarCheck aria-hidden="true" /> Semaine type : lun-ven, 9 h-12 h et 14 h-18 h
+            <Button variant="outline" onClick={applyStandardWeek} disabled={!data} title="Du lundi au vendredi, de 9 h à 12 h et de 14 h à 18 h" data-testid="button-preset-standard">
+              <CalendarCheck aria-hidden="true" /> Appliquer des horaires types
             </Button>
           }
         />
         <ExampleNotice />
 
-        <div className="max-w-3xl space-y-6">
-          <HelpNote>
-            <p>
-              Indiquez <strong>les jours et les heures où vous recevez</strong>, par exemple le lundi de 9 h à 12 h.
-              L'application <strong>calcule les créneaux libres</strong> et les propose sur votre page de réservation.
-              Un créneau déjà pris n'apparaît jamais.
-            </p>
-            <ol>
-              <li>Pour un jour donné, choisissez <strong>« Ajouter une plage »</strong>.</li>
-              <li>Indiquez l'heure de <strong>début</strong> et l'heure de <strong>fin</strong>.</li>
-              <li><strong>« Copier sur… »</strong> reprend les plages d'un jour sur d'autres jours.</li>
-              <li>Enregistrez avec la barre qui s'affiche <strong>en bas de l'écran</strong>.</li>
-            </ol>
-            <HelpTip>Un changement d'horaires ne touche pas les rendez-vous déjà pris.</HelpTip>
-          </HelpNote>
+        <HelpNote>
+          <p>
+            Indiquez <strong>les jours et les heures où vous recevez</strong>, par exemple le lundi de 9 h à 12 h.
+            L'application <strong>calcule les créneaux libres</strong> et les propose sur votre page de réservation.
+            Un créneau déjà pris n'apparaît jamais.
+          </p>
+          <ol>
+            <li>Pour un jour donné, choisissez <strong>« Ajouter une plage »</strong>.</li>
+            <li>Indiquez l'heure de <strong>début</strong> et l'heure de <strong>fin</strong>.</li>
+            <li><strong>« Copier sur… »</strong> reprend les plages d'un jour sur d'autres jours.</li>
+            <li>Enregistrez avec la barre qui s'affiche <strong>en bas de l'écran</strong>.</li>
+          </ol>
+          <HelpTip>Un changement d'horaires ne touche pas les rendez-vous déjà pris.</HelpTip>
+        </HelpNote>
 
+        <div className="grid max-w-3xl items-start gap-6 xl:max-w-none xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           {!data ? (
             error ? <LoadError what="vos horaires" error={error} onRetry={refetch} /> : <Loading variant="list" count={5} />
           ) : (
             <section className="card-naturo" aria-labelledby="week-title">
-              <h2 id="week-title" className="text-lg">Semaine type</h2>
-              <p className="mb-4 text-sm text-muted-foreground">Cliquez sur « Enregistrer » pour appliquer vos changements.</p>
+              <h2 id="week-title" className="text-lg">Vos horaires d'ouverture</h2>
+              <p className="mb-4 text-sm text-muted-foreground">Changez une heure : la barre pour enregistrer s'affiche en bas de l'écran.</p>
               <div className="space-y-4">
                 {DAYS.map((d) => {
                   const daySlots = draft.map((s, i) => ({ s, i })).filter(({ s }) => s.dayOfWeek === d.dow);
@@ -125,7 +128,7 @@ export default function Availability() {
                     <div key={d.dow} className="border-b border-border pb-3 last:border-0 last:pb-0">
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3">
                         <h3 className="text-base text-primary">{d.label}</h3>
-                        <div className="-mr-3 flex flex-wrap items-center">
+                        <div className="-mr-3 flex flex-wrap items-center max-[359px]:-ml-3">
                           {daySlots.length > 0 && (
                             <Button
                               variant="ghost" size="sm" aria-expanded={copyMenuFor === d.dow} data-testid={`button-copy-from-${d.dow}`}
@@ -173,7 +176,7 @@ export default function Availability() {
                                 type="time" value={s[key]} onChange={(e) => update(i, { [key]: e.target.value })}
                                 aria-label={`${d.label}, ${name}`} aria-invalid={message ? true : undefined}
                                 aria-describedby={message ? `slot-error-${i}` : undefined}
-                                className={`min-w-0 max-w-32 flex-1 ${message ? "border-destructive" : ""}`} data-testid={testid}
+                                className="min-w-0 max-w-32 flex-1 max-[359px]:[&::-webkit-calendar-picker-indicator]:hidden" data-testid={testid}
                               />
                             );
                             return (
@@ -203,8 +206,10 @@ export default function Availability() {
             </section>
           )}
 
-          <BookingRulesSection />
-          <BlockedDatesSection />
+          <div className="space-y-6">
+            <BlockedDatesSection />
+            <BookingRulesSection />
+          </div>
         </div>
       </div>
 
@@ -222,6 +227,27 @@ const NOTICE_CHOICES: Choice[] = [[0, "Aucun"], [1, "1 h"], [2, "2 h"], [4, "4 h
 const AHEAD_CHOICES: Choice[] = [[14, "2 semaines"], [30, "1 mois"], [60, "2 mois"], [90, "3 mois"], [180, "6 mois"], [null, "Sans limite"]];
 const CANCEL_CHOICES: Choice[] = [[0, "Jusqu'au rendez-vous"], [12, "12 h avant"], [24, "24 h avant"], [48, "48 h avant"], [72, "72 h avant"]];
 
+/** « Sans limite » : une liste Radix refuse la valeur vide. */
+const NO_LIMIT = "none";
+
+function RuleSelect({ label, value, options, unit, onChange, testid, help }: {
+  label: string; value: number | null; options: Choice[]; unit: string; onChange: (v: number | null) => void; testid: string; help?: string;
+}) {
+  const id = useId();
+  // Une valeur posée autrement (72 h, 45 jours) reste affichée au lieu de laisser voir la première ligne.
+  const known = options.some(([v]) => v === value) ? options : [[value, `${value} ${unit}`] as Choice, ...options];
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Select value={String(value ?? NO_LIMIT)} onValueChange={(v) => onChange(v === NO_LIMIT ? null : Number(v))}>
+        <SelectTrigger id={id} aria-describedby={help ? `${id}-help` : undefined} data-testid={testid}><SelectValue /></SelectTrigger>
+        <SelectContent>{known.map(([v, l]) => <SelectItem key={String(v)} value={String(v ?? NO_LIMIT)}>{l}</SelectItem>)}</SelectContent>
+      </Select>
+      {help && <p id={`${id}-help`} className="text-xs text-muted-foreground">{help}</p>}
+    </div>
+  );
+}
+
 function BookingRulesSection() {
   const { toast } = useToast();
   const { data, error, refetch } = useQuery<{ user: Record<string, any> }>({ queryKey: ["/api/profile"] });
@@ -235,20 +261,6 @@ function BookingRulesSection() {
   if (!data?.user) return error ? <LoadError what="vos règles de réservation" error={error} onRetry={refetch} /> : <Loading variant="list" count={1} />;
 
   const u: Record<string, any> = save.isPending ? { ...data.user, ...save.variables } : data.user;
-  const select = (label: string, value: number | null, options: Choice[], unit: string, onChange: (v: number | null) => void, testid: string, help?: string) => {
-    // Une valeur posée autrement (72 h, 45 jours) reste affichée au lieu de laisser voir la première ligne.
-    const known = options.some(([v]) => v === value) ? options : [[value, `${value} ${unit}`] as Choice, ...options];
-    return (
-      <Field label={label} help={help}>
-        <select
-          className="h-10 w-full rounded-md border border-input bg-card px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 md:text-sm"
-          value={value ?? ""} onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))} data-testid={testid}
-        >
-          {known.map(([v, l]) => <option key={String(v)} value={v ?? ""}>{l}</option>)}
-        </select>
-      </Field>
-    );
-  };
 
   return (
     <section className="card-naturo space-y-4" data-testid="section-booking-rules" aria-labelledby="rules-title">
@@ -256,10 +268,10 @@ function BookingRulesSection() {
         <h2 id="rules-title" className="flex items-center gap-2 text-lg"><ShieldCheck className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" /> Règles de réservation en ligne</h2>
         <p className="text-sm text-muted-foreground">Chaque réglage est enregistré dès que vous le changez.</p>
       </div>
-      <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3 sm:items-start">
-        {select("Délai avant un rendez-vous", u.bookingMinNoticeHours ?? 2, NOTICE_CHOICES, "h", (v) => save.mutate({ bookingMinNoticeHours: v ?? 0 }), "select-min-notice")}
-        {select("Réservable jusqu'à", u.bookingMaxDaysAhead || null, AHEAD_CHOICES, "jours", (v) => save.mutate({ bookingMaxDaysAhead: v }), "select-max-ahead")}
-        {select("Annulation ou report en ligne", u.bookingCancelNoticeHours || 0, CANCEL_CHOICES, "h avant", (v) => save.mutate({ bookingCancelNoticeHours: v ?? 0 }), "select-cancel-notice", "Passé ce délai, la cliente doit vous contacter.")}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 xl:grid-cols-1">
+        <RuleSelect label="Délai avant un rendez-vous" value={u.bookingMinNoticeHours ?? 2} options={NOTICE_CHOICES} unit="h" onChange={(v) => save.mutate({ bookingMinNoticeHours: v ?? 0 })} testid="select-min-notice" />
+        <RuleSelect label="Réservable jusqu'à" value={u.bookingMaxDaysAhead || null} options={AHEAD_CHOICES} unit="jours" onChange={(v) => save.mutate({ bookingMaxDaysAhead: v })} testid="select-max-ahead" />
+        <RuleSelect label="Annulation ou report en ligne" value={u.bookingCancelNoticeHours || 0} options={CANCEL_CHOICES} unit="h avant" onChange={(v) => save.mutate({ bookingCancelNoticeHours: v ?? 0 })} testid="select-cancel-notice" help="Passé ce délai, la cliente doit vous contacter." />
       </div>
       <label className="flex cursor-pointer items-start gap-3">
         <Checkbox checked={!!u.bookingRequiresApproval} onCheckedChange={(v) => save.mutate({ bookingRequiresApproval: !!v })} aria-label="Valider chaque demande avant confirmation" data-testid="checkbox-requires-approval" />
@@ -286,7 +298,7 @@ function BookingRulesSection() {
 const WEEKDAY_NAMES = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
 const EMPTY_BLOCK = { startDate: "", endDate: "", reason: "", allDay: true, startTime: "14:00", endTime: "18:00", weekdays: [] as number[] };
 
-const shortDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+const shortDate = (d: string) => formatDateCourteCabinet(`${d}T12:00:00Z`);
 function describeBlock(b: BlockedDate): string {
   const period = b.startDate === b.endDate ? shortDate(b.startDate) : `du ${shortDate(b.startDate)} au ${shortDate(b.endDate)}`;
   const days = b.weekdays ? `chaque ${b.weekdays.split(",").map((d) => WEEKDAY_NAMES[Number(d)]).join(", ")}` : "";
@@ -348,14 +360,14 @@ function BlockedDatesSection() {
       </p>
 
       <form className="mb-5 space-y-4" onSubmit={(e) => { e.preventDefault(); addMut.mutate(); }}>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 xl:grid-cols-2">
           <Field label="Du">
             <Input type="date" value={form.startDate} onChange={(e) => set({ startDate: e.target.value })} data-testid="input-blocked-start" />
           </Field>
           <Field label="Au, inclus" optional error={datesInverted && "La fin doit être après le début."}>
             <Input type="date" value={form.endDate} min={form.startDate || undefined} onChange={(e) => set({ endDate: e.target.value })} data-testid="input-blocked-end" />
           </Field>
-          <Field label="Motif" optional>
+          <Field label="Motif" optional className="xl:col-span-2">
             <Input placeholder="Vacances, formation…" value={form.reason} maxLength={255} onChange={(e) => set({ reason: e.target.value })} data-testid="input-blocked-reason" />
           </Field>
         </div>

@@ -7,6 +7,8 @@
  */
 import { format, isSameMonth, isSameYear } from "date-fns";
 import { fr } from "date-fns/locale";
+import { daysBetween } from "@shared/cabinet-period";
+import { formatHeureCabinet, formatJourCabinet, premierDuMois } from "@shared/format";
 import { contrastRatio } from "./public-page";
 
 const COULEUR_PAR_DEFAUT = "#186749";
@@ -51,16 +53,33 @@ export function titreRdv(rdv: RdvAffiche, prestations: PrestationAffichee[]): st
 export const nomRdv = (rdv: Pick<RdvAffiche, "clientFirstName" | "clientLastName">): string =>
   [rdv.clientFirstName, rdv.clientLastName].map((x) => x?.trim()).filter(Boolean).join(" ") || "Sans nom";
 
-const enFrancais = (motif: string) => (d: Date) => format(d, motif, { locale: fr });
+/** « GG » pour Gabriel Guillaume : la vue Semaine du téléphone. Un seul mot : ses deux premières lettres. */
+export function initialesRdv(rdv: Pick<RdvAffiche, "clientFirstName" | "clientLastName">): string {
+  const mots = [rdv.clientFirstName, rdv.clientLastName].map((x) => x?.trim() ?? "").filter(Boolean);
+  return (mots.length > 1 ? mots[0][0] + mots[1][0] : nomRdv(rdv).slice(0, 2)).toLocaleUpperCase("fr");
+}
+
+const HEURE = 3_600_000;
+/** Échéance d'une demande à valider : « dans 14 min », « dans 5 h », « demain à 14:00 », « samedi à 14:00 », « dans 9 jours ». */
+export function echeance(at: number, now: number): string {
+  const reste = Math.max(0, at - now), jours = daysBetween(now, at);
+  if (reste < HEURE) return `dans ${Math.max(1, Math.round(reste / 60_000))} min`;
+  if (reste < 24 * HEURE || jours < 1) return `dans ${Math.floor(reste / HEURE)} h`;
+  if (jours > 6) return `dans ${jours} jours`;
+  return `${jours === 1 ? "demain" : formatJourCabinet(at).split(" ")[0]} à ${formatHeureCabinet(at)}`;
+}
+
+const enFrancais = (motif: string) => (d: Date) => premierDuMois(format(d, motif, { locale: fr }));
 
 /** « 21 – 27 décembre 2026 », « 28 novembre – 4 décembre 2026 », « 28 décembre 2026 – 3 janvier 2027 ». */
 export function plageDeDates({ start, end }: { start: Date; end: Date }): string {
   const debut = isSameMonth(start, end) ? "d" : isSameYear(start, end) ? "d MMMM" : "d MMMM yyyy";
-  return `${enFrancais(debut)(start)} – ${enFrancais("d MMMM yyyy")(end)}`;
+  return premierDuMois(`${enFrancais(debut)(start)} – ${enFrancais("d MMMM yyyy")(end)}`);
 }
 
 /** Formats de date du calendrier (prop `formats` de react-big-calendar). */
 export const FORMATS_AGENDA = {
+  dateFormat: enFrancais("d"),
   dayFormat: enFrancais("EEE d"),
   weekdayFormat: enFrancais("EEE"),
   monthHeaderFormat: enFrancais("MMMM yyyy"),

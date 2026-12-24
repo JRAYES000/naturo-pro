@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { zonedTimeToUtc } from "@shared/zoned-time";
-import { dateKey, dayBounds, firstOpening, fromCalendar, isAllDay, nextQuarter, parseSlot, rangeAround, timeKey, toCalendar } from "./agenda-time";
+import { dateKey, dayBounds, firstOpening, fromCalendar, isAllDay, nextQuarter, parseSlot, rangeAround, scrollStart, timeKey, toCalendar } from "./agenda-time";
 
 const paris = (y: number, m: number, d: number, h = 0, mi = 0) => zonedTimeToUtc(y, m, d, h, mi);
 
@@ -51,6 +51,24 @@ test("première ouverture du jour, vide si fermé", () => {
   const slots = [{ dayOfWeek: 1, startTime: "14:00", endTime: "18:00" }, { dayOfWeek: 1, startTime: "09:00", endTime: "12:00" }];
   assert.equal(firstOpening(1, slots), "09:00");
   assert.equal(firstOpening(2, slots), "");
+});
+
+test("la grille s'ouvre sur l'heure utile, pas au milieu de la journée", () => {
+  const slots = [{ dayOfWeek: 1, startTime: "09:00", endTime: "12:00" }, { dayOfWeek: 2, startTime: "07:00", endTime: "12:00" }];
+  const jour = (d: number, h = 0, mi = 0) => new Date(2027, 0, d, h, mi);
+  const lire = (from: Date, to: Date, now: Date, events: { start: Date; allDay: boolean }[] = [], min = 7) => {
+    const s = scrollStart({ from, to, now, min: new Date(2000, 0, 1, min), slots, events });
+    assert.equal(s.toDateString(), from.toDateString());
+    return `${s.getHours()}:${String(s.getMinutes()).padStart(2, "0")}`;
+  };
+  const lundi = [jour(4), jour(4, 23, 59)] as const, semaine = [jour(4), jour(10, 23, 59)] as const;
+  assert.equal(lire(...lundi, jour(4, 14, 20)), "13:20", "aujourd'hui : une heure avant maintenant");
+  assert.equal(lire(...lundi, jour(4, 6, 30)), "7:00", "jamais avant le haut de la grille");
+  assert.equal(lire(...lundi, jour(8, 14)), "9:00", "jour passé : la première ouverture");
+  assert.equal(lire(...lundi, jour(1, 14), [{ start: jour(4, 8, 30), allDay: false }, { start: jour(5, 7), allDay: false }]), "8:30", "un rendez-vous avant l'ouverture");
+  assert.equal(lire(...semaine, jour(1, 14)), "7:00", "semaine : le jour qui ouvre le plus tôt");
+  assert.equal(lire(jour(9), jour(9, 23, 59), jour(1, 14), [{ start: jour(9), allDay: true }]), "7:00", "jour fermé");
+  assert.equal(lire(...lundi, jour(1, 14), [], 0), "9:00", "grille qui part de minuit");
 });
 
 test("journée entière Google reconnue, période lue autour du mois", () => {
