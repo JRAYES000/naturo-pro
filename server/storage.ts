@@ -43,6 +43,8 @@ import { db, DB_DRIVER } from "./db";
 import { isDuplicateKeyError } from "./errors";
 import type { SeoProfile } from "./seo-pages";
 import { rankThemes } from "./social-content";
+import { NATUROBOT_FEEDBACK_EVENT } from "./naturobot";
+import { DISCUSSION_DEFAULT_TITLE } from "@shared/naturobot";
 // Fonction pure (formatage du numéro) — pas de cycle : invoices.ts n'importe pas storage.
 import { buildInvoiceNumber, invoiceNumberPrefix, getYearFromMs } from "./invoices";
 import { isProvisionalNumber } from "./einvoicing/document";
@@ -283,6 +285,24 @@ export function serialiserParUser<T>(userId: number, tache: () => Promise<T>): P
   return suivant;
 }
 
+function parseMetadata(raw: string | null): Record<string, unknown> {
+  try { return JSON.parse(raw || "{}") ?? {}; } catch { return {}; }
+}
+
+/** Contenu du Studio sans son fond d'image, qui pèse jusqu'à plusieurs Mo (cf. getContentPostBackground). */
+export type ContentPostSummary = Omit<ContentPost, "backgroundImage">;
+type ContentPostPatch = {
+  body?: string; status?: string; title?: string; publishedAt?: number | null;
+  slidesJson?: string | null; backgroundImage?: string | null;
+};
+const CONTENT_POST_SUMMARY = {
+  id: contentPosts.id, userId: contentPosts.userId, channel: contentPosts.channel,
+  format: contentPosts.format, theme: contentPosts.theme, title: contentPosts.title,
+  body: contentPosts.body, status: contentPosts.status, slidesJson: contentPosts.slidesJson,
+  createdAt: contentPosts.createdAt, updatedAt: contentPosts.updatedAt,
+  publishedAt: contentPosts.publishedAt,
+};
+
 // ── Interface ─────────────────────────────────────────────────────────────────
 export interface IStorage {
   // Users
@@ -464,16 +484,18 @@ export interface IStorage {
   setAssistantInstructions(text: string): Promise<void>;
   listKbDocuments(): Promise<KbDocument[]>;
   createKbDocument(d: { title: string; filename: string | null; mimeType: string | null; charCount: number; status: string; error: string | null; folder?: string | null }): Promise<KbDocument>;
+  updateKbDocument(id: number, patch: { status: string; error: string | null }): Promise<KbDocument | undefined>;
   deleteKbDocument(id: number): Promise<void>;
+  deleteKbChunks(documentId: number): Promise<void>;
   insertKbChunks(rows: { documentId: number; chunkIndex: number; content: string; embedding: string }[]): Promise<void>;
   listAllKbChunks(): Promise<KbChunk[]>;
 
   // Studio contenu
-  createContentPost(d: { userId: number; channel: string; format: string; theme: string | null; title: string; body: string; slidesJson?: string | null; backgroundImage?: string | null }): Promise<ContentPost>;
-  listContentPosts(userId: number, status?: string): Promise<Omit<ContentPost, "backgroundImage">[]>;
+  createContentPost(d: { userId: number; channel: string; format: string; theme: string | null; title: string; body: string; slidesJson?: string | null; backgroundImage?: string | null }): Promise<ContentPostSummary>;
+  listContentPosts(userId: number, status?: string): Promise<ContentPostSummary[]>;
   getContentPostBackground(id: number): Promise<{ userId: number; backgroundImage: string | null } | undefined>;
-  getContentPost(id: number): Promise<ContentPost | undefined>;
-  updateContentPost(id: number, patch: { body?: string; status?: string; title?: string; publishedAt?: number | null }): Promise<ContentPost | undefined>;
+  getContentPost(id: number): Promise<ContentPostSummary | undefined>;
+  updateContentPost(id: number, patch: ContentPostPatch): Promise<ContentPostSummary | undefined>;
   deleteContentPost(id: number): Promise<void>;
   getClientThemeStats(userId: number, sinceMs: number): Promise<Array<{ theme: string; count: number }>>;
   updateUserMarketing(userId: number, patch: { marketingTone: string | null; marketingAudience: string | null }): Promise<void>;
@@ -485,6 +507,7 @@ export interface IStorage {
   listRecentAnalyticsEvents(limit?: number): Promise<AnalyticsEvent[]>;
   listUserAnalyticsEvents(userId: number, event: string): Promise<AnalyticsEvent[]>;
   listAnalyticsEventsByName(event: string, limit?: number): Promise<AnalyticsEvent[]>;
+  deleteNaturobotFeedback(userId: number, match: { discussionId: number } | { messageId: number }): Promise<void>;
   // Lot 1 (action 11) — purge des comptes gratuits inactifs
   listPurgeCandidates(cutoffMs: number): Promise<User[]>;
 }
@@ -1771,7 +1794,7 @@ export class DatabaseStorage implements IStorage {
     const now = Date.now();
     return dbInsertReturning<AiDiscussion>(aiDiscussions, {
       userId: d.userId, clientId: d.clientId, theme: d.theme,
-      title: d.title ?? "Nouvelle discussion", createdAt: now, updatedAt: now,
+      title: d.title ?? DISCUSSION_DEFAULT_TITLE, createdAt: now, updatedAt: now,
     });
   }
   async updateDiscussion(id: number, patch: Partial<{ title: string; theme: string | null; clientId: number | null }>): Promise<AiDiscussion | undefined> {
@@ -1782,6 +1805,9 @@ export class DatabaseStorage implements IStorage {
     await db.update(aiDiscussions).set({ updatedAt: Date.now() }).where(eq(aiDiscussions.id, id));
   }
   async deleteDiscussion(id: number): Promise<void> {
+    const disc = await this.getDiscussion(id);
+    // Un avis garde une copie de la question et de la réponse : elle part avec la discussion.
+    if (disc) await this.deleteNaturobotFeedback(disc.userId, { discussionId: id });
     await db.delete(aiChatMessages).where(eq(aiChatMessages.discussionId, id));
     await db.delete(aiDiscussions).where(eq(aiDiscussions.id, id));
   }
@@ -1790,14 +1816,15 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ── Studio contenu ───────────────────────────────────────────────────────────
-  async createContentPost(d: { userId: number; channel: string; format: string; theme: string | null; title: string; body: string; slidesJson?: string | null; backgroundImage?: string | null }): Promise<ContentPost> {
+  async createContentPost(d: { userId: number; channel: string; format: string; theme: string | null; title: string; body: string; slidesJson?: string | null; backgroundImage?: string | null }): Promise<ContentPostSummary> {
     const now = Date.now();
-    return dbInsertReturning<ContentPost>(contentPosts, {
+    const { backgroundImage: _fond, ...post } = await dbInsertReturning<ContentPost>(contentPosts, {
       userId: d.userId, channel: d.channel, format: d.format, theme: d.theme,
       title: d.title, body: d.body, status: "brouillon",
       slidesJson: d.slidesJson ?? null, backgroundImage: d.backgroundImage ?? null,
       createdAt: now, updatedAt: now, publishedAt: null,
     });
+    return post;
   }
 
   /**
@@ -1806,17 +1833,11 @@ export class DatabaseStorage implements IStorage {
    * Mo à chaque ouverture de la bibliothèque. Le fond est servi à la demande par
    * getContentPostBackground, quand l'utilisateur affiche ou télécharge les visuels.
    */
-  async listContentPosts(userId: number, status?: string): Promise<Omit<ContentPost, "backgroundImage">[]> {
+  async listContentPosts(userId: number, status?: string): Promise<ContentPostSummary[]> {
     const where = status
       ? and(eq(contentPosts.userId, userId), eq(contentPosts.status, status))
       : eq(contentPosts.userId, userId);
-    return db.select({
-      id: contentPosts.id, userId: contentPosts.userId, channel: contentPosts.channel,
-      format: contentPosts.format, theme: contentPosts.theme, title: contentPosts.title,
-      body: contentPosts.body, status: contentPosts.status, slidesJson: contentPosts.slidesJson,
-      createdAt: contentPosts.createdAt, updatedAt: contentPosts.updatedAt,
-      publishedAt: contentPosts.publishedAt,
-    }).from(contentPosts).where(where)
+    return db.select(CONTENT_POST_SUMMARY).from(contentPosts).where(where)
       .orderBy(desc(contentPosts.updatedAt), desc(contentPosts.id));
   }
 
@@ -1828,11 +1849,11 @@ export class DatabaseStorage implements IStorage {
     );
   }
 
-  async getContentPost(id: number): Promise<ContentPost | undefined> {
-    return first(db.select().from(contentPosts).where(eq(contentPosts.id, id)));
+  async getContentPost(id: number): Promise<ContentPostSummary | undefined> {
+    return first(db.select(CONTENT_POST_SUMMARY).from(contentPosts).where(eq(contentPosts.id, id)));
   }
 
-  async updateContentPost(id: number, patch: { body?: string; status?: string; title?: string; publishedAt?: number | null }): Promise<ContentPost | undefined> {
+  async updateContentPost(id: number, patch: ContentPostPatch): Promise<ContentPostSummary | undefined> {
     const set: any = { updatedAt: Date.now() };
     if (patch.body !== undefined) set.body = patch.body;
     if (patch.title !== undefined) set.title = patch.title;
@@ -1842,7 +1863,10 @@ export class DatabaseStorage implements IStorage {
     }
     // Date de publication : prévue (à publier) ou réelle (publié). Alimente le calendrier.
     if (patch.publishedAt !== undefined) set.publishedAt = patch.publishedAt;
-    return dbUpdateReturning<ContentPost>(contentPosts, id, set);
+    if (patch.slidesJson !== undefined) set.slidesJson = patch.slidesJson;
+    if (patch.backgroundImage !== undefined) set.backgroundImage = patch.backgroundImage;
+    await db.update(contentPosts).set(set).where(eq(contentPosts.id, id));
+    return this.getContentPost(id);
   }
 
   async deleteContentPost(id: number): Promise<void> {
@@ -1905,16 +1929,19 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(aiChatMessages.userId, userId), isNull(aiChatMessages.discussionId)));
   }
 
+  // Lire puis incrémenter en une seule tâche : deux demandes simultanées comptent pour deux.
   async incrementAiChatUsage(userId: number, day: string): Promise<number> {
-    const existing = await first<AiChatUsage>(
-      db.select().from(aiChatUsage).where(and(eq(aiChatUsage.userId, userId), eq(aiChatUsage.day, day))),
-    );
-    if (existing) {
-      await db.update(aiChatUsage).set({ count: existing.count + 1 }).where(eq(aiChatUsage.id, existing.id));
-      return existing.count + 1;
-    }
-    await dbInsertReturning<AiChatUsage>(aiChatUsage, { userId, day, count: 1 });
-    return 1;
+    return serialiserParUser(userId, async () => {
+      const existing = await first<AiChatUsage>(
+        db.select().from(aiChatUsage).where(and(eq(aiChatUsage.userId, userId), eq(aiChatUsage.day, day))),
+      );
+      if (existing) {
+        await db.update(aiChatUsage).set({ count: sql`${aiChatUsage.count} + 1` }).where(eq(aiChatUsage.id, existing.id));
+        return existing.count + 1;
+      }
+      await dbInsertReturning<AiChatUsage>(aiChatUsage, { userId, day, count: 1 });
+      return 1;
+    });
   }
   // Rend le crédit d'un appel qui n'a rien produit (erreur OpenRouter, clé absente).
   async decrementAiChatUsage(userId: number, day: string): Promise<void> {
@@ -2123,17 +2150,30 @@ export class DatabaseStorage implements IStorage {
     return dbInsertReturning<KbDocument>(kbDocuments, { ...d, folder: d.folder ?? null, createdAt: Date.now() });
   }
 
+  async updateKbDocument(id: number, patch: { status: string; error: string | null }): Promise<KbDocument | undefined> {
+    return dbUpdateReturning<KbDocument>(kbDocuments, id, patch);
+  }
+
+  async deleteKbChunks(documentId: number): Promise<void> {
+    await db.delete(kbChunks).where(eq(kbChunks.documentId, documentId));
+  }
+
   async deleteKbDocument(id: number): Promise<void> {
-    await db.delete(kbChunks).where(eq(kbChunks.documentId, id));
+    await this.deleteKbChunks(id);
     await db.delete(kbDocuments).where(eq(kbDocuments.id, id));
   }
 
   async insertKbChunks(rows: { documentId: number; chunkIndex: number; content: string; embedding: string }[]): Promise<void> {
-    for (const r of rows) await dbInsertReturning<KbChunk>(kbChunks, { ...r, createdAt: Date.now() });
+    const createdAt = Date.now();
+    for (let i = 0; i < rows.length; i += 100) {
+      await db.insert(kbChunks).values(rows.slice(i, i + 100).map((r) => ({ ...r, createdAt })));
+    }
   }
 
+  /** Passages des supports prêts : un support en cours d'indexation est encore incomplet. */
   async listAllKbChunks(): Promise<KbChunk[]> {
-    return db.select().from(kbChunks);
+    return db.select().from(kbChunks)
+      .where(inArray(kbChunks.documentId, db.select({ id: kbDocuments.id }).from(kbDocuments).where(eq(kbDocuments.status, "ready"))));
   }
 
   // ── Lot 1 (action 9) — analytics de conversion ───────────────────────────────
@@ -2156,10 +2196,24 @@ export class DatabaseStorage implements IStorage {
     return rows as Array<{ event: string; count: number }>;
   }
 
+  /** Derniers événements, tous comptes confondus. Un avis Naturobot y perd sa question et sa réponse : ce sont des données de santé. */
   async listRecentAnalyticsEvents(limit = 50): Promise<AnalyticsEvent[]> {
-    return db.select().from(analyticsEvents)
+    const rows: AnalyticsEvent[] = await db.select().from(analyticsEvents)
       .orderBy(desc(analyticsEvents.createdAt), desc(analyticsEvents.id))
       .limit(limit);
+    return rows.map((e) => {
+      if (e.event !== NATUROBOT_FEEDBACK_EVENT) return e;
+      const { messageId, value } = parseMetadata(e.metadata);
+      return { ...e, metadata: JSON.stringify({ messageId, value }) };
+    });
+  }
+  /** Efface les avis d'une discussion ou d'un message, avec la copie des échanges qu'ils portent. */
+  async deleteNaturobotFeedback(userId: number, match: { discussionId: number } | { messageId: number }): Promise<void> {
+    const [key, id] = Object.entries(match)[0];
+    const events = await this.listUserAnalyticsEvents(userId, NATUROBOT_FEEDBACK_EVENT);
+    // Le JSON se lit ici plutôt qu'en SQL : même résultat sur les deux moteurs.
+    const ids = events.filter((e) => Number(parseMetadata(e.metadata)[key]) === id).map((e) => e.id);
+    if (ids.length) await db.delete(analyticsEvents).where(inArray(analyticsEvents.id, ids));
   }
   async listUserAnalyticsEvents(userId: number, event: string): Promise<AnalyticsEvent[]> {
     return db.select().from(analyticsEvents)

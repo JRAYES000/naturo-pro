@@ -45,6 +45,20 @@ function openrouterHeaders(apiKey: string, stream = false): Record<string, strin
   };
 }
 
+/**
+ * `OPENROUTER_DATA_COLLECTION=deny` : OpenRouter n'envoie la demande qu'à un hébergeur qui ne conserve
+ * pas les données. À activer seulement après un appel réel par modèle : si aucun hébergeur du modèle
+ * n'accepte, OpenRouter refuse et l'IA tombe en panne.
+ */
+export function providerPrivacy(): { provider?: { data_collection: "deny" } } {
+  return process.env.OPENROUTER_DATA_COLLECTION === "deny" ? { provider: { data_collection: "deny" } } : {};
+}
+
+/** Panne du fournisseur : `message` va au journal, jamais à l'écran. */
+function aiError(message: string, status = 502): Error & { status: number } {
+  return Object.assign(new Error(message), { status });
+}
+
 export const SYSTEM_PROMPT = [
   "Tu es un formateur expérimenté en naturopathie qui accompagne des stagiaires et des praticiennes.",
   "Tu réponds TOUJOURS en français, de façon claire, pédagogique et structurée, en vouvoyant la praticienne.",
@@ -97,7 +111,8 @@ export function buildMistralMessages(
 /**
  * Stream un seul appel OpenRouter à partir d'un tableau de messages prêt à l'emploi.
  * Émet les deltas de texte et RETOURNE le `finish_reason` (`"stop"` | `"length"` …).
- * Lève une erreur `.status` (502) si la requête échoue.
+ * Lève une erreur `.status` (502) si la requête échoue, si le fournisseur signale une panne dans le
+ * flux, ou si le flux se ferme sans annoncer sa fin : un conseil tronqué ne doit pas passer pour complet.
  */
 async function* streamMistralSegment(
   messages: Array<{ role: string; content: string }>,
@@ -115,78 +130,71 @@ async function* streamMistralSegment(
       max_tokens: MAX_TOKENS,
       temperature: 0.3,
       stream: true,
+      ...providerPrivacy(),
     }),
     signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
   });
-  if (!res.ok || !res.body) {
-    const e: any = new Error(`OpenRouter ${res.status}`);
-    e.status = 502;
-    throw e;
-  }
+  if (!res.ok || !res.body) throw aiError(`OpenRouter ${res.status}`);
   const reader = (res.body as ReadableStream<Uint8Array>).getReader();
   const decoder = new TextDecoder();
   let buf = "";
-  let finishReason = "stop";
+  let finishReason: string | null = null;
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
+    buf += done ? `${decoder.decode()}\n` : decoder.decode(value, { stream: true });
     const lines = buf.split("\n");
     buf = lines.pop() || "";
     for (const line of lines) {
       const t = line.trim();
       if (!t.startsWith("data:")) continue; // ignore les keep-alives OpenRouter (lignes « : … »)
       const payload = t.slice(5).trim();
-      if (payload === "[DONE]") return finishReason;
+      if (payload === "[DONE]") return finishReason ?? "stop";
+      let j: any;
       try {
-        const j = JSON.parse(payload);
-        const fr = j.choices?.[0]?.finish_reason;
-        if (fr) finishReason = fr;
-        const d = j.choices?.[0]?.delta?.content;
-        if (typeof d === "string" && d) yield d;
+        j = JSON.parse(payload);
       } catch {
-        /* keep-alive / ligne partielle */
+        continue; // keep-alive / ligne partielle
       }
+      const choice = j.choices?.[0];
+      if (j.error || choice?.finish_reason === "error") {
+        throw aiError(`OpenRouter, erreur dans le flux : ${String(j.error?.message ?? "sans détail").slice(0, 200)}`);
+      }
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
+      const d = choice?.delta?.content;
+      if (typeof d === "string" && d) yield d;
     }
+    if (done) break;
   }
+  if (!finishReason) throw aiError("OpenRouter, flux coupé avant la fin");
   return finishReason;
 }
 
 /**
  * Stream une complétion OpenRouter à partir de messages déjà construits, avec
  * CONTINUATION AUTOMATIQUE si la réponse est coupée par la limite de tokens.
- * Erreur `.status` (503 clé absente, 502 échec) propagée seulement si le tout
- * premier segment échoue ; au-delà, on conserve le texte déjà produit.
+ * Erreur `.status` (503 clé absente, 502 échec) à tout moment, même après du texte : l'appelant
+ * garde ce qu'il a reçu et dit que la réponse est incomplète.
  */
 export async function* streamCompletion(
   messages: Array<{ role: string; content: string }>,
   opts?: { model?: string; signal?: AbortSignal },
 ): AsyncGenerator<string, void, unknown> {
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    const e: any = new Error("OPENROUTER_API_KEY manquante");
-    e.status = 503;
-    throw e;
-  }
+  if (!apiKey) throw aiError("OPENROUTER_API_KEY manquante", 503);
   const msgs = [...messages];
   for (let seg = 0; seg < MAX_SEGMENTS; seg++) {
     const gen = streamMistralSegment(msgs, apiKey, opts?.model ?? LLM_MODEL, opts?.signal);
     let segText = "";
-    let finishReason = "stop";
-    try {
-      let r = await gen.next();
-      while (!r.done) {
-        segText += r.value;
-        yield r.value;
-        r = await gen.next();
-      }
-      finishReason = r.value;
-    } catch (e) {
-      if (seg === 0) throw e; // aucun texte fiable → laisser la route gérer l'erreur
-      return; // une reprise a échoué → on s'arrête proprement avec le texte déjà produit
+    let r = await gen.next();
+    while (!r.done) {
+      segText += r.value;
+      yield r.value;
+      r = await gen.next();
     }
-    // Réponse terminée d'elle-même, ou plus de budget de reprise → on s'arrête.
-    if (finishReason !== "length" || seg >= MAX_SEGMENTS - 1 || opts?.signal?.aborted) return;
+    if (r.value !== "length" || opts?.signal?.aborted) return; // réponse terminée d'elle-même
+    // Coupée sans un mot de plus : relancer donnerait la même chose, au même prix.
+    if (!segText) throw aiError("OpenRouter, segment vide arrêté par la limite de longueur");
+    if (seg >= MAX_SEGMENTS - 1) throw aiError("OpenRouter, réponse trop longue malgré les reprises");
     // Coupée par la limite de tokens → on demande la suite et on enchaîne.
     msgs.push({ role: "assistant", content: segText });
     msgs.push({ role: "user", content: CONTINUE_NUDGE });
@@ -198,11 +206,8 @@ export async function* streamCompletion(
  * si la réponse est coupée par manque de place (`finish_reason: "length"`),
  * relance automatiquement le modèle pour qu'il poursuive là où il s'est arrêté,
  * jusqu'à MAX_SEGMENTS. La réponse rendue est ainsi toujours complète, quelle que
- * soit la longueur, sans coupure visible côté utilisateur.
- *
- * Erreur `.status` (503 clé absente, 502 échec) propagée uniquement si le TOUT
- * PREMIER segment échoue ; au-delà, on conserve le texte déjà produit. Le system
- * prompt intègre instructions + contexte RAG via opts.
+ * soit la longueur, sans coupure visible côté utilisateur. Erreurs : voir streamCompletion.
+ * Le system prompt intègre instructions + contexte RAG via opts.
  */
 export async function* streamNaturoAssistant(
   history: ChatTurn[],
@@ -231,11 +236,7 @@ export async function completeText(
   opts?: { maxTokens?: number; temperature?: number },
 ): Promise<string> {
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    const e: any = new Error("OPENROUTER_API_KEY manquante");
-    e.status = 503;
-    throw e;
-  }
+  if (!apiKey) throw aiError("OPENROUTER_API_KEY manquante", 503);
   const res = await fetch(OPENROUTER_CHAT_URL, {
     method: "POST",
     headers: openrouterHeaders(apiKey),
@@ -244,21 +245,14 @@ export async function completeText(
       messages,
       max_tokens: opts?.maxTokens ?? 3000,
       temperature: opts?.temperature ?? 0.4,
+      ...providerPrivacy(),
     }),
     signal: AbortSignal.timeout(STREAM_TIMEOUT_MS),
   });
-  if (!res.ok) {
-    const e: any = new Error(`OpenRouter ${res.status}`);
-    e.status = 502;
-    throw e;
-  }
+  if (!res.ok) throw aiError(`OpenRouter ${res.status}`);
   const data: any = await res.json();
   const text = data?.choices?.[0]?.message?.content;
-  if (typeof text !== "string" || !text.trim()) {
-    const e: any = new Error("Réponse OpenRouter vide");
-    e.status = 502;
-    throw e;
-  }
+  if (typeof text !== "string" || !text.trim()) throw aiError("Réponse OpenRouter vide");
   return text;
 }
 
@@ -271,11 +265,7 @@ export async function completeJson(
   opts?: { maxTokens?: number },
 ): Promise<string> {
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    const e: any = new Error("OPENROUTER_API_KEY manquante");
-    e.status = 503;
-    throw e;
-  }
+  if (!apiKey) throw aiError("OPENROUTER_API_KEY manquante", 503);
   const res = await fetch(OPENROUTER_CHAT_URL, {
     method: "POST",
     headers: openrouterHeaders(apiKey),
@@ -285,21 +275,14 @@ export async function completeJson(
       max_tokens: opts?.maxTokens ?? 4000,
       temperature: 0.1,
       response_format: { type: "json_object" },
+      ...providerPrivacy(),
     }),
     signal: AbortSignal.timeout(STREAM_TIMEOUT_MS),
   });
-  if (!res.ok) {
-    const e: any = new Error(`OpenRouter ${res.status}`);
-    e.status = 502;
-    throw e;
-  }
+  if (!res.ok) throw aiError(`OpenRouter ${res.status}`);
   const data: any = await res.json();
   const text = data?.choices?.[0]?.message?.content;
-  if (typeof text !== "string" || !text.trim()) {
-    const e: any = new Error("Réponse OpenRouter vide");
-    e.status = 502;
-    throw e;
-  }
+  if (typeof text !== "string" || !text.trim()) throw aiError("Réponse OpenRouter vide");
   return text;
 }
 
@@ -326,6 +309,7 @@ export async function generateDiscussionMeta(firstQuestion: string): Promise<{ t
         messages: [{ role: "user", content: prompt }],
         max_tokens: 80, temperature: 0.2,
         response_format: { type: "json_object" },
+        ...providerPrivacy(),
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

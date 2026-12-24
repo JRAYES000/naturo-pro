@@ -42,11 +42,17 @@ export async function generateBackgroundImage(prompt: string): Promise<string | 
       // budget large, mais borné (sinon la requête Express ne se libère jamais).
       signal: AbortSignal.timeout(120_000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.error("[image-fond] OpenRouter", res.status);
+      return null;
+    }
     const data: any = await res.json();
     const url = data?.choices?.[0]?.message?.images?.[0]?.image_url?.url;
-    return typeof url === "string" && url.startsWith("data:") ? url : null;
-  } catch {
+    if (typeof url === "string" && url.startsWith("data:")) return url;
+    console.error("[image-fond] réponse sans image");
+    return null;
+  } catch (e) {
+    console.error("[image-fond]", (e as Error)?.message);
     return null;
   }
 }

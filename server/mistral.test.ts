@@ -1,6 +1,6 @@
 /**
- * Tests unitaires — server/mistral.ts (constructeur de messages).
- * Aucun appel réseau : on teste uniquement buildMistralMessages (fonction pure).
+ * Tests unitaires — server/mistral.ts (messages envoyés, lecture du flux).
+ * Aucun appel réseau : `fetch` est remplacé.
  * Runner : node:test (`npm test`).
  */
 import { test } from "node:test";
@@ -78,4 +78,49 @@ test("streamNaturoAssistant : modèle du chat et arrêt transmis à OpenRouter",
     globalThis.fetch = realFetch;
     if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = prevKey;
   }
+});
+
+/** Joue les flux donnés, un par appel, et rend le texte reçu et l'erreur. */
+async function play(...bodies: string[]): Promise<{ out: string; error: any; calls: number }> {
+  const { streamNaturoAssistant } = await import("./mistral");
+  const realFetch = globalThis.fetch;
+  const prevKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "test";
+  let calls = 0, out = "", error: any = null;
+  globalThis.fetch = (async () => new Response(bodies[Math.min(calls++, bodies.length - 1)], { status: 200 })) as any;
+  try {
+    for await (const d of streamNaturoAssistant([], "Salut")) out += d;
+  } catch (e) {
+    error = e;
+  } finally {
+    globalThis.fetch = realFetch;
+    if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = prevKey;
+  }
+  return { out, error, calls };
+}
+const text = (content: string, finish: string | null = null) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: finish }] })}\n\n`;
+
+test("flux : une panne annoncée dans le flux remonte, avec le texte déjà reçu", async () => {
+  const r = await play(`${text("Début")}data: {"error":{"message":"overloaded"},"choices":[]}\n\n`);
+  assert.equal(r.out, "Début");
+  assert.equal(r.error?.status, 502);
+});
+
+test("flux : fermé sans annoncer sa fin, il est incomplet ; dernière ligne sans saut, elle est lue", async () => {
+  assert.equal((await play(text("Début"))).error?.status, 502);
+  const r = await play(`: attente\n\n${text("Fini", "stop")}`.trimEnd());
+  assert.deepEqual([r.out, r.error], ["Fini", null]);
+});
+
+test("reprise après la limite de longueur : jointe si elle réussit, erreur sinon", async () => {
+  const ok = await play(text("Un, ", "length"), text("deux.", "stop"));
+  assert.deepEqual([ok.out, ok.error, ok.calls], ["Un, deux.", null, 2]);
+  const ko = await play(text("Un, ", "length"), text("de"));
+  assert.equal(ko.out, "Un, de");
+  assert.equal(ko.error?.status, 502);
+});
+
+test("segment vide arrêté par la limite : une seule demande, puis une erreur", async () => {
+  const r = await play(text("", "length"));
+  assert.deepEqual([r.out, r.error?.status, r.calls], ["", 502, 1]);
 });

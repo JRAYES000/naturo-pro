@@ -1,15 +1,22 @@
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { streamNaturoAssistant, generateDiscussionMeta, AI_DAILY_LIMIT, type ChatTurn } from "../mistral";
 import { retrieveRelevantChunks } from "../rag";
 import { programmeFromMarkdown } from "./helpers/programme-bridge";
-import { buildSources, feedbackByMessage, searchSnippet, NATUROBOT_FEEDBACK_EVENT } from "../naturobot";
-import type { AiDiscussion, Client } from "@shared/schema";
-import type { Response } from "express";
+import {
+  buildClientContext, buildSources, feedbackByMessage, ragQuery, searchSnippet, truncateUtf8, NATUROBOT_FEEDBACK_EVENT,
+} from "../naturobot";
+import { errorSummary } from "../errors";
+import { AI_LIMIT_MESSAGE, aiUsageDay, reserveAiCredit } from "./helpers/ai-credit";
+import { CHAT_MAX_CHARS, CHAT_TOO_LONG_MESSAGE, DISCUSSION_DEFAULT_TITLE } from "@shared/naturobot";
+import type { AiDiscussion } from "@shared/schema";
 
 const CONTEXT_LIMIT = 30;
+/** Attente du titre proposé par l'IA, une fois la réponse finie. Au-delà, il arrive tout seul ensuite. */
+const TITLE_WAIT_MS = 1500;
+const INTERRUPTED_NOTE = "\n\n> Réponse interrompue avant la fin. Relancez-la avec « Régénérer ».";
 const createSchema = z.object({
   clientId: z.number().int().positive().nullable().optional(),
   theme: z.string().max(120).nullable().optional(),
@@ -19,23 +26,8 @@ const patchSchema = z.object({
   theme: z.string().max(120).nullable().optional(),
   clientId: z.number().int().positive().nullable().optional(),
 });
-const messageSchema = z.object({ message: z.string().trim().min(1).max(4000) });
+const messageSchema = z.object({ message: z.string().trim().min(1).max(CHAT_MAX_CHARS) });
 const feedbackSchema = z.object({ value: z.union([z.literal(1), z.literal(-1), z.literal(0)]) });
-
-// Construit le bloc « fiche cliente » injecté dans le contexte (champs santé seulement).
-function buildClientContext(c: Client): string {
-  const lines: string[] = [];
-  lines.push(`- Prénom : ${c.firstName}`);
-  if (c.dateOfBirth) {
-    const age = Math.floor((Date.now() - new Date(c.dateOfBirth).getTime()) / 3.15576e10);
-    if (Number.isFinite(age) && age > 0 && age < 120) lines.push(`- Âge : ${age} ans`);
-  }
-  if (c.antecedents?.trim()) lines.push(`- Antécédents : ${c.antecedents.trim()}`);
-  if (c.allergies?.trim()) lines.push(`- Allergies : ${c.allergies.trim()}`);
-  if (c.lifestyleNotes?.trim()) lines.push(`- Hygiène de vie : ${c.lifestyleNotes.trim()}`);
-  if (c.penseBete?.trim()) lines.push(`- Notes : ${c.penseBete.trim()}`);
-  return `Fiche de la cliente concernée (confidentiel, à prendre en compte) :\n${lines.join("\n")}`;
-}
 
 // Vérifie que la discussion existe et appartient à la praticienne.
 async function ownDiscussion(req: AuthedRequest, id: number) {
@@ -52,7 +44,7 @@ export function registerDiscussionRoutes(app: Express): void {
   // Lot 4 (action P4) — indicateur d'usage IA : compteurs déjà enregistrés
   // (ai_chat_usage), simple agrégation mois courant + jour courant.
   app.get("/api/ai-usage", requireAuth, async (req: AuthedRequest, res) => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = aiUsageDay();
     const { month, today: todayCount } = await storage.getAiChatUsageSummary(req.userId!, today.slice(0, 7), today);
     res.json({ month, today: todayCount, dailyLimit: AI_DAILY_LIMIT });
   });
@@ -144,7 +136,10 @@ export function registerDiscussionRoutes(app: Express): void {
     const d = await ownDiscussion(req, Number(req.params.id));
     if (!d) return res.status(404).json({ message: "Discussion introuvable" });
     const p = messageSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) {
+      const tooLong = p.error.issues.some((i) => i.code === "too_big");
+      return res.status(400).json({ message: tooLong ? CHAT_TOO_LONG_MESSAGE : "Données invalides" });
+    }
     await streamReply(req, res, d, p.data.message);
   });
 
@@ -160,8 +155,9 @@ export function registerDiscussionRoutes(app: Express): void {
     await streamReply(req, res, d, last[0].content, [last[0].id, last[1].id]);
   });
 
-  // Avis sur une réponse (pouce haut / bas) : journalisé en événement analytics,
-  // avec la question et la réponse pour la relecture côté administration.
+  // Avis sur une réponse (pouce haut / bas) : journalisé en événement analytics. La question et la
+  // réponse n'y sont recopiées que pour un pouce bas, le seul cas relu par l'administration ; un nouvel
+  // avis efface le précédent, copie comprise.
   app.post("/api/discussions/:id/messages/:messageId/feedback", requireAuth, async (req: AuthedRequest, res) => {
     const d = await ownDiscussion(req, Number(req.params.id));
     if (!d) return res.status(404).json({ message: "Discussion introuvable" });
@@ -171,13 +167,15 @@ export function registerDiscussionRoutes(app: Express): void {
     const i = msgs.findIndex((m) => m.id === Number(req.params.messageId));
     if (i < 0 || msgs[i].role !== "assistant") return res.status(404).json({ message: "Réponse introuvable" });
     const question = [...msgs.slice(0, i)].reverse().find((m) => m.role === "user")?.content ?? "";
-    await storage.createAnalyticsEvent(req.userId!, NATUROBOT_FEEDBACK_EVENT, {
-      messageId: msgs[i].id,
-      discussionId: d.id,
-      value: p.data.value,
-      question: question.slice(0, 1000),
-      answer: msgs[i].content.slice(0, 3000),
-    });
+    await storage.deleteNaturobotFeedback(req.userId!, { messageId: msgs[i].id });
+    if (p.data.value !== 0) {
+      await storage.createAnalyticsEvent(req.userId!, NATUROBOT_FEEDBACK_EVENT, {
+        messageId: msgs[i].id,
+        discussionId: d.id,
+        value: p.data.value,
+        ...(p.data.value === -1 ? { question: question.slice(0, 1000), answer: msgs[i].content.slice(0, 3000) } : {}),
+      });
+    }
     res.json({ ok: true });
   });
 
@@ -203,15 +201,17 @@ export function registerDiscussionRoutes(app: Express): void {
 /**
  * Génère et streame une réponse (texte brut, puis `@@SOURCES@@:` + JSON des sources).
  * `replaceIds` : échange remplacé (régénération), exclu du contexte et supprimé
- * seulement si une nouvelle réponse a bien été produite.
+ * seulement si une nouvelle réponse entière a été produite.
  */
 async function streamReply(req: AuthedRequest, res: Response, d: AiDiscussion, userMessage: string, replaceIds: number[] = []) {
+  // Bouton « Arrêter » ou onglet fermé : on coupe aussi l'appel OpenRouter (tokens payés). Posé dès la
+  // première ligne : un arrêt pendant la préparation passait sinon inaperçu.
+  const abort = new AbortController();
+  res.on("close", () => { if (!res.writableEnded) abort.abort(); });
+
   const userId = req.userId!;
-  const day = new Date().toISOString().slice(0, 10);
-  if ((await storage.incrementAiChatUsage(userId, day)) > AI_DAILY_LIMIT) {
-    await storage.decrementAiChatUsage(userId, day);
-    return res.status(429).json({ message: `Limite quotidienne atteinte (${AI_DAILY_LIMIT} messages/jour). Réessayez demain.` });
-  }
+  const credit = await reserveAiCredit(userId);
+  if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
 
   const prior = (await storage.listDiscussionMessages(d.id, CONTEXT_LIMIT)).filter((m) => !replaceIds.includes(m.id));
   const history: ChatTurn[] = prior.map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));
@@ -221,22 +221,21 @@ async function streamReply(req: AuthedRequest, res: Response, d: AiDiscussion, u
   const metaPromise = isFirstExchange ? generateDiscussionMeta(userMessage).catch(() => null) : null;
   // Préparation en parallèle (consignes, fiche cliente, RAG) : le RAG appelle une API
   // d'embedding, l'attendre en série retardait d'autant le premier mot affiché.
+  const query = ragQuery(prior, userMessage);
   const [instructions, client, retrieved] = await Promise.all([
     storage.getAssistantInstructions(),
     d.clientId != null ? storage.getClient(d.clientId) : Promise.resolve(undefined),
-    retrieveRelevantChunks(userMessage).catch(() => []),
+    query ? retrieveRelevantChunks(query).catch((e) => { console.warn("[rag]", errorSummary(e)); return []; }) : Promise.resolve([]),
   ]);
+  if (abort.signal.aborted) return credit.refund();
   const clientContext = client && client.userId === userId ? buildClientContext(client) : undefined;
 
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("X-Accel-Buffering", "no");
 
-  // Bouton « Arrêter » ou onglet fermé : on coupe aussi l'appel OpenRouter (tokens payés).
-  const abort = new AbortController();
-  res.on("close", () => { if (!res.writableEnded) abort.abort(); });
-
   let full = "";
+  let failure: any = null;
   try {
     for await (const delta of streamNaturoAssistant(history, userMessage, {
       customInstructions: instructions,
@@ -247,41 +246,56 @@ async function streamReply(req: AuthedRequest, res: Response, d: AiDiscussion, u
       full += delta;
       res.write(delta);
     }
-  } catch (e: any) {
-    if (!full) {
-      // Rien produit : l'appel ne compte pas dans le quota du jour.
-      await storage.decrementAiChatUsage(userId, day).catch(() => {});
-      if (abort.signal.aborted) return;
-      res.statusCode = e?.status === 503 ? 503 : 502;
-      return res.end(e?.status === 503
-        ? "L'assistant n'est pas encore disponible. Réessayez plus tard."
-        : "L'assistant n'a pas pu répondre, réessayez dans un instant.");
+  } catch (e) {
+    // Jamais la question ni la fiche dans le journal.
+    if (!abort.signal.aborted) {
+      failure = e;
+      console.error("[naturobot]", errorSummary(e));
     }
   }
-  if (!full) {
-    await storage.decrementAiChatUsage(userId, day).catch(() => {});
-    return res.end();
+  const stopped = abort.signal.aborted;
+
+  if (!full.trim()) {
+    await credit.refund(); // rien produit : l'appel ne compte pas dans le quota du jour
+    if (stopped) return;
+    const unavailable = failure?.status === 503;
+    res.statusCode = unavailable ? 503 : 502;
+    return res.end(unavailable
+      ? "Naturobot n'est pas disponible pour le moment. Réessayez plus tard."
+      : "Naturobot n'a pas pu répondre. Réessayez dans un instant.");
   }
 
-  if (retrieved.length && !abort.signal.aborted) {
+  // Régénération interrompue : la réponse complète d'avant vaut mieux qu'un morceau de la nouvelle.
+  if (replaceIds.length && (failure || stopped)) return res.end();
+  // Discussion supprimée pendant la réponse : rien à enregistrer.
+  if (!(await storage.getDiscussion(d.id))) return res.end();
+
+  if (failure) {
+    full += INTERRUPTED_NOTE;
+    res.write(INTERRUPTED_NOTE);
+  }
+  if (retrieved.length && !stopped) {
     const sources = buildSources(retrieved, await storage.listKbDocuments());
     if (sources.length) res.write(`\n@@SOURCES@@:${JSON.stringify(sources)}`);
   }
 
-  if (replaceIds.length) await storage.deleteDiscussionMessages(d.id, replaceIds);
   await storage.createDiscussionMessage({ discussionId: d.id, userId, role: "user", content: userMessage });
-  await storage.createDiscussionMessage({ discussionId: d.id, userId, role: "assistant", content: full });
+  await storage.createDiscussionMessage({ discussionId: d.id, userId, role: "assistant", content: truncateUtf8(full) });
+  if (replaceIds.length) await storage.deleteDiscussionMessages(d.id, replaceIds);
   await storage.touchDiscussion(d.id);
 
-  // Applique le titre/thème (généré en parallèle) AVANT de clore la réponse, pour
-  // que la liste des discussions réinvalidée côté client l'affiche immédiatement.
+  // Titre et thème : appliqués avant de clore la réponse s'ils sont prêts, pour que la liste des
+  // discussions les affiche aussitôt. Un titre choisi entre-temps par la praticienne est gardé.
   if (metaPromise) {
-    const meta = await metaPromise;
-    if (meta) {
-      const patch: { title: string; theme?: string } = { title: meta.title };
-      if (d.clientId == null && !d.theme) patch.theme = meta.theme;
-      await storage.updateDiscussion(d.id, patch);
-    }
+    const applied = metaPromise.then(async (meta) => {
+      const fresh = await storage.getDiscussion(d.id);
+      if (!meta || !fresh) return;
+      await storage.updateDiscussion(d.id, {
+        title: fresh.title === DISCUSSION_DEFAULT_TITLE ? meta.title : fresh.title,
+        theme: fresh.theme || meta.theme,
+      });
+    }).catch((e) => console.error("[naturobot] titre", errorSummary(e)));
+    await Promise.race([applied, new Promise((r) => setTimeout(r, TITLE_WAIT_MS).unref())]);
   }
   res.end();
 }

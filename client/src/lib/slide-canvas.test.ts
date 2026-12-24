@@ -1,10 +1,10 @@
 /**
  * Tests unitaires — client/src/lib/slide-canvas.ts (logique pure de mise en lignes).
- * Le rendu Canvas lui-même est navigateur ; on teste wrapLines + buildCaptionFile.
+ * Le rendu Canvas lui-même est navigateur ; on teste wrapLines, fitLines, buildCaptionFile.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { wrapLines, buildCaptionFile, stripMarkdown, slideRole } from "./slide-canvas";
+import { wrapLines, fitLines, buildCaptionFile, slideRole } from "./slide-canvas";
 
 // Mesure factice : 10 px par caractère (espaces compris).
 const measure = (s: string) => s.length * 10;
@@ -38,11 +38,13 @@ test("buildCaptionFile — sans hashtags, ne met que la légende", () => {
   assert.ok(!txt.includes("#"));
 });
 
-test("stripMarkdown — retire le gras ** et les autres marqueurs", () => {
-  assert.equal(stripMarkdown("**Des ballonnements après les repas ?**"), "Des ballonnements après les repas ?");
-  assert.equal(stripMarkdown("Le microbiote, ton **allié** silencieux"), "Le microbiote, ton allié silencieux");
-  assert.equal(stripMarkdown("__gras__ et *italique* et `code`"), "gras et italique et code");
-  assert.equal(stripMarkdown("## Titre"), "Titre");
+test("buildCaptionFile — la légende part sans Markdown", () => {
+  assert.equal(buildCaptionFile({ slides: [], caption: "**Ton ventre gonfle ?**", hashtags: ["#Naturo"] }), "Ton ventre gonfle ?\n\n#Naturo\n");
+});
+
+test("fitLines — un texte trop long finit par « … » dans la largeur", () => {
+  assert.deepEqual(fitLines(measure, "aaa bbb ccc", 70, 2), { lines: ["aaa bbb", "ccc"], truncated: false });
+  assert.deepEqual(fitLines(measure, "aaa bbb ccc ddd eee", 70, 2), { lines: ["aaa bbb", "ccc…"], truncated: true });
 });
 
 test("slideRole — couverture, contenu, CTA selon la position", () => {
@@ -52,9 +54,4 @@ test("slideRole — couverture, contenu, CTA selon la position", () => {
   assert.equal(slideRole(4, 5), "cta");
   assert.equal(slideRole(0, 1), "cover");   // slide unique = couverture
   assert.equal(slideRole(1, 2), "cta");     // 2 slides = couverture + CTA
-});
-
-test("stripMarkdown — n'altère pas un texte sans marqueur ni les underscores internes", () => {
-  assert.equal(stripMarkdown("Ton ventre a des choses à te dire."), "Ton ventre a des choses à te dire.");
-  assert.equal(stripMarkdown("marie_dupont"), "marie_dupont");
 });
