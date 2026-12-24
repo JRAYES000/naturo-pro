@@ -17,13 +17,11 @@ export function SpecialtiesInput({
   value,
   onChange,
   suggestions = [],
-  placeholder = "Tapez une spécialité puis Entrée…",
 }: {
   id?: string;
   value: string[];
   onChange: (next: string[]) => void;
   suggestions?: string[];
-  placeholder?: string;
 }) {
   const [input, setInput] = useState("");
 
@@ -71,7 +69,7 @@ export function SpecialtiesInput({
             <button
               type="button"
               onClick={() => removeTag(idx)}
-              className="hover:text-destructive tactile:-my-1 tactile:-mr-2 tactile:p-2"
+              className="inline-flex items-center justify-center hover:text-destructive tactile:-my-1 tactile:-mr-2.5 tactile:h-11 tactile:w-11"
               aria-label={`Retirer ${tag}`}
               data-testid={`button-remove-specialty-${idx}`}
             >
@@ -81,12 +79,12 @@ export function SpecialtiesInput({
         ))}
         <input
           id={id}
-          className="min-w-[140px] flex-1 bg-transparent py-1 text-base outline-none placeholder:text-muted-foreground tactile:min-h-11 md:text-sm"
+          className="min-w-24 flex-1 bg-transparent py-1 text-base outline-none placeholder:text-muted-foreground tactile:min-h-11 md:text-sm"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onKeyDown}
           onBlur={() => addTags(input)}
-          placeholder={value.length === 0 ? placeholder : ""}
+          placeholder={value.length === 0 ? "Ex. : sommeil" : "Ajouter…"}
           data-testid="input-specialties"
         />
       </div>

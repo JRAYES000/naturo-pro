@@ -1,14 +1,15 @@
 import { useEffect } from "react";
 import { useParams, Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, CalendarOff, CloudOff, Clock, Heart, Info, Leaf, MapPin, ShieldCheck } from "lucide-react";
+import { ArrowRight, CalendarOff, CloudOff, Clock, Heart, Leaf, MapPin, ShieldCheck } from "lucide-react";
 import { appointmentPlace, practiceAddress } from "@shared/appointment-place";
-import { practitionerTitle, profileTitle, titleCase } from "@shared/display-name";
+import { practitionerTitle, profileTitle } from "@shared/display-name";
+import { DirectoryButton } from "@/components/DirectoryButton";
+import { Notice } from "@/components/Notice";
 import { PractitionerHeader } from "@/components/PractitionerHeader";
 import { PractitionerPhoto } from "@/components/PractitionerPhoto";
 import { PublicMessage } from "@/components/PublicMessage";
 import { SocialLinks } from "@/components/SocialLinks";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { brandThemeVars } from "@/lib/brand-theme";
@@ -72,7 +73,7 @@ export default function PublicPage() {
     return gone ? (
       <PublicMessage
         icon={CalendarOff} title="Page introuvable" testid="public-page-error"
-        action={<Button asChild size="lg" variant="outline" data-testid="link-go-home"><a href={`https://${getBaseDomain()}/naturopathes`}>Voir l'annuaire des naturopathes</a></Button>}
+        action={<DirectoryButton testid="link-go-home" />}
       >
         <p>Cette page n'existe pas ou n'est plus en ligne. Vérifiez le lien, ou demandez-le à votre praticienne.</p>
       </PublicMessage>
@@ -87,8 +88,7 @@ export default function PublicPage() {
   }
 
   const { categories } = data;
-  const name = titleCase(naturo.name);
-  const city = naturo.city ? titleCase(naturo.city) : null;
+  const { name, city } = naturo;
   const address = practiceAddress({ address: naturo.address, city });
   const bookHref = onSub ? "/book" : `/p/${naturo.slug}/book`;
   // Sans prestation, « Prendre rendez-vous » mènerait à une liste vide.
@@ -131,19 +131,16 @@ export default function PublicPage() {
               {canBook && (
                 <>
                   {!naturo.newClientsAllowed && (
-                    <Alert className="mt-6 max-w-xl" role="note" data-testid="alert-no-new-clients">
-                      <Info className="h-4 w-4" aria-hidden="true" />
-                      <AlertDescription>
-                        {name} n'accepte pas de nouvelle cliente en ligne pour le moment. Déjà suivie&nbsp;? Réservez avec l'adresse e-mail qu'elle connaît.
-                      </AlertDescription>
-                    </Alert>
+                    <Notice className="mt-6 max-w-xl" title={`${name} n'accepte pas de nouvelle cliente en ligne pour le moment.`} testid="alert-no-new-clients">
+                      Déjà suivie&nbsp;? Réservez avec l'adresse e-mail qu'elle connaît.
+                    </Notice>
                   )}
                   <Button asChild size="lg" className="mt-6 w-full sm:w-auto" data-testid="cta-hero-book">
                     <Link href={bookHref}>Prendre rendez-vous <ArrowRight aria-hidden="true" /></Link>
                   </Button>
                   <p className="mt-2 text-sm text-muted-foreground" data-testid="text-booking-promise">
                     {naturo.requiresApproval
-                      ? "Votre demande est transmise, vous recevez la réponse par e-mail sous 48 h."
+                      ? "Vous envoyez une demande : la réponse arrive par e-mail sous 48 h."
                       : "Vous recevez une confirmation par e-mail dès la réservation."}
                   </p>
                 </>

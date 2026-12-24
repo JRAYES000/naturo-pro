@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import {
-  AlertCircle, ArrowLeft, ArrowRight, Calendar as CalIcon, CalendarOff, CalendarSearch, CloudOff, Info, Loader2, MapPin, WifiOff, X,
+  ArrowLeft, ArrowRight, Calendar as CalIcon, CalendarOff, CalendarSearch, CloudOff, Info, Loader2, MapPin, WifiOff, X,
 } from "lucide-react";
 import { appointmentPlace } from "@shared/appointment-place";
 import { BOOKING_LIMITS, bookingContactSchema, homeLocation, type BookingContact } from "@shared/booking-form";
@@ -12,19 +12,21 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { BookingConfirmation } from "@/components/BookingConfirmation";
-import { civilDate, DayGrid, SlotGrid, TimezoneNotice } from "@/components/BookingSlots";
+import { DayGrid, DaysSkeleton, SlotGrid, TimezoneNotice } from "@/components/BookingSlots";
 import { BookingStepIndicator } from "@/components/BookingStepIndicator";
+import { DirectoryButton } from "@/components/DirectoryButton";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
 import { LoadError } from "@/components/LoadError";
+import { Notice } from "@/components/Notice";
 import { PractitionerHeader } from "@/components/PractitionerHeader";
 import { PublicMessage } from "@/components/PublicMessage";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { publicQuery, type PublicCategory } from "@/lib/public-data";
-import { durationLabel, formatDateHeureCabinet, formatTarif, publicPrice } from "@/lib/format";
+import { durationLabel, formatDateHeureCabinet, formatJourCabinet, formatTarif, publicPrice } from "@/lib/format";
+import { civilDate } from "@/lib/booking-days";
 import { brandThemeVars } from "@/lib/brand-theme";
 import { getCurrentTenant, isOnTenantSubdomain } from "@/lib/tenant";
 
@@ -35,14 +37,6 @@ const TRANCHE_DAYS = 30;
 const DEFAULT_HORIZON_DAYS = 365;
 
 const EMPTY_CONTACT: BookingContact = { firstName: "", lastName: "", email: "", phone: "", address: "", notes: "" };
-
-function DaysSkeleton() {
-  return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-busy="true" aria-label="Chargement des créneaux">
-      {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-32 rounded-lg" />)}
-    </div>
-  );
-}
 
 function PageSkeleton() {
   return (
@@ -250,7 +244,7 @@ export default function BookingFlow() {
       return (
         <PublicMessage
           icon={CalendarOff} title="Page introuvable" testid="booking-page-error"
-          action={<Button asChild size="lg" variant="outline" data-testid="button-back-error"><Link href="/">Aller à l'accueil</Link></Button>}
+          action={<DirectoryButton testid="button-back-error" />}
         >
           <p>Cette page de réservation n'existe pas ou n'est plus en ligne. Vérifiez le lien, ou demandez-le à votre praticienne.</p>
         </PublicMessage>
@@ -291,7 +285,7 @@ export default function BookingFlow() {
       <PractitionerHeader
         name={naturo.name} photoUrl={naturo.photoUrl} href={backHref}
         action={step <= 4 && (
-          <Button asChild variant="ghost" className="px-3 text-muted-foreground" data-testid="link-back-public">
+          <Button asChild variant="ghost" className="-mr-3 px-3 text-muted-foreground" data-testid="link-back-public">
             <Link href={backHref}><X aria-hidden="true" /> Quitter</Link>
           </Button>
         )}
@@ -305,18 +299,14 @@ export default function BookingFlow() {
             <StepHeading step={1} lead={<>Avec <strong className="text-foreground">{naturo.name}</strong>.</>}>Choisissez une prestation</StepHeading>
 
             {catGone && (
-              <Alert className="mb-5" role="alert" data-testid="alert-service-gone">
-                <Info className="h-4 w-4" aria-hidden="true" />
-                <AlertDescription>Cette prestation n'est plus proposée.{categories.length > 0 && " Choisissez-en une autre."}</AlertDescription>
-              </Alert>
+              <Notice className="mb-5" tone="warning" icon={Info} role="alert" testid="alert-service-gone">
+                Cette prestation n'est plus proposée.{categories.length > 0 && " Choisissez-en une autre."}
+              </Notice>
             )}
             {!naturo.newClientsAllowed && (
-              <Alert className="mb-5" data-testid="alert-no-new-clients">
-                <Info className="h-4 w-4" aria-hidden="true" />
-                <AlertDescription>
-                  {naturo.name} n'accepte pas de nouvelle cliente en ligne pour le moment. Déjà suivie&nbsp;? Réservez avec l'adresse e-mail qu'elle connaît.
-                </AlertDescription>
-              </Alert>
+              <Notice className="mb-5" title={`${naturo.name} n'accepte pas de nouvelle cliente en ligne pour le moment.`} testid="alert-no-new-clients">
+                Déjà suivie&nbsp;? Réservez avec l'adresse e-mail qu'elle connaît.
+              </Notice>
             )}
 
             {categories.length === 0 ? (
@@ -336,16 +326,18 @@ export default function BookingFlow() {
                       setCategoryId(c.id);
                       goTo(2);
                     }}
-                    className="card-naturo flex flex-col text-left transition-colors hover:border-primary hover:bg-secondary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    className="card-naturo flex items-center gap-3 text-left transition-colors hover:border-primary hover:bg-secondary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                     data-testid={`button-cat-${c.id}`}
                   >
-                    <h2 className="text-lg">{c.name}</h2>
-                    {c.description && <p className="mt-1 text-sm text-muted-foreground">{c.description}</p>}
-                    <span className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                      <span>{durationLabel(c.durationMinutes)}</span>
-                      <strong className="text-primary">{publicPrice(c.priceCents)}</strong>
-                    </span>
-                    <span className="mt-1.5">{placeLine(c.location)}</span>
+                    <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                      <h2 className="text-lg">{c.name}</h2>
+                      {c.description && <p className="mt-1 text-sm text-muted-foreground">{c.description}</p>}
+                      <p className="mb-1.5 mt-3 text-sm">
+                        {durationLabel(c.durationMinutes)} · <strong className="text-primary">{publicPrice(c.priceCents)}</strong>
+                      </p>
+                      {placeLine(c.location)}
+                    </div>
+                    <ArrowRight className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -390,7 +382,7 @@ export default function BookingFlow() {
           <section>
             <StepHeading
               step={3} onBack={goBack}
-              lead={<>Le {civilDate(selectedDay).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}.</>}
+              lead={<>Le {formatJourCabinet(civilDate(selectedDay))}.</>}
             >
               Choisissez un créneau
             </StepHeading>
@@ -421,7 +413,8 @@ export default function BookingFlow() {
               <CalIcon className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
               <div className="min-w-0 space-y-1">
                 <p className="font-bold">{cat.name}</p>
-                <p className="text-sm first-letter:uppercase">{formatDateHeureCabinet(selectedSlot)}, {durationLabel(cat.durationMinutes)}, {publicPrice(cat.priceCents)}</p>
+                <p className="font-bold first-letter:uppercase">{formatDateHeureCabinet(selectedSlot)}</p>
+                <p className="text-sm">{durationLabel(cat.durationMinutes)} · {publicPrice(cat.priceCents)}</p>
                 {placeLine(cat.location)}
                 {cat.depositCents > 0 && <p className="text-sm font-bold" data-testid="text-deposit">{depositSentence(cat)}</p>}
               </div>
@@ -458,10 +451,7 @@ export default function BookingFlow() {
               </Field>
 
               {bookMut.isError && !fieldError && (
-                <Alert variant="destructive" data-testid="alert-booking-error">
-                  <AlertCircle className="h-4 w-4" aria-hidden="true" />
-                  <AlertDescription>{(bookMut.error as Error).message}</AlertDescription>
-                </Alert>
+                <Notice tone="danger" role="alert" testid="alert-booking-error">{(bookMut.error as Error).message}</Notice>
               )}
 
               <Button type="submit" size="lg" className="w-full" disabled={sending} data-testid="button-confirm-booking">

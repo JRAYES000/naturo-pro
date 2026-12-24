@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { Resend } from "resend";
 import { TRIAL_DAYS } from "@shared/plan-access";
-import { formatDateHeureCabinet, formatHeureCabinet, formatPrice } from "@shared/format";
+import { formatDateHeureCabinet, formatHeureCabinet, formatTarif } from "@shared/format";
 import { APP_TZ } from "./timezone";
 import { escapeHtml } from "./html-shell";
 import { emailButtons, emailShell, FOOTER_REPLY, FOOTER_SYSTEM } from "./email-templates/defaults";
@@ -302,7 +302,7 @@ export function renderClientCancellationEmail(opts: {
 }): { subject: string; html: string; text: string } {
   const subject = `Annulation : ${opts.clientName} — ${opts.rdvDateText}`;
   const deposit = opts.depositCents
-    ? `Acompte de ${formatPrice(opts.depositCents)} encaissé : à rembourser ou à conserver selon vos conditions.` : "";
+    ? `Acompte de ${formatTarif(opts.depositCents)} encaissé : à rembourser ou à conserver selon vos conditions.` : "";
   const body = `
     <h1>Annulation reçue</h1>
     <p>Bonjour ${escapeHtml(opts.practitionerFirstName)},</p>

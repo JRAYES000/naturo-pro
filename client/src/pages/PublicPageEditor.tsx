@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
-  ExternalLink, Globe, Copy, Link as LinkIcon, AlertCircle, RotateCcw, Upload,
+  ExternalLink, Globe, Copy, Link as LinkIcon, RotateCcw, Upload,
   User, FileText, MapPin, Share2, Palette, Wand2, Search,
 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
@@ -17,6 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { Field } from "@/components/Field";
 import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
+import { Notice } from "@/components/Notice";
 import { PractitionerPhoto } from "@/components/PractitionerPhoto";
 import { SaveBar } from "@/components/SaveBar";
 import { useCopyBookingLink } from "@/hooks/use-copy";
@@ -122,7 +123,7 @@ function focusField(id: string) {
   if (!el) return;
   const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
-  const target = el.matches("input, textarea, button, label") ? el : el.querySelector<HTMLElement>("input, textarea, button");
+  const target = el.matches("input, textarea, button") ? el : el.querySelector<HTMLElement>("input, textarea, button");
   setTimeout(() => (target as HTMLElement | null)?.focus({ preventScroll: true }), 300);
 }
 
@@ -132,7 +133,7 @@ function Section({ icon: Icon, title, hint, children }: { icon: typeof User; tit
       <div className="flex items-start gap-2 border-b border-border pb-2">
         <Icon className="h-4 w-4 text-primary mt-1 shrink-0" />
         <div>
-          <h2 className="text-base">{title}</h2>
+          <h3 className="text-base">{title}</h3>
           {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
         </div>
       </div>
@@ -184,6 +185,7 @@ export default function PublicPageEditor() {
     });
     prevSaved.current = saved;
   }, [saved]);
+  const photoFile = useRef<HTMLInputElement>(null);
   // Champ refusé par le serveur : l'erreur s'affiche dessous, jusqu'à la prochaine frappe.
   const [refused, setRefused] = useState<{ field: string; message: string } | null>(null);
   const errorOf = (field: keyof Draft) => refused?.field === field && refused.message;
@@ -253,7 +255,10 @@ export default function PublicPageEditor() {
     },
   });
 
-  const save = () => { if (dirty && !slugErr && !saveMut.isPending) saveMut.mutate(); };
+  const save = () => {
+    if (slugErr) return focusField("pp-slug");
+    if (dirty && !saveMut.isPending) saveMut.mutate();
+  };
 
   // Ctrl/Cmd + S pour enregistrer.
   const saveRef = useRef(save);
@@ -277,7 +282,7 @@ export default function PublicPageEditor() {
     return (
       <AppLayout>
         <SubNav group="page-publique" tabs={PAGE_PUBLIQUE_TABS} />
-        <PageHeader title="Page publique" icon={Globe} />
+        <PageHeader title="Ma page publique" icon={Globe} />
         {loadError ? <LoadError what="votre page" error={loadError} onRetry={reload} /> : <Loading />}
       </AppLayout>
     );
@@ -288,10 +293,10 @@ export default function PublicPageEditor() {
       <div className="pb-24">
         <SubNav group="page-publique" tabs={PAGE_PUBLIQUE_TABS} />
         <PageHeader
-          title="Page publique"
+          title="Ma page publique"
           subtitle="Votre vitrine en ligne : présentation, prestations et réservation."
           icon={Globe}
-          actions={publicUrl && (
+          actions={online && publicUrl && (
             <Button asChild variant="outline" data-testid="link-preview-public">
               <a href={publicUrl} target="_blank" rel="noreferrer">Voir ma page <ExternalLink aria-hidden="true" /></a>
             </Button>
@@ -301,14 +306,13 @@ export default function PublicPageEditor() {
 
         {/* Les confirmations passent par l'envoi de Naturo Pro ; les rappels demandent la clé de la praticienne. */}
         {data?.user && !(data.user.hasResendApiKey && data.user.emailFromAddress) && (
-          <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 px-4 py-3 text-sm flex items-start gap-2" data-testid="banner-email-not-configured">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <span>
-              <strong>Vos clientes ne reçoivent pas de rappel la veille.</strong> Les confirmations de réservation partent bien, à
-              votre nom, mais les rappels demandent votre propre clé d'envoi :{" "}
-              <Link href="/app/settings?section=rappels" className="font-semibold underline">l'ajouter dans Paramètres</Link>.
-            </span>
-          </div>
+          <Notice
+            className="mb-5" tone="warning" testid="banner-email-not-configured"
+            title="Vos clientes ne reçoivent pas de rappel la veille."
+            action={<Button asChild variant="outline" size="sm"><Link href="/app/settings?section=rappels">Ajouter ma clé d'envoi</Link></Button>}
+          >
+            Les confirmations de réservation partent bien, à votre nom, mais les rappels demandent votre propre clé d'envoi.
+          </Notice>
         )}
 
         {/* Publication + lien : l'essentiel, en tête de page. */}
@@ -320,9 +324,9 @@ export default function PublicPageEditor() {
                 aria-hidden
               />
               <div>
-                <p className="font-bold" data-testid="text-publication-status">
+                <h2 className="text-lg" data-testid="text-publication-status">
                   {online ? "Votre page est en ligne" : "Votre page est hors ligne"}
-                </p>
+                </h2>
                 <p className="text-xs text-muted-foreground">
                   {online
                     ? "Vos clientes peuvent la consulter et réserver."
@@ -356,21 +360,23 @@ export default function PublicPageEditor() {
 
           <div>
             <Label htmlFor="pp-public-url" className="flex items-center gap-1.5"><LinkIcon className="h-3.5 w-3.5 text-primary" aria-hidden="true" /> Votre lien à partager</Label>
-            <div className="flex items-stretch gap-2 mt-1">
+            <div className="mt-1 flex flex-col gap-2 sm:flex-row">
               <Input
                 id="pp-public-url"
                 readOnly
-                value={publicUrl}
-                className="font-mono text-sm"
+                value={publicUrl.replace("https://", "")}
+                className="text-sm"
                 onClick={(e) => (e.target as HTMLInputElement).select()}
                 data-testid="input-public-url"
               />
-              <Button type="button" variant="outline" onClick={copyPublicUrl} className="shrink-0" aria-label="Copier mon lien" data-testid="button-copy-public-url">
-                <Copy aria-hidden="true" /> <span className="hidden sm:inline">Copier</span>
+              <Button type="button" variant="outline" onClick={copyPublicUrl} data-testid="button-copy-public-url">
+                <Copy aria-hidden="true" /> Copier mon lien
               </Button>
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              À mettre dans votre signature d'e-mail, vos SMS, votre bio Instagram ou votre fiche Google.
+              {online
+                ? "À mettre dans votre signature d'e-mail, vos SMS, votre bio Instagram ou votre fiche Google."
+                : "Ce lien fonctionnera dès que la page sera publiée."}
             </p>
           </div>
         </div>
@@ -378,7 +384,7 @@ export default function PublicPageEditor() {
         {/* Complétude + référencement, regroupés : ce qui manque, en un clic. */}
         <div className="card-naturo mb-5 space-y-3" data-testid="card-completeness">
           <div className="flex items-center justify-between">
-            <h2 className="text-base">Complétude de votre page</h2>
+            <h2 className="text-lg">Complétude de votre page</h2>
             <span className={`text-sm font-bold ${pct >= 80 ? "text-primary" : "text-amber-700 dark:text-amber-300"}`}>{pct}&nbsp;%</span>
           </div>
           <div className="h-2.5 rounded-full bg-secondary overflow-hidden">
@@ -392,15 +398,9 @@ export default function PublicPageEditor() {
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <span className="text-muted-foreground mr-1">À compléter :</span>
               {missing.map((m) => (
-                <button
-                  key={m.field}
-                  type="button"
-                  onClick={() => focusField(FIELD_IDS[m.field])}
-                  className="rounded-sm border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-800 hover:bg-amber-100 tactile:min-h-11 tactile:px-3"
-                  data-testid={`button-complete-${m.field}`}
-                >
+                <Button key={m.field} type="button" variant="outline" size="sm" onClick={() => focusField(FIELD_IDS[m.field])} data-testid={`button-complete-${m.field}`}>
                   {m.label}
-                </button>
+                </Button>
               ))}
             </div>
           ) : (
@@ -422,7 +422,7 @@ export default function PublicPageEditor() {
                 <p>
                   <span className="font-bold text-amber-700 dark:text-amber-300">Pas encore proposée à Google.</span>{" "}
                   <span className="text-muted-foreground">
-                    Il manque {seo.missing.join(", ")}. Votre page reste accessible par son lien direct.
+                    Il manque {seo.missing.join(", ")}.{online && " Votre page reste accessible par son lien direct."}
                   </span>
                 </p>
               )}
@@ -433,6 +433,7 @@ export default function PublicPageEditor() {
         {/* Deux colonnes : formulaire + aperçu live */}
         <div className="grid grid-cols-1 lg:grid-cols-[1fr,360px] gap-5 items-start">
           <div className="card-naturo space-y-8">
+            <h2 className="text-lg">Contenu de la page</h2>
             <Section icon={User} title="Identité">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="Nom affiché" error={errorOf("name")}>
@@ -442,9 +443,9 @@ export default function PublicPageEditor() {
                   <Field
                     label="Adresse de la page"
                     error={slugErr ? <span data-testid="text-slug-error">{slugErr}</span> : errorOf("slug")}
-                    help={slugChanged ? (
+                    help={!slugErr && (slugChanged ? (
                       <span data-testid="text-slug-change-warning">Vos anciens liens et QR codes mèneront à cette nouvelle adresse.</span>
-                    ) : <span className="block truncate">{tenantPathUrl(draft.slug).replace("https://", "")}</span>}
+                    ) : <span className="block truncate">{tenantPathUrl(draft.slug).replace("https://", "")}</span>)}
                   >
                     <Input
                       id="pp-slug" value={draft.slug} autoCapitalize="none" spellCheck={false}
@@ -465,50 +466,47 @@ export default function PublicPageEditor() {
                 <p className="mb-1.5 text-sm font-semibold">Photo de profil</p>
                 <div className="flex items-center gap-3">
                   <PractitionerPhoto name={draft.name || "?"} photoUrl={draft.photoUrl} className="h-16 w-16 text-2xl" />
-                  <div className="flex flex-col gap-2">
-                    <label id="pp-photo" tabIndex={0}
-                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); (e.currentTarget.querySelector("input") as HTMLInputElement)?.click(); } }}
-                      className="inline-flex min-h-9 w-fit cursor-pointer items-center gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm font-semibold hover:bg-secondary tactile:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                      data-testid="label-upload-photo">
-                      <Upload className="h-4 w-4" aria-hidden="true" />
-                      {draft.photoUrl ? "Changer la photo" : "Importer une photo"}
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        className="hidden"
-                        data-testid="input-photo-file"
-                        onChange={async (e) => {
-                          const input = e.target;
-                          const file = input.files?.[0];
-                          if (!file) return;
-                          // Photo d'iPhone : le navigateur ne sait pas la lire.
-                          if (/hei[cf]$/i.test(file.type) || /\.hei[cf]$/i.test(file.name)) {
-                            toast({
-                              title: "Format HEIC non pris en charge",
-                              description: "Enregistrez la photo en JPEG ou PNG, ou choisissez-la directement depuis votre téléphone.", variant: "destructive",
-                            });
-                            input.value = "";
-                            return;
-                          }
-                          // Garde-fou large : le fichier d'origine n'a plus besoin d'être déjà
-                          // compressé (resizeImageFile s'en charge) — seuil élevé pour éviter
-                          // uniquement un cas dégénéré qui ferait ramer le navigateur.
-                          if (file.size > 15 * 1024 * 1024) {
-                            toast({ title: "Image trop lourde", description: "Maximum 15 Mo pour le fichier d'origine.", variant: "destructive" });
-                            input.value = "";
-                            return;
-                          }
-                          try {
-                            set("photoUrl", await resizeImageFile(file));
-                          } catch {
-                            toast({ title: "Photo illisible", description: "Choisissez une image JPEG, PNG ou WebP.", variant: "destructive" });
-                          }
+                  <div className="flex flex-col items-start gap-2">
+                    <Button type="button" variant="outline" size="sm" id="pp-photo" onClick={() => photoFile.current?.click()} data-testid="label-upload-photo">
+                      <Upload aria-hidden="true" /> {draft.photoUrl ? "Changer la photo" : "Ajouter une photo"}
+                    </Button>
+                    <input
+                      ref={photoFile}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      data-testid="input-photo-file"
+                      onChange={async (e) => {
+                        const input = e.target;
+                        const file = input.files?.[0];
+                        if (!file) return;
+                        // Photo d'iPhone : le navigateur ne sait pas la lire.
+                        if (/hei[cf]$/i.test(file.type) || /\.hei[cf]$/i.test(file.name)) {
+                          toast({
+                            title: "Format HEIC non pris en charge",
+                            description: "Enregistrez la photo en JPEG ou PNG, ou choisissez-la directement depuis votre téléphone.", variant: "destructive",
+                          });
                           input.value = "";
-                        }}
-                      />
-                    </label>
+                          return;
+                        }
+                        // Garde-fou large : le fichier d'origine n'a plus besoin d'être déjà
+                        // compressé (resizeImageFile s'en charge) — seuil élevé pour éviter
+                        // uniquement un cas dégénéré qui ferait ramer le navigateur.
+                        if (file.size > 15 * 1024 * 1024) {
+                          toast({ title: "Image trop lourde", description: "Maximum 15 Mo pour le fichier d'origine.", variant: "destructive" });
+                          input.value = "";
+                          return;
+                        }
+                        try {
+                          set("photoUrl", await resizeImageFile(file));
+                        } catch {
+                          toast({ title: "Photo illisible", description: "Choisissez une image JPEG, PNG ou WebP.", variant: "destructive" });
+                        }
+                        input.value = "";
+                      }}
+                    />
                     {draft.photoUrl && (
-                      <Button type="button" variant="ghost" size="sm" className="w-fit" onClick={() => set("photoUrl", "")} data-testid="button-remove-photo">
+                      <Button type="button" variant="ghost" size="sm" onClick={() => set("photoUrl", "")} data-testid="button-remove-photo">
                         Retirer la photo
                       </Button>
                     )}
@@ -566,7 +564,7 @@ export default function PublicPageEditor() {
                   label="Ville" error={errorOf("city")}
                   help={cityMissing && (
                     <span className="text-amber-700 dark:text-amber-300" data-testid="text-city-warning">
-                      {online ? "Recommandée." : "Obligatoire pour publier."} Sans ville, votre fiche n'apparaît pas sur « naturopathe [votre ville] ».
+                      {online ? "Recommandée." : "Obligatoire pour publier."} Sans ville, votre fiche n'apparaît pas sur «&nbsp;naturopathe [votre&nbsp;ville]&nbsp;».
                     </span>
                   )}
                 >
@@ -595,7 +593,7 @@ export default function PublicPageEditor() {
             <Section icon={Palette} title="Apparence">
               <div className="flex flex-wrap gap-2" role="group" aria-label="Palettes proposées">
                 {COLOR_PRESETS.map((p) => {
-                  const active = draft.primaryColor.toLowerCase() === p.primary.toLowerCase() && draft.accentColor.toLowerCase() === p.accent.toLowerCase();
+                  const active = draft.primaryColor.toLowerCase() === p.primary.toLowerCase();
                   return (
                     <button
                       key={p.name}
@@ -605,10 +603,7 @@ export default function PublicPageEditor() {
                       className={`flex items-center gap-2 rounded-md border py-1.5 pl-1.5 pr-3 text-xs font-bold tactile:min-h-11 ${active ? "border-primary bg-secondary" : "border-input hover:bg-secondary"}`}
                       data-testid={`button-preset-${p.name.toLowerCase()}`}
                     >
-                      <span className="flex">
-                        <span className="h-5 w-5 rounded-sm" style={{ background: p.primary }} />
-                        <span className="h-5 w-5 rounded-sm -ml-1.5" style={{ background: p.accent }} />
-                      </span>
+                      <span className="h-5 w-5 rounded-sm" style={{ background: p.primary }} />
                       {p.name}
                     </button>
                   );
@@ -623,24 +618,14 @@ export default function PublicPageEditor() {
                     className="h-9 w-12 cursor-pointer rounded-sm border border-input bg-transparent tactile:h-11"
                     data-testid="input-primary-color"
                   />
-                  <span>Couleur principale</span>
+                  <span>Couleur de votre page</span>
                 </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="color"
-                    value={draft.accentColor}
-                    onChange={(e) => set("accentColor", e.target.value)}
-                    className="h-9 w-12 cursor-pointer rounded-sm border border-input bg-transparent tactile:h-11"
-                    data-testid="input-accent-color"
-                  />
-                  <span>Couleur d'accent</span>
-                </label>
-                {(draft.primaryColor !== DEFAULT_PRIMARY || draft.accentColor !== DEFAULT_ACCENT) && (
+                {draft.primaryColor.toLowerCase() !== DEFAULT_PRIMARY && (
                   <Button
                     type="button" variant="ghost" size="sm" data-testid="button-reset-colors"
                     onClick={() => setDraft((d) => ({ ...d, primaryColor: DEFAULT_PRIMARY, accentColor: DEFAULT_ACCENT }))}
                   >
-                    <RotateCcw aria-hidden="true" /> Couleurs d'origine
+                    <RotateCcw aria-hidden="true" /> Couleur d'origine
                   </Button>
                 )}
               </div>
@@ -655,7 +640,7 @@ export default function PublicPageEditor() {
           {/* Aperçu live + QR code */}
           <div className="lg:sticky lg:top-4 space-y-5">
             <div>
-              <h2 className="mb-2 text-base">Aperçu</h2>
+              <h2 className="mb-2 text-lg">Aperçu</h2>
               <PublicPagePreview
                 name={draft.name}
                 bio={draft.bio}
@@ -677,7 +662,7 @@ export default function PublicPageEditor() {
         </div>
       </div>
 
-      <SaveBar dirty={dirty} saving={saveMut.isPending} canSave={!slugErr} onSave={save} onDiscard={() => { setDraft(saved); setRefused(null); }} />
+      <SaveBar dirty={dirty} saving={saveMut.isPending} onSave={save} onDiscard={() => { setDraft(saved); setRefused(null); }} />
     </AppLayout>
   );
 }

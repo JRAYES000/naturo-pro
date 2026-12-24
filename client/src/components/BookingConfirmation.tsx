@@ -62,7 +62,7 @@ export function BookingConfirmation({ confirmed, naturo, email, backHref, emailC
             <Calendar className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
             <span>
               <strong className="block first-letter:uppercase" data-testid="text-recap-day">{formatJourCabinet(when)}</strong>
-              <span data-testid="text-recap-time">à {formatHeureCabinet(when)}</span>
+              <strong data-testid="text-recap-time">à {formatHeureCabinet(when)}</strong>
             </span>
           </li>
           <li className="flex gap-3">
@@ -84,18 +84,18 @@ export function BookingConfirmation({ confirmed, naturo, email, backHref, emailC
       </div>
 
       <div className="flex flex-col gap-2">
-        {manageUrl && (
-          <Button asChild size="lg" data-testid="link-manage-booking">
-            <a href={manageUrl}><CalendarCog aria-hidden="true" /> Déplacer ou annuler ce rendez-vous</a>
-          </Button>
-        )}
         {token && !pending && (
-          <Button asChild size="lg" variant="outline" data-testid="link-add-to-calendar">
+          <Button asChild size="lg" data-testid="link-add-to-calendar">
             <a href={`/api/public/manage/${token}/rendez-vous.ics`}><CalendarPlus aria-hidden="true" /> Ajouter à mon agenda</a>
           </Button>
         )}
+        {manageUrl && (
+          <Button asChild size="lg" variant="outline" data-testid="link-manage-booking">
+            <a href={manageUrl}><CalendarCog aria-hidden="true" /> Déplacer ou annuler</a>
+          </Button>
+        )}
         <Button asChild size="lg" variant="ghost" data-testid="button-back-public">
-          <Link href={backHref}><ArrowLeft aria-hidden="true" /> Revenir à la page de {naturo.name}</Link>
+          <Link href={backHref}><ArrowLeft aria-hidden="true" /> Revenir à sa page</Link>
         </Button>
       </div>
     </div>
