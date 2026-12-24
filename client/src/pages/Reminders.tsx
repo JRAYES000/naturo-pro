@@ -4,12 +4,14 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { AlertCircle, Bell, CheckCircle2 } from "lucide-react";
+import { Bell } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, PARAMETRES_TABS } from "@/components/SubNav";
 import { EmailFailureNotice } from "@/components/EmailFailureNotice";
 import { HelpNote, HelpTip } from "@/components/HelpNote";
+import { FilterChip } from "@/components/FilterChip";
 import { LoadError } from "@/components/LoadError";
+import { Notice } from "@/components/Notice";
 import { StatBand, StatCell, StatCellSkeleton } from "@/components/StatBand";
 import { StatusBadge } from "@/components/StatusBadge";
 import { PageHeader } from "@/components/PageHeader";
@@ -17,10 +19,10 @@ import { EmptyState } from "@/components/EmptyState";
 import { Loading } from "@/components/Loading";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FeatureGate } from "@/components/FeatureGate";
-import { formatDateHeureCabinet, formatHeureCabinet } from "@/lib/format";
+import { CABINET_TZ, formatDateHeureCabinet, formatHeureCabinet, premierDuMois } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
+import { withIntent } from "@/lib/url-intent";
 
 interface ReminderLogEntry {
   id: number;
@@ -46,7 +48,7 @@ const SETTINGS = "/app/settings?section=rappels";
 
 /** « mer. 30 déc. à 14:30 », à l'heure du cabinet. */
 function shortDate(ms: number): string {
-  const day = new Date(ms).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Paris" });
+  const day = premierDuMois(new Date(ms).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", timeZone: CABINET_TZ }));
   return `${day} à ${formatHeureCabinet(ms)}`;
 }
 
@@ -54,42 +56,44 @@ function ReminderTable({ entries, active }: { entries: ReminderLogEntry[]; activ
   const [shown, setShown] = useState(PAGE);
   return (
     <>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="hidden pl-6 sm:table-cell">Rendez-vous</TableHead>
-            <TableHead className="pl-6 sm:pl-4">Cliente</TableHead>
-            <TableHead className="hidden md:table-cell">E-mail</TableHead>
-            <TableHead className="pr-6 text-right sm:text-left">Rappel</TableHead>
-            <TableHead className="hidden pr-6 lg:table-cell">Envoyé le</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {entries.slice(0, shown).map((e) => (
-            <TableRow key={e.id} data-testid={`row-reminder-${e.id}`}>
-              <TableCell className="hidden whitespace-nowrap pl-6 text-sm font-medium sm:table-cell">
-                <span data-testid={`text-scheduled-${e.id}`}>{shortDate(e.scheduledAt)}</span>
-              </TableCell>
-              <TableCell className="pl-6 text-sm sm:pl-4">
-                <span className="font-semibold [overflow-wrap:anywhere] sm:font-normal" data-testid={`text-client-${e.id}`}>{e.clientName}</span>
-                {/* Au téléphone, une fiche sur deux lignes au lieu d'une colonne de date étroite. */}
-                <span className="mt-0.5 block text-muted-foreground sm:hidden">{shortDate(e.scheduledAt)}</span>
-              </TableCell>
-              <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
-                <span className="[overflow-wrap:anywhere]" data-testid={`text-email-${e.id}`}>{e.clientEmail ?? "—"}</span>
-              </TableCell>
-              <TableCell className="pr-6 text-right sm:text-left">
-                {(e.status === "pending" || e.status === "late") && !active
-                  ? <StatusBadge domain="reminder" status="disabled" label="Ne partira pas" />
-                  : <StatusBadge domain="reminder" status={e.status} />}
-              </TableCell>
-              <TableCell className="hidden whitespace-nowrap pr-6 text-sm text-muted-foreground lg:table-cell">
-                <span data-testid={`text-sent-at-${e.id}`}>{e.reminderSentAt ? shortDate(e.reminderSentAt) : "—"}</span>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <div className="overflow-x-auto">
+        <table className="table-naturo [&_tbody_tr:last-child_td]:border-0">
+          <thead>
+            <tr>
+              <th className="hidden !pl-6 sm:table-cell">Rendez-vous</th>
+              <th className="max-sm:!pl-6">Cliente</th>
+              <th className="hidden md:table-cell">E-mail</th>
+              <th className="!pr-6 max-sm:!text-right">Rappel</th>
+              <th className="hidden !pr-6 lg:table-cell">Envoyé le</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.slice(0, shown).map((e) => (
+              <tr key={e.id} data-testid={`row-reminder-${e.id}`}>
+                <td className="hidden whitespace-nowrap !pl-6 sm:table-cell" data-testid={`text-scheduled-${e.id}`}>{shortDate(e.scheduledAt)}</td>
+                <td className="max-sm:!pl-6 max-sm:!pr-0 sm:max-w-60">
+                  <Link
+                    href={withIntent("/app/agenda", { id: e.id })}
+                    title="Ouvrir le rendez-vous dans l'agenda"
+                    className="group block rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11 sm:inline-flex sm:items-center"
+                  >
+                    <span className="font-bold text-heading group-hover:text-primary group-hover:underline [overflow-wrap:anywhere]" data-testid={`text-client-${e.id}`}>{e.clientName}</span>
+                    {/* Au téléphone, une fiche sur deux lignes au lieu d'une colonne de date étroite. */}
+                    <span className="mt-0.5 block whitespace-nowrap text-muted-foreground sm:hidden">{shortDate(e.scheduledAt)}</span>
+                  </Link>
+                </td>
+                <td className="hidden text-muted-foreground [overflow-wrap:anywhere] md:table-cell" data-testid={`text-email-${e.id}`}>{e.clientEmail ?? "—"}</td>
+                <td className="whitespace-nowrap !pr-6 max-sm:!pl-2 max-sm:text-right">
+                  {(e.status === "pending" || e.status === "late") && !active
+                    ? <StatusBadge domain="reminder" status="disabled" label="Ne partira pas" />
+                    : <StatusBadge domain="reminder" status={e.status} />}
+                </td>
+                <td className="hidden whitespace-nowrap !pr-6 text-muted-foreground lg:table-cell" data-testid={`text-sent-at-${e.id}`}>{e.reminderSentAt ? shortDate(e.reminderSentAt) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {entries.length > shown && (
         <div className="px-6 pt-4 text-center">
           <Button variant="outline" size="sm" onClick={() => setShown((n) => n + PAGE)} data-testid="button-more-reminders">
@@ -121,33 +125,36 @@ function Reminders() {
         title="Rappels"
         subtitle="Les e-mails envoyés à vos clientes la veille de leur rendez-vous."
         icon={Bell}
-        actions={
-          <Button asChild variant="outline" size="sm">
+        // Rappels inactifs : le bandeau porte déjà ce bouton.
+        actions={active && (
+          <Button asChild variant="outline">
             <Link href={SETTINGS} data-testid="button-configure-settings">Configurer les rappels</Link>
           </Button>
-        }
+        )}
       />
       <EmailFailureNotice />
 
       {stats && (stats.active ? (
-        <div className="mb-4 flex items-start gap-3 rounded-lg bg-emerald-100 px-4 py-3 text-sm text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-200" data-testid="banner-reminders-active">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <p><strong>Rappels actifs.</strong> Chaque cliente est prévenue la veille, à partir de {stats.reminderHour} h.</p>
-        </div>
+        <Notice tone="success" className="mb-4" title="Rappels actifs" testid="banner-reminders-active">
+          Chaque cliente est prévenue la veille, à partir de {stats.reminderHour} h.
+        </Notice>
       ) : (
-        <div className="mb-4 flex items-start gap-3 rounded-lg bg-red-100 px-4 py-3 text-sm text-red-900 dark:bg-red-500/15 dark:text-red-200" data-testid="banner-reminders-inactive">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <p>
-            <strong>Rappels inactifs.</strong>{" "}
-            {stats.reason === "disabled" ? "Les rappels automatiques sont coupés." : "Votre clé d'envoi Resend n'est pas enregistrée."}{" "}
-            Aucun rappel ne part. <Link href={SETTINGS} className="font-semibold underline" data-testid="link-banner-settings">Ouvrir les paramètres</Link>
-          </p>
-        </div>
+        <Notice
+          tone="danger"
+          className="mb-4"
+          title="Rappels inactifs : aucun ne part"
+          testid="banner-reminders-inactive"
+          action={<Button asChild variant="outline" size="sm"><Link href={SETTINGS} data-testid="link-banner-settings">Ouvrir les paramètres</Link></Button>}
+        >
+          {stats.reason === "disabled" ? "Les rappels automatiques sont coupés." : "Votre clé d'envoi Resend n'est pas enregistrée."}
+        </Notice>
       ))}
       {failed > 0 && (
-        <p role="status" className="mb-4 text-sm text-destructive" data-testid="text-failed-reminders">
-          {failed > 1 ? `${failed} rappels ne sont pas partis.` : "Un rappel n'est pas parti."} Prévenez {failed > 1 ? "ces clientes" : "cette cliente"} depuis votre <Link href="/app/agenda" className="font-semibold underline">agenda</Link>.
-        </p>
+        <Notice tone="danger" role="status" className="mb-4" title={failed > 1 ? `${failed} rappels ne sont pas partis` : "Un rappel n'est pas parti"} testid="text-failed-reminders">
+          {failed > 1
+            ? "Ouvrez les rendez-vous marqués « Échec » dans la liste pour prévenir ces clientes."
+            : "Ouvrez le rendez-vous marqué « Échec » dans la liste pour prévenir la cliente."}
+        </Notice>
       )}
 
       <HelpNote>
@@ -163,7 +170,10 @@ function Reminders() {
             <li><strong>Sans e-mail</strong> : la fiche de la cliente n'a pas d'adresse.</li>
             <li><strong>Pris trop tard</strong> : rendez-vous réservé la veille, après l'heure des rappels.</li>
             <li><strong>Ne partira pas</strong> : les rappels sont inactifs.</li>
+            <li><strong>Non envoyé</strong> : le rendez-vous est passé sans rappel.</li>
+            <li><strong>Annulé</strong> : le rendez-vous est annulé, aucun rappel ne part.</li>
           </ul>
+          <p className="mt-2">Un clic sur le nom d'une cliente ouvre son rendez-vous dans l'agenda.</p>
         </div>
         <HelpTip>L'heure d'envoi et l'arrêt des rappels se règlent dans Paramètres.</HelpTip>
       </HelpNote>
@@ -195,9 +205,9 @@ function Reminders() {
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
               <CardTitle>Rappels des 30 prochains jours</CardTitle>
               {noEmailCount > 0 && (
-                <Button type="button" size="sm" variant={noEmailOnly ? "secondary" : "outline"} aria-pressed={noEmailOnly} onClick={() => setNoEmailOnly((v) => !v)} data-testid="button-filter-no-email">
-                  {noEmailOnly ? "Tout afficher" : `${noEmailCount} sans e-mail`}
-                </Button>
+                <div role="group" aria-label="Filtrer les rappels">
+                  <FilterChip active={noEmailOnly} onClick={() => setNoEmailOnly((v) => !v)} count={noEmailCount} testid="button-filter-no-email">Sans e-mail</FilterChip>
+                </div>
               )}
             </CardHeader>
             <CardContent className="px-0" aria-busy={!log}>
