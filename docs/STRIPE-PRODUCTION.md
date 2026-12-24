@@ -9,7 +9,10 @@
 
 - **Couvert** : l'abonnement du praticien à Naturo Pro (19 €/mois, palier
   unique). Routes : `POST /api/billing/create-checkout-session`,
-  `POST /api/billing/webhook`.
+  `POST /api/billing/portal`, `POST /api/billing/webhook`.
+- **Portail « Carte et factures »** (Paramètres → Abonnement) : rien à préparer. Au premier clic,
+  l'application crée dans Stripe une configuration limitée au changement de carte et aux factures ;
+  un réglage enregistré dans Stripe → Settings → Billing → Customer portal passe devant.
 - **Non couvert** : les acomptes encaissés par chaque praticien à la
   réservation. Chaque praticien garde SA clé Stripe personnelle en base
   (`users.stripe_secret_key`, page Paramètres) — rien à changer de ce côté.

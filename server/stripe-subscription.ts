@@ -14,6 +14,7 @@
  */
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { appUrl } from "./app-url";
 
 const STRIPE_API = "https://api.stripe.com/v1";
 
@@ -142,29 +143,29 @@ export async function getSubscription(secretKey: string, id: string): Promise<St
 }
 
 /**
- * Abonnement en cours de cette praticienne, d'après Stripe : protège d'un second paiement quand la
- * confirmation du premier s'est perdue. Celui d'un autre compte ne compte pas, même à la même adresse.
+ * Abonnements en cours de cette praticienne, d'après Stripe. Deux premiers paiements créent deux
+ * clients Stripe : on cherche chez celui du compte et chez tous ceux qui portent son adresse.
+ * L'abonnement d'un autre compte ne compte pas, même à la même adresse.
  */
-export async function findOpenSubscription(opts: {
+export async function findOpenSubscriptions(opts: {
   secretKey: string; userId: number; customerId: string | null; email: string;
-}): Promise<{ subscription: StripeSubscription | null } | { error: string }> {
-  let customers = opts.customerId ? [opts.customerId] : [];
-  if (!customers.length) {
-    const r = await stripeCall(opts.secretKey, "GET", "/customers", new URLSearchParams({ email: opts.email, limit: "10" }));
-    if ("error" in r) return r;
-    customers = (r.data?.data ?? []).map((c: any) => String(c.id));
-  }
+}): Promise<{ subscriptions: StripeSubscription[] } | { error: string }> {
+  const list = async (path: string, params: Record<string, string>): Promise<any[] | { error: string }> => {
+    const r = await stripeCall(opts.secretKey, "GET", path, new URLSearchParams({ ...params, limit: "100" }));
+    if ("error" in r) return r.code === "resource_missing" ? [] : r;
+    return r.data?.data ?? [];
+  };
+  const byEmail = await list("/customers", { email: opts.email });
+  if ("error" in byEmail) return byEmail;
+  const customers = Array.from(new Set([opts.customerId, ...byEmail.map((c) => String(c.id))]));
+  const subscriptions: StripeSubscription[] = [];
   for (const customer of customers) {
-    const r = await stripeCall(opts.secretKey, "GET", "/subscriptions", new URLSearchParams({ customer, status: "all", limit: "20" }));
-    if ("error" in r) {
-      if (r.code === "resource_missing") continue;
-      return r;
-    }
-    const open = (r.data?.data ?? []).map(readSubscription)
-      .find((s: StripeSubscription) => givesAccess(s.status) && s.userId === opts.userId);
-    if (open) return { subscription: open };
+    if (!customer) continue;
+    const found = await list("/subscriptions", { customer, status: "all" });
+    if ("error" in found) return found;
+    subscriptions.push(...found.map(readSubscription).filter((s) => givesAccess(s.status) && s.userId === opts.userId));
   }
-  return { subscription: null };
+  return { subscriptions };
 }
 
 /** Session de paiement au retour de Stripe : à qui, terminée ou non, pour quel abonnement. */
@@ -192,6 +193,37 @@ export async function setCancelAtPeriodEnd(secretKey: string, id: string, cancel
 export async function cancelSubscription(secretKey: string, id: string): Promise<{ ok: true } | { error: string }> {
   const r = await stripeCall(secretKey, "DELETE", `/subscriptions/${encodeURIComponent(id)}`);
   return "error" in r && r.code !== "resource_missing" ? { error: r.error } : { ok: true };
+}
+
+/** Réglage du portail créé par l'application, reconnu à cette marque. */
+const PORTAL_MARK = "naturo-pro";
+
+/**
+ * Page Stripe où l'abonnée change de carte et retrouve ses factures. Tant que personne n'a réglé le
+ * portail dans Stripe, l'application crée le sien : carte et factures, ni résiliation ni autre offre.
+ */
+export async function createPortalSession(secretKey: string, customerId: string): Promise<{ url: string } | { error: string; code?: string }> {
+  const open = async (configuration?: string) => {
+    const r = await stripeCall(secretKey, "POST", "/billing_portal/sessions", new URLSearchParams({
+      customer: customerId, return_url: `${appUrl()}/#/app/settings`, locale: "fr", ...(configuration ? { configuration } : {}),
+    }));
+    if ("error" in r) return r;
+    return r.data?.url ? { url: String(r.data.url) } : { error: "Réponse Stripe sans adresse de portail" };
+  };
+  const first = await open();
+  // Ce refus n'a pas de code : « No configuration provided and your … default configuration has not been created ».
+  if (!("error" in first) || first.code === "resource_missing" || !/configuration/i.test(first.error)) return first;
+
+  const known = await stripeCall(secretKey, "GET", "/billing_portal/configurations", new URLSearchParams({ active: "true", limit: "100" }));
+  if ("error" in known) return known;
+  const mine = (known.data?.data ?? []).find((c: any) => c.metadata?.app === PORTAL_MARK);
+  if (mine) return open(String(mine.id));
+  const created = await stripeCall(secretKey, "POST", "/billing_portal/configurations", new URLSearchParams({
+    "features[invoice_history][enabled]": "true",
+    "features[payment_method_update][enabled]": "true",
+    "metadata[app]": PORTAL_MARK,
+  }));
+  return "error" in created ? created : open(String(created.data.id));
 }
 
 /**

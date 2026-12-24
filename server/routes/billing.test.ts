@@ -20,14 +20,33 @@ let stripe: ReturnType<typeof fakeStripe>;
 let subs: Record<string, any> = {};
 let sessions: Record<string, any> = {};
 let down = false;
+/** Une seule adresse en panne. */
+let downAt = "";
+/** Clients Stripe par adresse e-mail. */
+let customers: Record<string, string[]> = {};
+/** Portail : réglé dans Stripe ou non, et configurations existantes. */
+let portalReady = true;
+let portals: any[] = [];
 
 const missing = { status: 404, body: { error: { code: "resource_missing", message: "No such object" } } };
 
 before(async () => {
   Object.assign(process.env, ENV);
   stripe = fakeStripe(({ method, path, params }) => {
-    if (down) return { status: 500, body: { error: { message: "panne" } } };
+    if (down || path === downAt) return { status: 500, body: { error: { message: "panne" } } };
     const [, kind, id, sub] = path.split("/");
+    if (kind === "billing_portal" && id === "configurations") {
+      if (method === "GET") return { data: portals };
+      portals.push({ id: `bpc_${portals.length}`, metadata: { app: params.get("metadata[app]") } });
+      return portals.at(-1);
+    }
+    if (kind === "billing_portal") {
+      if (params.get("customer") === "cus_inconnu") return { status: 400, body: { error: { code: "resource_missing", message: "No such customer" } } };
+      if (!portalReady && !params.get("configuration")) {
+        return { status: 400, body: { error: { type: "invalid_request_error", message: "No configuration provided and your live mode default configuration has not been created." } } };
+      }
+      return { id: "bps_1", url: "https://billing.stripe.com/p/session/essai" };
+    }
     if (kind === "subscriptions" && id) {
       if (!subs[id]) return missing;
       if (method === "DELETE") subs[id].status = "canceled";
@@ -36,7 +55,7 @@ before(async () => {
     }
     if (kind === "subscriptions") return { data: Object.values(subs).filter((s) => s.customer === params.get("customer")) };
     if (kind === "customers" && sub === "balance_transactions") return { id: "cbtxn_1" };
-    if (kind === "customers") return { data: [] };
+    if (kind === "customers") return { data: (customers[params.get("email")!] ?? []).map((c) => ({ id: c })) };
     if (kind === "checkout" && method === "GET") return sessions[path.split("/")[3]] ?? missing;
     if (kind === "checkout") {
       if (params.get("customer") === "cus_inconnu") return { status: 400, body: { error: { code: "resource_missing", message: "No such customer" } } };
@@ -46,7 +65,7 @@ before(async () => {
   });
   app = await startTestApp(registerBillingRoutes);
 });
-beforeEach(() => { subs = {}; sessions = {}; down = false; stripe.calls.length = 0; });
+beforeEach(() => { subs = {}; sessions = {}; down = false; downAt = ""; customers = {}; portalReady = true; portals = []; stripe.calls.length = 0; });
 after(async () => {
   await app.close();
   stripe.restore();
@@ -132,6 +151,125 @@ test("la fin d'un doublon ne coupe pas l'abonnement en cours", async () => {
   assert.equal((await webhook("customer.subscription.updated", doublon)).data.ignored, true);
   assert.equal((await storage.getUserById(u.id))!.stripeSubscriptionId, "sub_garde");
   assert.equal(await plan(u.id), "active");
+});
+
+/** Compte qui a payé deux fois : `sub_1` et `sub_2` courent chez deux clients Stripe, le compte suit `sub_2`. */
+async function subscribedTwice() {
+  const u = await createTestUser({ plan: "active", stripeSubscriptionId: "sub_2", stripeCustomerId: "cus_2" });
+  newSub("sub_1", u.id, "active", "cus_1");
+  newSub("sub_2", u.id, "active", "cus_2");
+  customers[u.email] = ["cus_1", "cus_2"];
+  return u;
+}
+
+test("second paiement pendant que le premier court : le premier reste, le second s'arrête chez Stripe", async () => {
+  const u = await createTestUser();
+  newSub("sub_un", u.id, "active", "cus_un");
+  newSub("sub_deux", u.id, "active", "cus_deux");
+  await paid(u.id, "sub_un");
+  const state = async () => {
+    const x = (await storage.getUserById(u.id))!;
+    return [x.plan, x.stripeSubscriptionId, x.stripeCustomerId, subs.sub_un.status, subs.sub_deux.status];
+  };
+
+  downAt = "/subscriptions/sub_un";
+  assert.equal((await paid(u.id, "sub_deux")).status, 500, "Stripe ne dit pas si le premier court : l'événement sera renvoyé");
+  assert.deepEqual(await state(), ["active", "sub_un", "cus_un", "active", "active"]);
+  sessions.cs_test_deux = { mode: "subscription", status: "complete", subscription: "sub_deux", metadata: { userId: String(u.id) } };
+  const call = await app.as(u);
+  assert.equal((await call("POST", "/api/billing/confirm", { sessionId: "cs_test_deux" })).status, 502);
+
+  downAt = "";
+  const kept = ["active", "sub_un", "cus_un", "active", "canceled"];
+  assert.equal((await call("POST", "/api/billing/confirm", { sessionId: "cs_test_deux" })).data.active, true);
+  assert.deepEqual(await state(), kept);
+  // Mêmes événements, deux fois et dans le désordre.
+  for (const send of [() => webhook("customer.subscription.deleted", subs.sub_deux), () => paid(u.id, "sub_deux"), () => paid(u.id, "sub_un")]) {
+    await send();
+    await send();
+    assert.deepEqual(await state(), kept);
+  }
+});
+
+test("deux paiements confirmés au même instant : un seul abonnement reste ouvert", async () => {
+  const u = await createTestUser();
+  newSub("sub_x", u.id, "active", "cus_x");
+  newSub("sub_y", u.id, "active", "cus_y");
+  await Promise.all([paid(u.id, "sub_x"), paid(u.id, "sub_y")]);
+  assert.deepEqual([subs.sub_x.status, subs.sub_y.status].sort(), ["active", "canceled"]);
+  assert.equal(subs[(await storage.getUserById(u.id))!.stripeSubscriptionId!].status, "active");
+});
+
+test("premier abonnement fini chez Stripe : le nouveau le remplace", async () => {
+  for (const status of ["canceled", null]) {
+    const u = await createTestUser({ plan: "active", stripeSubscriptionId: "sub_vieux" });
+    if (status) newSub("sub_vieux", u.id, status); else delete subs.sub_vieux;
+    newSub("sub_neuf", u.id);
+    assert.equal((await paid(u.id, "sub_neuf")).status, 200);
+    assert.equal((await storage.getUserById(u.id))!.stripeSubscriptionId, "sub_neuf");
+    assert.equal(subs.sub_neuf.status, "active");
+  }
+});
+
+test("doublon annulé dans Stripe par l'administration : l'autre abonnement prend le relais", async () => {
+  const u = await subscribedTwice();
+  subs.sub_2.status = "canceled";
+  downAt = "/customers";
+  assert.equal((await webhook("customer.subscription.deleted", subs.sub_2)).status, 500, "recherche impossible : rien n'est coupé");
+  assert.equal(await plan(u.id), "active");
+  downAt = "";
+  for (let i = 0; i < 2; i++) {
+    await webhook("customer.subscription.deleted", subs.sub_2);
+    const x = (await storage.getUserById(u.id))!;
+    assert.deepEqual([x.plan, x.stripeSubscriptionId, x.stripeCustomerId], ["active", "sub_1", "cus_1"]);
+  }
+  subs.sub_1.status = "canceled";
+  await webhook("customer.subscription.updated", subs.sub_1);
+  assert.equal(await plan(u.id), "free", "plus aucun abonnement ouvert");
+});
+
+test("résilier avec deux abonnements les arrête tous les deux ; reprendre ne vise que celui du compte", async () => {
+  const u = await subscribedTwice();
+  newSub("sub_autre_compte", u.id + 1_000_000, "active", "cus_1");
+  const call = await app.as(u);
+  const ending = () => [!!subs.sub_1.cancel_at_period_end, !!subs.sub_2.cancel_at_period_end];
+  downAt = "/subscriptions/sub_1";
+  assert.equal((await call("POST", "/api/billing/cancel")).status, 502);
+  assert.deepEqual(ending(), [false, false], "l'écran propose encore de résilier");
+  downAt = "";
+  assert.equal((await call("POST", "/api/billing/cancel")).data.endsAt, 2_000_000_000_000);
+  assert.deepEqual(ending(), [true, true]);
+  assert.equal(subs.sub_autre_compte.cancel_at_period_end, undefined);
+  assert.equal((await call("POST", "/api/billing/resume")).data.endsAt, null);
+  assert.deepEqual(ending(), [true, false]);
+});
+
+test("carte et factures : le portail Stripe s'ouvre, et se configure tout seul la première fois", async () => {
+  const u = await createTestUser({ plan: "active", stripeCustomerId: "cus_portail", stripeSubscriptionId: "sub_p" });
+  const open = async (user = u) => (await app.as(user))("POST", "/api/billing/portal");
+  assert.equal((await open()).data.url, "https://billing.stripe.com/p/session/essai");
+  const sent = stripe.calls.at(-1)!.params;
+  assert.deepEqual([sent.get("customer"), sent.get("locale")], ["cus_portail", "fr"]);
+  assert.match(sent.get("return_url")!, /\/#\/app\/settings$/);
+
+  portalReady = false;
+  portals = [{ id: "bpc_autre_usage", metadata: {} }];
+  assert.equal((await open()).status, 200);
+  const created = stripe.calls.find((c) => c.method === "POST" && c.path === "/billing_portal/configurations")!;
+  assert.deepEqual(Array.from(created.params.keys()).filter((k) => k.startsWith("features")),
+    ["features[invoice_history][enabled]", "features[payment_method_update][enabled]"]);
+  assert.equal(stripe.calls.at(-1)!.params.get("configuration"), "bpc_1");
+  assert.equal((await open()).status, 200);
+  assert.equal(portals.length, 2, "la configuration créée est reprise");
+
+  down = true;
+  assert.equal((await open()).status, 502);
+  down = false;
+  stripe.calls.length = 0;
+  const without = await open(await createTestUser({ plan: "active" }));
+  assert.deepEqual([without.status, without.data.code, stripe.calls.length], [409, "NO_SUBSCRIPTION", 0]);
+  assert.equal((await open(await createTestUser({ stripeCustomerId: "cus_inconnu" }))).data.code, "NO_SUBSCRIPTION");
+  assert.equal((await app.anonymous("POST", "/api/billing/portal")).status, 401);
 });
 
 test("compte suspendu : pas de paiement possible, et payer ne lève pas la suspension", async () => {
