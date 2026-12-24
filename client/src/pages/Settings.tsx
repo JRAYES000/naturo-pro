@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsFetching, useMutation, useQuery } from "@tanstack/react-query";
 import { useSearch } from "wouter";
 import {
@@ -55,7 +55,7 @@ export default function Settings() {
   const { toast } = useToast();
   const { data, error, refetch } = useQuery<any>({ queryKey: PROFILE_KEY });
   const user = data?.user;
-  const { current, goTo } = useSections(!!user);
+  const { current, goTo, summary } = useSections(!!user);
 
   const [edits, setEdits] = useState<Partial<SettingsDraft>>({});
   const [refused, setRefused] = useState<{ field: string; message: string } | null>(null);
@@ -170,15 +170,22 @@ export default function Settings() {
       </HelpNote>
 
       <div className="pb-24 lg:grid lg:grid-cols-[12rem_minmax(0,48rem)] lg:gap-10">
-        <nav aria-label="Sommaire des paramètres" className="mb-8 lg:mb-0">
-          <ul className="flex flex-wrap gap-1 lg:sticky lg:top-6 lg:flex-col">
+        {/* Sous 1024 px, une barre collée sous l'en-tête : on change de section sans remonter la page. */}
+        <nav
+          aria-label="Sommaire des paramètres"
+          className="sticky top-[61px] z-10 -mx-4 mb-6 border-b bg-background sm:-mx-6 md:top-0 lg:static lg:mx-0 lg:mb-0 lg:border-0"
+        >
+          <ul
+            ref={summary}
+            className="flex gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] motion-safe:scroll-smooth sm:px-6 lg:sticky lg:top-6 lg:flex-col lg:overflow-visible lg:p-0 [&::-webkit-scrollbar]:hidden"
+          >
             {SECTIONS.map((s) => (
-              <li key={s.id}>
+              <li key={s.id} className="shrink-0">
                 <button
                   type="button"
                   onClick={() => goTo(s.id)}
                   aria-current={current === s.id ? "true" : undefined}
-                  className={`w-full rounded-md px-3 py-2 text-left text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11 ${
+                  className={`w-full whitespace-nowrap rounded-md px-3 py-2 text-left text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring tactile:min-h-11 ${
                     current === s.id ? "bg-secondary text-primary" : "text-muted-foreground hover:bg-secondary hover:text-primary"
                   }`}
                   data-testid={`link-section-${s.id}`}
@@ -190,7 +197,8 @@ export default function Settings() {
           </ul>
         </nav>
 
-        <div className="min-w-0 space-y-14">
+        {/* Un champ atteint au clavier s'arrête sous la barre collée, pas dessous. */}
+        <div className="min-w-0 space-y-14 [&_:is(a,button,input)]:scroll-mt-16 lg:[&_:is(a,button,input)]:scroll-mt-0">
           <Section id="compte">
             <SubscriptionCard />
             <SettingsCard icon={UserRound} title="Vous">
@@ -218,7 +226,7 @@ export default function Settings() {
             <EmailFailureNotice />
             <SettingsCard
               icon={Mail}
-              title="Rappels et e-mails"
+              title="Envoi des e-mails"
               testid="card-emails"
               description="La veille du rendez-vous, vos clientes reçoivent un rappel avec les boutons « Confirmer » et « Annuler ». Les messages partent par votre compte Resend."
             >
@@ -235,7 +243,7 @@ export default function Settings() {
                     <ResendTutorialDialog
                       trigger={
                         <button type="button" className="font-semibold text-primary underline underline-offset-4 tactile:min-h-11" data-testid="link-resend-tutorial">
-                          Obtenir ma clé en 5 minutes
+                          Comment obtenir ma clé ?
                         </button>
                       }
                     />
@@ -294,8 +302,8 @@ export default function Settings() {
           </Section>
 
           <Section id="facturation">
-            {user.hasFullAccess ? <EInvoicingStatus /> : <LeftoverSuperPdp />}
             <BillingCard form={form} toggle={toggle} fullAccess={!!user.hasFullAccess} />
+            {user.hasFullAccess ? <EInvoicingStatus /> : <LeftoverSuperPdp />}
           </Section>
 
           <Section id="connexions">
@@ -375,7 +383,11 @@ function useSections(loaded: boolean) {
     window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
   }, [search]);
 
+  // La section demandée reste allumée jusqu'à son prochain geste, même trop courte pour monter en haut de l'écran.
+  const asked = useRef<SectionId | null>(null);
   const reach = (id: SectionId, smooth: boolean) => {
+    asked.current = id;
+    setCurrent(id);
     const el = document.getElementById(`section-${id}`);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     el?.scrollIntoView({ behavior: smooth && !reduced ? "smooth" : "auto", block: "start" });
@@ -390,29 +402,44 @@ function useSections(loaded: boolean) {
     return () => clearTimeout(calm);
   }, [target, loaded, busy]);
   useEffect(() => {
-    if (!target) return;
-    const stop = () => setTarget(null);
-    const events = ["wheel", "touchstart", "keydown"] as const;
+    const stop = () => { asked.current = null; setTarget(null); };
+    const events = ["wheel", "pointerdown", "keydown"] as const;
     events.forEach((e) => window.addEventListener(e, stop, { passive: true }));
     return () => events.forEach((e) => window.removeEventListener(e, stop));
-  }, [target]);
+  }, []);
 
+  // Section lue : la dernière passée au-dessus du tiers de l'écran ; en bas de page, la dernière tout court.
   useEffect(() => {
     if (!loaded) return;
-    const observer = new IntersectionObserver((entries) => {
-      const seen = entries.find((e) => e.isIntersecting);
-      if (seen) setCurrent(seen.target.id.replace("section-", "") as SectionId);
-    }, { rootMargin: "-20% 0px -70% 0px" });
-    SECTIONS.forEach((s) => { const el = document.getElementById(`section-${s.id}`); if (el) observer.observe(el); });
-    return () => observer.disconnect();
-  }, [loaded]);
+    const update = () => {
+      if (asked.current) return;
+      const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      const passed = SECTIONS.filter((s) => {
+        const el = document.getElementById(`section-${s.id}`);
+        return el && el.getBoundingClientRect().top <= window.innerHeight * 0.3;
+      });
+      setCurrent((atEnd ? SECTIONS[SECTIONS.length - 1] : passed[passed.length - 1] ?? SECTIONS[0]).id);
+    };
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => { window.removeEventListener("scroll", update); window.removeEventListener("resize", update); };
+  }, [loaded, busy]);
 
-  return { current, goTo: (id: SectionId) => reach(id, true) };
+  // Au téléphone la barre défile : la section ouverte y reste visible. `scrollIntoView` ferait bouger la page.
+  const summary = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const list = summary.current;
+    const item = list?.querySelector<HTMLElement>("[aria-current]")?.parentElement;
+    if (list && item) list.scrollTo({ left: item.offsetLeft - list.offsetLeft - (list.clientWidth - item.offsetWidth) / 2 });
+  }, [current, loaded]);
+
+  return { current, summary, goTo: (id: SectionId) => reach(id, true) };
 }
 
 function Section({ id, children }: { id: SectionId; children: ReactNode }) {
   return (
-    <section id={`section-${id}`} aria-labelledby={`titre-${id}`} className="scroll-mt-6 space-y-5">
+    <section id={`section-${id}`} aria-labelledby={`titre-${id}`} className="scroll-mt-14 space-y-5 md:scroll-mt-20 lg:scroll-mt-6">
       <h2 id={`titre-${id}`} tabIndex={-1} className="text-xl focus:outline-none">{SECTIONS.find((s) => s.id === id)!.label}</h2>
       {children}
     </section>

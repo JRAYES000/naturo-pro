@@ -143,18 +143,27 @@ export function groupByCity(profiles: SeoProfile[]): Map<string, { city: string;
 
 const LOGO = `<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#186749"/><path d="M16 7c-4 5-4 10 0 14 4-4 4-9 0-14z" fill="#17EC9B"/><path d="M16 7v18" stroke="#FAF8F4" stroke-width="1.5" stroke-linecap="round"/></svg>`;
 
+// Tracé lucide chevron-down, le même que dans la liste de l'accueil.
+const CHEVRON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+
 const PAGE_CSS = `${SHELL_CSS}
+body{min-height:100vh;display:flex;flex-direction:column}
+main{flex:1}
 .wrap{max-width:960px;padding:0 20px}
 h1{font-size:34px;line-height:1.2;margin:0 0 14px}
 h2{font-size:24px;margin:44px 0 12px}
 h3{font-size:18px;margin:0 0 2px}
 .site{background:var(--card);border-bottom:1px solid var(--line)}
 .site .wrap{display:flex;align-items:center;justify-content:space-between;gap:4px 24px;flex-wrap:wrap;padding-top:10px;padding-bottom:10px}
-.site .brand{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;font-size:18px;text-decoration:none}
+.site .brand{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;font-size:18px;letter-spacing:-.025em;text-decoration:none}
+.site .brand b{color:#17EC9B}
+.site nav{margin-left:auto}
+.site .btn{margin:0;padding:10px 16px;font-size:14px}
 nav a{display:inline-flex;align-items:center;min-height:44px;margin-right:20px;font-weight:700;font-size:15px;text-decoration:none}
 nav a:last-child{margin-right:0}
+nav a[aria-current]{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:6px}
 a:hover{text-decoration:underline}
-.hero{background:#f3efe8;padding:48px 0 44px}
+.hero{background:#f7f3ed;padding:48px 0 44px}
 .lead{font-size:17px;max-width:68ch;margin:0 0 16px}
 .hero .lead{color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,272px),1fr));gap:16px;margin:20px 0}
@@ -171,12 +180,17 @@ table{width:100%;border-collapse:collapse;margin:14px 0}
 th,td{text-align:left;vertical-align:top;padding:14px 24px 14px 0;border-bottom:1px solid var(--line)}
 th{color:var(--heading);width:30%}
 details{border-bottom:1px solid var(--line)}
-summary{font-weight:700;cursor:pointer;color:var(--heading);padding:14px 0}
+summary{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px;font-weight:700;cursor:pointer;color:var(--heading);padding:14px 0;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary svg{flex:none;color:var(--primary)}
+details[open] summary svg{transform:rotate(180deg)}
 details p{max-width:68ch;margin:0 0 16px}
 footer{margin-top:56px;padding:24px 0 36px;border-top:1px solid var(--line);font-size:15px;color:var(--muted)}
 footer nav a{font-weight:400}
-@media(max-width:600px){h1{font-size:28px}.hero{padding:32px 0 28px}h2{font-size:21px;margin-top:36px}
+@media(max-width:600px){.site nav{order:1;flex-basis:100%;margin:0}
+h1{font-size:28px}.hero{padding:32px 0 28px}h2{font-size:21px;margin-top:36px}
 th,td{display:block;width:auto;padding-right:0}th{border:0;padding-bottom:0}td{padding-top:4px}}
+@media(max-width:359px){.site .brand span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 `.trim();
 
 /**
@@ -195,6 +209,9 @@ export function renderSeoPage(opts: {
   const ld = opts.jsonLd
     ? `\n<script type="application/ld+json">${JSON.stringify(opts.jsonLd).replace(/</g, "\\u003c")}</script>`
     : "";
+  const path = new URL(opts.canonical).pathname;
+  const menuLink = (href: string, label: string) =>
+    `<a href="${href}"${path === href ? ' aria-current="page"' : path.startsWith(`${href}/`) ? ' aria-current="true"' : ""}>${label}</a>`;
   // Espace insécable avant la ponctuation double : jamais de « ? » seul en début de ligne.
   return `<!doctype html>
 <html lang="fr">
@@ -217,12 +234,13 @@ export function renderSeoPage(opts: {
 </head>
 <body>
 <header class="site"><div class="wrap">
-  <a class="brand" href="/">${LOGO}Naturo Pro</a>
+  <a class="brand" href="/">${LOGO}<span>Naturo<b>Pro</b></span></a>
   <nav aria-label="Menu principal">
-    <a href="/naturopathes">Annuaire</a>
-    <a href="/logiciel-naturopathe">Le logiciel</a>
-    <a href="/inscription">Essai gratuit</a>
+    ${menuLink("/naturopathes", "Annuaire")}
+    ${menuLink("/logiciel-naturopathe", "Le logiciel")}
+    <a href="/login">Connexion</a>
   </nav>
+  <a class="btn primary" href="/inscription">Créer mon compte</a>
 </div></header>
 <main>
 ${opts.bodyHtml.replace(/ ([:;?!»])/g, "\u00a0$1")}
@@ -284,10 +302,14 @@ export function renderDirectoryIndex(base: string, profiles: SeoProfile[]): stri
   prévention, elle ne remplace ni un diagnostic ni un traitement médical, et elle s'articule avec un suivi
   médical plutôt qu'elle ne s'y substitue.</p>
 
-  <h2>Ce que vous trouvez sur chaque fiche</h2>
+  ${total === 0 ? `<h2>Ce que contiendra chaque fiche</h2>
+  <p class="lead">Chaque fiche réunira une présentation, les spécialités, l'adresse du cabinet quand il y en a un,
+  et la liste des prestations avec leur durée et leur tarif. Le bouton de réservation montrera les créneaux
+  encore libres dans l'agenda : pas de rappel téléphonique, et la réponse arrivera par e-mail.</p>`
+    : `<h2>Ce que vous trouvez sur chaque fiche</h2>
   <p class="lead">Chaque fiche réunit une présentation, les spécialités, l'adresse du cabinet quand il y en a un,
   et la liste des prestations avec leur durée et leur tarif. Le bouton de réservation montre les créneaux
-  encore libres dans l'agenda : pas de rappel téléphonique, et la réponse arrive par e-mail.</p>
+  encore libres dans l'agenda : pas de rappel téléphonique, et la réponse arrive par e-mail.</p>`}
 
   <h2>Vous ne trouvez pas votre naturopathe ?</h2>
   <p class="lead">Toutes les fiches n'apparaissent pas dans cet annuaire. Si votre naturopathe vous a donné un lien
@@ -339,6 +361,9 @@ export function renderCityMissing(base: string, slug: string, profiles: SeoProfi
   // L'adresse est écrite par n'importe qui : seul un nom plausible est repris à l'écran.
   const place = here.length ? atCity(here[0].city!) : /^[a-z][a-z-]{1,40}$/.test(slug) ? atCity(slug.replace(/^(les?)-/, "$1 ")) : "dans cette ville";
   const title = here.length ? `Naturopathe ${place}` : `Pas encore de naturopathe ${place}`;
+  // Annuaire vide lui aussi : y envoyer la visiteuse serait une seconde impasse.
+  const exit = here.length ? ["secondary", "/naturopathes", "Voir tout l'annuaire"]
+    : profiles.some(isIndexable) ? ["primary", "/naturopathes", "Voir tout l'annuaire"] : ["primary", "/", "Revenir à l'accueil"];
   return renderSeoPage({
     title: fitTitle(title),
     description: `${title}. Retrouvez les autres fiches dans l'annuaire Naturo Pro.`,
@@ -349,9 +374,9 @@ export function renderCityMissing(base: string, slug: string, profiles: SeoProfi
   <p class="lead">${here.length
     ? "Consultez la présentation et les tarifs, puis réservez en ligne."
     : "Aucune fiche n'est publiée ici pour le moment. Votre naturopathe vous a donné un lien ? Utilisez-le directement."}</p>
-  <p><a class="btn ${here.length ? "secondary" : "primary"}" href="/naturopathes">Voir tout l'annuaire</a></p>
+  <p><a class="btn ${exit[0]}" href="${exit[1]}">${exit[2]}</a></p>
 </div></section>
-${here.length ? `<div class="wrap"><div class="grid">${here.map(profileCard).join("\n")}</div></div>` : ""}`,
+${here.length ? `<div class="wrap"><h2>Les naturopathes ${esc(place)}</h2><div class="grid">${here.map(profileCard).join("\n")}</div></div>` : ""}`,
   });
 }
 
@@ -366,6 +391,7 @@ export function renderCityPage(base: string, city: string, slug: string, profile
   <p><a href="/naturopathes">Tous les naturopathes</a></p>
 </div></section>
 <div class="wrap">
+  <h2>Les naturopathes ${esc(place)}</h2>
   <div class="grid">${profiles.map(profileCard).join("\n")}</div>
   <h2>Comment se passe une consultation de naturopathie ${esc(place)} ?</h2>
   <p class="lead">La première séance est un bilan de vitalité : le praticien passe en revue votre hygiène de
@@ -431,7 +457,7 @@ const FAQ: { q: string; a: string }[] = [
 
 export function renderSoftwarePage(base: string): string {
   const faqHtml = FAQ.map(
-    (f) => `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`,
+    (f) => `<details><summary>${esc(f.q)}${CHEVRON}</summary><p>${esc(f.a)}</p></details>`,
   ).join("\n");
 
   const body = `<section class="hero"><div class="wrap">
@@ -590,12 +616,8 @@ export function renderHomeBody(profileCount: number): string {
   </ul>`);
 }
 
-/**
- * Titre et description de /inscription — distincts de ceux de l'accueil (A10).
- * Le titre garde le mot « inscription » : Ubersuggest compare l'URL au titre et
- * signalait la page (seo_non_friendly_url, 16/09/2026).
- */
-export const REGISTER_TITLE = "Inscription gratuite : créer un compte | Naturo Pro";
+/** Titres et descriptions de /inscription et de /login, distincts de ceux de l'accueil (A10). */
+export { LOGIN_TITLE, REGISTER_TITLE } from "@shared/page-titles";
 export const REGISTER_DESCRIPTION =
   `Créez votre compte Naturo Pro en une minute : ${TRIAL_DAYS} jours d'essai avec toutes les fonctions, agenda, réservation en ligne et facturation, sans carte bancaire.`;
 
@@ -624,8 +646,6 @@ export function renderRegisterBody(): string {
   <p>Vous avez déjà un compte ? <a href="/login">Se connecter</a></p>`);
 }
 
-/** Titre et description de /login — distincts de ceux de l'accueil et de /inscription. */
-export const LOGIN_TITLE = "Connexion à votre espace | Naturo Pro";
 export const LOGIN_DESCRIPTION =
   "Connectez-vous à Naturo Pro pour retrouver votre agenda, vos dossiers clients et vos factures. Mot de passe oublié : un nouveau lien arrive par e-mail.";
 

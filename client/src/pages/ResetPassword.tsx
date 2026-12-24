@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams, useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -32,6 +32,9 @@ export default function ResetPassword() {
     defaultValues: { password: "", confirm: "" },
   });
 
+  const title = expired ? "Ce lien n'est plus valable" : "Nouveau mot de passe";
+  useEffect(() => { document.title = `${title} · Naturo Pro`; }, [title]);
+
   async function onSubmit(values: z.infer<typeof schema>) {
     setLoading(true);
     try {
@@ -43,7 +46,7 @@ export default function ResetPassword() {
       navigate("/login");
     } catch (e: any) {
       // Seul un lien refusé demande d'en recevoir un autre : le reste se corrige ou se retente ici.
-      if (e.status === 404 || e.status === 410) setExpired(true);
+      if (e.status === 404 || e.status === 410 || e.body?.field === "token") setExpired(true);
       else form.setError(e.body?.field === "password" ? "password" : "root", { message: e.message });
     } finally {
       setLoading(false);
@@ -54,14 +57,14 @@ export default function ResetPassword() {
     <div className="min-h-screen leaf-bg flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <Link href="/" className="inline-block mb-6"><Logo /></Link>
-          <h1 className="mb-2 text-3xl">{expired ? "Lien expiré" : "Nouveau mot de passe"}</h1>
+          <Link href="/" className="mb-6 inline-flex items-center tactile:min-h-11"><Logo /></Link>
+          <h1 className="mb-2 text-3xl">{title}</h1>
           {!expired && <p className="text-muted-foreground">Il remplacera l'ancien sur tous vos appareils.</p>}
         </div>
         <div className="card-naturo">
           {expired ? (
             <div className="space-y-4 py-2 text-center" role="alert">
-              <p className="text-muted-foreground">Un lien sert une seule fois et reste valable une heure. Votre mot de passe n'a pas changé.</p>
+              <p className="text-muted-foreground">Il est incomplet, déjà utilisé ou vieux de plus d'une heure. Votre mot de passe n'a pas changé.</p>
               <Button asChild size="lg" className="w-full">
                 <Link href="/forgot-password" data-testid="link-forgot-password">Recevoir un nouveau lien</Link>
               </Button>
@@ -89,8 +92,8 @@ export default function ResetPassword() {
                   </FormItem>
                 )} />
                 {form.formState.errors.root && (
-                <p role="alert" className="text-sm text-destructive" data-testid="text-form-error">{form.formState.errors.root.message}</p>
-              )}
+                  <p role="alert" className="text-sm font-medium text-destructive" data-testid="text-form-error">{form.formState.errors.root.message}</p>
+                )}
                 <Button
                   type="submit"
                   disabled={loading}

@@ -7,7 +7,16 @@ import { Logo } from "@/components/Logo";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
 
-type Status = "loading" | "success" | "already" | "error";
+/** `error` : le lien est mort. `failed` : la vérification n'a pas abouti, le même lien peut encore servir. */
+type Status = "loading" | "success" | "already" | "error" | "failed";
+
+const TITLES: Record<Status, string> = {
+  loading: "Vérification en cours…",
+  success: "Adresse confirmée",
+  already: "Votre adresse est déjà confirmée",
+  error: "Ce lien n'est plus valable",
+  failed: "Vérification impossible",
+};
 
 export default function VerifyEmail() {
   const params = useParams<{ token: string }>();
@@ -19,11 +28,11 @@ export default function VerifyEmail() {
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [resending, setResending] = useState(false);
 
+  useEffect(() => { document.title = "Confirmation de l'adresse · Naturo Pro"; }, []);
   useEffect(() => {
     let cancelled = false;
     async function run() {
       if (!token) {
-        setErrorMessage("Lien invalide.");
         setStatus("error");
         return;
       }
@@ -35,8 +44,9 @@ export default function VerifyEmail() {
         setStatus(r.alreadyVerified ? "already" : "success");
       } catch (e: any) {
         if (cancelled) return;
-        setErrorMessage(e?.message || "Le lien a expiré ou est invalide.");
-        setStatus("error");
+        if ([400, 404, 410].includes(e?.status)) return setStatus("error");
+        setErrorMessage(e?.message || "Réessayez dans un instant.");
+        setStatus("failed");
       }
     }
     run();
@@ -59,20 +69,20 @@ export default function VerifyEmail() {
     <div className="min-h-screen leaf-bg flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <Link href="/" className="inline-block mb-6"><Logo /></Link>
+          <Link href="/" className="mb-6 inline-flex items-center tactile:min-h-11"><Logo /></Link>
         </div>
         <div className="card-naturo text-center">
           {status === "loading" && (
             <>
               <Loader2 className="h-12 w-12 mx-auto mb-4 animate-spin text-primary" aria-hidden="true" />
-              <h1 className="mb-2 text-2xl">Vérification en cours…</h1>
+              <h1 className="mb-2 text-2xl">{TITLES.loading}</h1>
               <p className="text-muted-foreground">Nous validons votre lien.</p>
             </>
           )}
           {(status === "success" || status === "already") && (
             <>
               <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-primary" aria-hidden="true" />
-              <h1 className="mb-2 text-2xl">{status === "already" ? "Votre adresse est déjà confirmée" : "Adresse confirmée"}</h1>
+              <h1 className="mb-2 text-2xl">{TITLES[status]}</h1>
               <p className="mb-6 text-muted-foreground">{status === "already" ? "Vous n'avez rien d'autre à faire." : "Merci. Votre compte est complet."}</p>
               <Button
                 onClick={() => navigate("/app")}
@@ -83,12 +93,21 @@ export default function VerifyEmail() {
               </Button>
             </>
           )}
+          {status === "failed" && (
+            <>
+              <AlertCircle className="h-12 w-12 mx-auto mb-4 text-destructive" aria-hidden="true" />
+              <h1 className="mb-2 text-2xl">{TITLES.failed}</h1>
+              <p className="mb-6 text-muted-foreground">{errorMessage}</p>
+              <Button onClick={() => window.location.reload()} size="lg" className="w-full" data-testid="button-retry-verification">Réessayer</Button>
+            </>
+          )}
           {status === "error" && (
             <>
               <AlertCircle className="h-12 w-12 mx-auto mb-4 text-destructive" aria-hidden="true" />
-              <h1 className="mb-2 text-2xl">Lien non valable</h1>
-              <p className="text-muted-foreground mb-6">
-                {errorMessage || "Ce lien a expiré ou n'est plus valable."}
+              <h1 className="mb-2 text-2xl">{TITLES.error}</h1>
+              <p className="mb-6 text-muted-foreground">
+                Il est incomplet, expiré ou remplacé par un lien plus récent.
+                {!user && " Connectez-vous, puis touchez « Renvoyer le lien » en haut de votre espace."}
               </p>
               {user ? (
                 <Button onClick={resend} disabled={resending} size="lg" className="w-full" data-testid="button-resend-verification">
@@ -96,7 +115,7 @@ export default function VerifyEmail() {
                 </Button>
               ) : (
                 <Button asChild size="lg" className="w-full">
-                  <Link href="/login" data-testid="button-resend-verification">Demander un nouveau lien</Link>
+                  <Link href="/login" data-testid="button-resend-verification">Se connecter</Link>
                 </Button>
               )}
             </>

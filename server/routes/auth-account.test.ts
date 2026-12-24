@@ -72,6 +72,11 @@ test("connexion : un ancien mot de passe court marche encore, une demande mal fo
   }
 });
 
+test("nouveau mot de passe : un lien coupé est refusé pour le lien, pas pour la saisie", async () => {
+  const { status, data } = await app.anonymous("POST", "/api/auth/reset-password", { token: "abc", password: TEST_PASSWORD });
+  assert.deepEqual([status, data.field, data.message], [400, "token", "Ce lien est incomplet. Demandez-en un nouveau."]);
+});
+
 test("confirmation : deux clics sur le même lien, 200 puis « déjà confirmée »", async () => {
   const u = await createTestUser({ emailVerifyToken: `jeton-${tag}-verification`, emailVerifyExpiresAt: Date.now() + 1000 });
   const click = () => app.anonymous("POST", `/api/auth/verify-email/jeton-${tag}-verification`);

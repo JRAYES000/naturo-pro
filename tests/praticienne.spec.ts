@@ -13,7 +13,7 @@ const MDP = "demo1234";
 async function seConnecter(page: import("@playwright/test").Page) {
   await page.goto("/#/login");
   await page.getByPlaceholder("vous@exemple.fr").fill(EMAIL);
-  await page.getByPlaceholder("••••••••").fill(MDP);
+  await page.getByTestId("input-password").fill(MDP);
   await page.getByRole("button", { name: /Se connecter/i }).click();
   // Salutation contextuelle (Bonjour / Bon après-midi / Bonsoir) depuis e8d3a5d.
   await expect(page.getByText(/(Bonjour|Bon après-midi|Bonsoir) Marie/i)).toBeVisible({ timeout: 15_000 });
@@ -30,7 +30,7 @@ test.describe("Connexion", () => {
   test("un mot de passe erroné affiche une erreur lisible, pas un écran cassé", async ({ page }) => {
     await page.goto("/#/login");
     await page.getByPlaceholder("vous@exemple.fr").fill(EMAIL);
-    await page.getByPlaceholder("••••••••").fill("mauvais-mot-de-passe");
+    await page.getByTestId("input-password").fill("mauvais-mot-de-passe");
     await page.getByRole("button", { name: /Se connecter/i }).click();
     await expect(page.getByText(/incorrect|invalide|erreur/i).first()).toBeVisible({ timeout: 10_000 });
     await expect(page).toHaveURL(/#\/login/);

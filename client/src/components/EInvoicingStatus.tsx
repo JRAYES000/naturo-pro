@@ -13,7 +13,7 @@ import {
 import { LoadError } from "@/components/LoadError";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
-import { formatPrice } from "@/lib/format";
+import { formatDateCabinet, formatHeureCabinet, formatPrice, plural } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { zonedDateKey } from "@shared/zoned-time";
 import { useToast } from "@/hooks/use-toast";
@@ -38,10 +38,6 @@ export interface EInvoicingStatusData {
 }
 
 export const PA_LIST_URL = "https://www.impots.gouv.fr/je-consulte-la-liste-des-plateformes-agreees";
-
-function dateFr(iso: string) {
-  return new Date(`${iso}T12:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
-}
 
 /** Retour de la connexion OAuth (?einvoicing=connecte|erreur placé avant le hash). */
 function useConnectionFeedback() {
@@ -68,7 +64,7 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
     onSuccess: (r: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/einvoicing/status"] });
       queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-      toast({ title: "Statuts synchronisés", description: `${r.updated} facture(s) mise(s) à jour.`, variant: "success" });
+      toast({ title: "Statuts synchronisés", description: `${plural(r.updated, "facture mise", "factures mises")} à jour.`, variant: "success" });
     },
     onError: (e: any) => toast({ title: "Synchronisation impossible", description: e.message, variant: "destructive" }),
   });
@@ -80,7 +76,7 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
 
   if (p.connected) {
     return (
-      <div className="rounded-md border p-3 text-sm space-y-2" data-testid="block-platform-connected">
+      <div className="space-y-2 border-t pt-4 text-sm" data-testid="block-platform-connected">
         <p className="font-semibold text-foreground flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           Plateforme agréée : {p.name}
@@ -88,7 +84,7 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
         </p>
         <p className="text-muted-foreground">
           {p.companyName}{p.companyNumber ? `, SIREN ${p.companyNumber}` : ""}.
-          {p.lastSyncAt ? ` Statuts relevés le ${new Date(p.lastSyncAt).toLocaleString("fr-FR")}.` : ""}
+          {p.lastSyncAt ? ` Statuts relevés le ${formatDateCabinet(p.lastSyncAt)} à ${formatHeureCabinet(p.lastSyncAt)}.` : ""}
         </p>
         {p.lastError && <p className="text-xs text-destructive">Dernière erreur : {p.lastError}</p>}
         <div className="flex flex-wrap gap-2">
@@ -122,7 +118,7 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
   }
 
   return (
-    <div className="rounded-md border p-3 text-sm space-y-2">
+    <div className="space-y-2 border-t pt-4 text-sm">
       <p className="font-semibold text-foreground">Plateforme agréée</p>
       <p>
         Depuis le 1er septembre 2026, toute entreprise doit pouvoir <strong>recevoir</strong> ses factures
@@ -206,12 +202,12 @@ export function EInvoicingStatus() {
       <PlatformBlock p={data.platform} />
 
       {f && (
-        <div className="space-y-1.5" data-testid="block-franchise-threshold">
-          <div className="flex justify-between text-sm">
+        <div className="space-y-1.5 border-t pt-4" data-testid="block-franchise-threshold">
+          <div className="flex flex-wrap justify-between gap-x-4 text-sm">
             <span>Encaissé en {f.year} (franchise en base)</span>
-            <span className="font-semibold">{formatPrice(f.revenueCents)} / {formatPrice(f.thresholdCents)}</span>
+            <span className="whitespace-nowrap font-semibold">{formatPrice(f.revenueCents)} / {formatPrice(f.thresholdCents)}</span>
           </div>
-          <Progress value={pct} className="h-2" />
+          <Progress value={pct} className="h-2" aria-label="Part du seuil de franchise déjà encaissée" />
           {f.revenueCents >= f.thresholdCents * 0.8 && (
             <p className="text-xs text-amber-700 dark:text-amber-300 flex gap-1.5">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
@@ -226,7 +222,7 @@ export function EInvoicingStatus() {
         {data.milestones.map((m) => (
           <li key={m.date} className="flex gap-2">
             <CalendarClock className={`h-3.5 w-3.5 shrink-0 mt-0.5 ${m.date <= today ? "text-emerald-600 dark:text-emerald-400" : ""}`} />
-            <span><strong>{dateFr(m.date)}</strong> : {m.label}</span>
+            <span><strong>{formatDateCabinet(`${m.date}T12:00:00Z`)}</strong> : {m.label}</span>
           </li>
         ))}
       </ul>

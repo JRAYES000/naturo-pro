@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { Logo } from "@/components/Logo";
 import { needsOnboarding, takeRequestedRoute, useAuth } from "@/lib/auth";
+import { LOGIN_TITLE } from "@shared/page-titles";
 
 const schema = z.object({
   email: z.string().email("Adresse e-mail incomplète ou mal écrite"),
@@ -34,6 +35,7 @@ export default function Login() {
     defaultValues: { email: "", password: "" },
   });
 
+  useEffect(() => { document.title = LOGIN_TITLE; }, []);
   // Session ouverte, à l'instant ou depuis un passage précédent : on n'a rien à demander.
   useEffect(() => {
     if (!user) return;
@@ -51,7 +53,7 @@ export default function Login() {
       }
       await refetch();
     } catch (e: any) {
-      form.setError("root", { message: e.message || "Identifiants incorrects" });
+      form.setError("root", { message: e.message || "Adresse e-mail ou mot de passe incorrect. Vérifiez les deux, ou choisissez un nouveau mot de passe." });
     } finally { setLoading(false); }
   }
 
@@ -81,7 +83,7 @@ export default function Login() {
     <div className="min-h-screen leaf-bg flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <Link href="/" className="inline-block mb-6"><Logo /></Link>
+          <Link href="/" className="mb-6 inline-flex items-center tactile:min-h-11"><Logo /></Link>
           <h1 className="mb-2 text-3xl">{challenge ? "Vérification en deux étapes" : "Heureux de vous revoir"}</h1>
           <p className="text-muted-foreground">
             {challenge
@@ -104,7 +106,7 @@ export default function Login() {
                   </InputOTP>
                 </div>
               )}
-              <p id="login-code-error" role="alert" className="text-center text-sm text-destructive empty:hidden">{codeError}</p>
+              <p id="login-code-error" role="alert" className="text-center text-sm font-medium text-destructive empty:hidden">{codeError}</p>
               <Button type="submit" disabled={loading || code.trim().length < 6} size="lg" className="w-full" data-testid="button-submit-2fa">
                 {loading ? "Vérification…" : "Valider"}
               </Button>
@@ -131,12 +133,12 @@ export default function Login() {
               <FormField control={form.control} name="password" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Mot de passe</FormLabel>
-                  <FormControl><PasswordInput autoComplete="current-password" placeholder="••••••••" {...field} data-testid="input-password" /></FormControl>
+                  <FormControl><PasswordInput autoComplete="current-password" {...field} data-testid="input-password" /></FormControl>
                   <FormMessage />
                 </FormItem>
               )} />
               {form.formState.errors.root && (
-                <p role="alert" className="text-sm text-destructive" data-testid="text-form-error">{form.formState.errors.root.message}</p>
+                <p role="alert" className="text-sm font-medium text-destructive" data-testid="text-form-error">{form.formState.errors.root.message}</p>
               )}
               <Button type="submit" disabled={loading} size="lg" className="w-full" data-testid="button-submit-login">
                 {loading ? "Connexion…" : "Se connecter"}

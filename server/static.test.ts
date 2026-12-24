@@ -17,7 +17,7 @@ import {
   citySlug, isIndexable, missingForIndexing, groupByCity,
   MIN_PROFILES_PER_CITY, renderRegisterBody, renderHomeBody,
   renderDirectoryIndex, renderSoftwarePage, REGISTER_TITLE, renderLoginBody,
-  renderCityMissing, buildHomeJsonLd, buildProfileJsonLd, LOGIN_TITLE, LOGIN_DESCRIPTION, REGISTER_DESCRIPTION,
+  renderCityMissing, renderCityPage, buildHomeJsonLd, buildProfileJsonLd, LOGIN_TITLE, LOGIN_DESCRIPTION, REGISTER_DESCRIPTION,
   renderProfileBody, type SeoProfile,
 } from "./seo-pages";
 import { publicProfile } from "./routes/public";
@@ -383,13 +383,21 @@ test("annuaire — phrase juste pour 0, 1 et 2 fiches", () => {
   assert.match(page(2), /2 naturopathes proposent la réservation en ligne/);
 });
 
+test("menu — la page ouverte est repérée, une page de ville rattachée à l'annuaire", () => {
+  const base = "https://app.ecole-naturo.fr";
+  assert.match(renderSoftwarePage(base), /href="\/logiciel-naturopathe" aria-current="page"/);
+  assert.match(renderCityPage(base, "Lyon", "lyon", [profile()]), /href="\/naturopathes" aria-current="true"/);
+});
+
 test("ville sans page — nomme la ville, renvoie à l'annuaire, montre les fiches qui existent", () => {
   const base = "https://app.ecole-naturo.fr";
   const vide = renderCityMissing(base, "le-mans", [profile()]);
   assert.match(vide, /Pas encore de naturopathe au Mans/);
   assert.match(vide, /href="\/naturopathes"/);
   assert.match(vide, /noindex/);
-  assert.match(renderCityMissing(base, "lyon", [profile()]), /Naturopathe à Lyon[\s\S]*\/p\/marie-dupont/);
+  assert.match(renderCityMissing(base, "lyon", [profile()]), /Naturopathe à Lyon[\s\S]*<h2>Les naturopathes à Lyon<\/h2>[\s\S]*\/p\/marie-dupont/);
+  assert.match(vide, /class="btn primary" href="\/naturopathes"/);
+  assert.match(renderCityMissing(base, "le-mans", []), /class="btn primary" href="\/">Revenir à l'accueil/);
   assert.match(renderCityMissing(base, "appelez-le-0800-123", []), /dans cette ville/);
 });
 

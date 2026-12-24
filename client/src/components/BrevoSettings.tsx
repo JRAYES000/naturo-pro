@@ -13,6 +13,7 @@ import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { formatDateCabinet, plural } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useToast } from "@/hooks/use-toast";
@@ -70,7 +71,7 @@ export function BrevoSettings() {
   }
   const sync = useMutation({
     mutationFn: async () => (await apiRequest("POST", "/api/integrations/brevo/sync", {})).json(),
-    onSuccess: (r: any) => { refresh(); toast({ title: "Clientes envoyées à Brevo", description: `${r.synced} cliente${r.synced > 1 ? "s" : ""} envoyée${r.synced > 1 ? "s" : ""}. Brevo met votre liste à jour dans les minutes qui suivent.`, variant: "success" }); },
+    onSuccess: (r: any) => { refresh(); toast({ title: "Clientes envoyées à Brevo", description: `${plural(r.synced, "cliente envoyée", "clientes envoyées")}. Brevo met votre liste à jour dans les minutes qui suivent.`, variant: "success" }); },
     onError: fail,
   });
   const testSms = useMutation({
@@ -92,7 +93,7 @@ export function BrevoSettings() {
           <p className="max-w-[75ch] text-sm text-muted-foreground">
             Connectez votre compte Brevo (gratuit) pour y envoyer vos clientes en liste de contacts et leur adresser
             un SMS de rappel la veille de leur rendez-vous, avec vos propres crédits SMS.
-            Clé à créer dans Brevo : Paramètres → SMTP &amp; API → Clés API.
+            Clé à créer dans Brevo : Paramètres, puis SMTP &amp; API, puis Clés API.
           </p>
           {data.error && <p className="text-sm text-destructive">{data.error}</p>}
           <div className="flex flex-wrap items-end gap-2">
@@ -109,7 +110,7 @@ export function BrevoSettings() {
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span>
               Compte <strong>{data.account?.companyName || data.account?.email || "Brevo"}</strong>
-              {data.account?.smsCredits != null ? ` · ${data.account.smsCredits} crédit(s) SMS` : ""}
+              {data.account?.smsCredits != null ? ` · ${plural(data.account.smsCredits, "crédit")} SMS` : ""}
             </span>
             <Button variant="ghost" size="sm" onClick={onDisconnect} disabled={disconnect.isPending} className="text-destructive" data-testid="button-brevo-disconnect">
               <Unplug /> Déconnecter
@@ -132,7 +133,7 @@ export function BrevoSettings() {
             </div>
             <p className="text-xs text-muted-foreground">
               Fiches avec une adresse e-mail. Les clientes archivées ou désinscrites sont retirées de la liste.
-              {data.lastSyncAt ? ` Dernière synchronisation le ${new Date(data.lastSyncAt).toLocaleDateString("fr-FR")} (${data.lastSyncCount} contacts).` : ""}
+              {data.lastSyncAt ? ` Dernière synchronisation le ${formatDateCabinet(data.lastSyncAt)} (${plural(data.lastSyncCount ?? 0, "contact")}).` : ""}
             </p>
           </div>
 
