@@ -269,7 +269,7 @@ function StudioContenu() {
       setEditing(false);
       toast({
         title: "Contenu enregistré",
-        description: visualsStale ? "Sans les visuels, qui ne correspondent plus au texte." : "Retrouvez-le dans « Mes contenus ».",
+        description: visualsStale ? "Sans les visuels, qui ne correspondent plus au texte." : "Retrouvez-le dans « Mes contenus ».",
         variant: "success",
       });
       await queryClient.invalidateQueries({ queryKey: POSTS_KEY });
@@ -312,7 +312,7 @@ function StudioContenu() {
 
   const confirmReplace = async () => !unsaved || confirm({
     title: "Remplacer le contenu affiché ?",
-    description: "Il n'est pas enregistré. « Version précédente » permet d'y revenir, tant que vous n'en lancez pas une autre.",
+    description: "Il n'est pas enregistré. « Version précédente » permet d'y revenir, tant que vous n'en lancez pas une autre.",
     confirmLabel: "Remplacer",
   });
   async function generate() {
@@ -356,7 +356,7 @@ function StudioContenu() {
     if (isChannel(p.channel)) setChannel(p.channel);
     if (isFormat(p.format)) setFormat(p.format);
     setTab("creer");
-    toast({ title: "Sujet repris", description: "Changez le format ou le canal pour une déclinaison, puis cliquez sur « Générer »." });
+    toast({ title: "Sujet repris", description: "Changez le format ou le canal pour une déclinaison, puis cliquez sur « Générer »." });
   }
   /** Rouvre une fiche de « Mes contenus » ici, pour lui créer des visuels. */
   async function reopen(p: ContentPost) {
@@ -365,7 +365,7 @@ function StudioContenu() {
     // Les réglages suivent le contenu ouvert, sinon ils en décrivent un autre. Un sujet tapé et pas encore généré se dit.
     const typed = topic.trim();
     if (typed && typed !== draft.meta?.topic && typed !== opened.topic)
-      toast({ title: "Réglages repris du contenu ouvert", description: `Ils remplacent votre sujet « ${typed} ».` });
+      toast({ title: "Réglages repris du contenu ouvert", description: `Ils remplacent votre sujet « ${typed} ».` });
     patchDraft({ ...EMPTY_RESULT, ...settingsOf(opened), text: p.body, postId: p.id, saved: true, previous: snapshot(false) ?? previous, meta: opened });
     setEditing(false);
     setTab("creer");
@@ -669,7 +669,7 @@ function StudioContenu() {
                 <div className="flex h-full flex-col items-center justify-center px-4 py-10 text-center" data-testid="empty-result">
                   <Sparkles className="mb-3 h-8 w-8 text-primary" aria-hidden="true" />
                   <p className="mb-1 font-bold text-heading">Votre contenu apparaîtra ici</p>
-                  <p className="mb-4 max-w-sm text-sm text-muted-foreground">Choisissez un sujet et un format, puis cliquez sur « Générer ». Vous pourrez l'ajuster avant de l'enregistrer.</p>
+                  <p className="mb-4 max-w-sm text-sm text-muted-foreground">Choisissez un sujet et un format, puis cliquez sur « Générer ». Vous pourrez l'ajuster avant de l'enregistrer.</p>
                   {posts.length ? (
                     <Button variant="outline" size="sm" onClick={() => setTab("bibliotheque")} data-testid="button-open-library">
                       {posts.length > 1 ? `Voir mes ${posts.length} contenus` : "Voir mon contenu"} <ArrowRight />

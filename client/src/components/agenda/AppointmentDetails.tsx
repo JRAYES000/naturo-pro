@@ -130,7 +130,7 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
       refreshAppointments();
       invalidateBilling();
       toast(r.autoInvoice === "failed"
-        ? { title: "Consultation terminée, mais facture non créée", description: "Utilisez « Créer une facture » dans la fenêtre du rendez-vous.", variant: "destructive" }
+        ? { title: "Consultation terminée, mais facture non créée", description: "Utilisez « Créer une facture » dans la fenêtre du rendez-vous.", variant: "destructive" }
         : { title: "Consultation terminée", description: r.autoInvoice === "created" ? "Sa facture est prête en brouillon." : undefined, variant: "success" });
     },
     onError: (e: Error) => toast({ title: "Rendez-vous non modifié", description: e.message, variant: "destructive" }),

@@ -161,7 +161,7 @@ export default function AssistantAdmin() {
   async function del(d: KbDoc) {
     const ok = await confirm({
       title: "Supprimer ce support ?",
-      description: `« ${d.title} » sera retiré de la base de connaissances de l'assistant.`,
+      description: `« ${d.title} » sera retiré de la base de connaissances de l'assistant.`,
       confirmLabel: "Supprimer",
       destructive: true,
     });

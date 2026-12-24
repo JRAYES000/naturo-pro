@@ -227,7 +227,7 @@ function ConsultationNotePage(ref: NoteRef) {
           {noteId && (
             <section className="space-y-3 border-t pt-4" aria-label="Compte-rendu">
               <p className="text-sm text-muted-foreground">
-                Le compte-rendu reprend les rubriques ci-dessus, sans les notes libres ni l'encadré « À savoir ».
+                Le compte-rendu reprend les rubriques ci-dessus, sans les notes libres ni l'encadré « À savoir ».
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="outline" onClick={onOpenPdf} disabled={blocked} data-testid="button-compte-rendu-pdf">

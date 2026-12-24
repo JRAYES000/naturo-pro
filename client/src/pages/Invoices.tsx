@@ -261,14 +261,14 @@ function InvoicesPage() {
         <div>
           <p className="font-semibold text-foreground mb-2">Ce que vous pouvez faire ici :</p>
           <ul>
-            <li><strong>Créer une facture ou un devis</strong> pour une cliente (bouton « Nouvelle facture »).</li>
+            <li><strong>Créer une facture ou un devis</strong> pour une cliente (bouton « Nouvelle facture »).</li>
             <li>La <strong>télécharger en PDF</strong> ou l'<strong>envoyer par e-mail</strong> à votre cliente.</li>
             <li>La <strong>marquer payée</strong> une fois le règlement reçu, avec sa date et son mode.</li>
             <li><strong>Exporter</strong> le livre des recettes et le journal des ventes, année par année.</li>
           </ul>
         </div>
-        <HelpTip>« <strong>Brouillon</strong> » : pas encore de numéro, encore modifiable. « <strong>Émise</strong> » ou
-          « <strong>Envoyée</strong> » : en attente de règlement. Vos coordonnées viennent de <strong>Paramètres</strong>.</HelpTip>
+        <HelpTip>« <strong>Brouillon</strong> » : pas encore de numéro, encore modifiable. « <strong>Émise</strong> » ou
+          « <strong>Envoyée</strong> » : en attente de règlement. Vos coordonnées viennent de <strong>Paramètres</strong>.</HelpTip>
       </HelpNote>
 
       {isLoading ? <Loading variant="list" /> : error ? <LoadError what="vos factures" error={error} onRetry={refetch} /> : isEmpty ? (

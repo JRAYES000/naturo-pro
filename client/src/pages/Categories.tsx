@@ -69,7 +69,7 @@ export default function CategoriesPage() {
 
   async function askDelete(cat: AppointmentCategory) {
     if (await confirm({
-      title: `Supprimer « ${cat.name} » ?`,
+      title: `Supprimer « ${cat.name} » ?`,
       description: "Cette action est définitive. Pour la retirer de la réservation en ligne sans la perdre, désactivez-la plutôt (crayon).",
       confirmLabel: "Supprimer",
       destructive: true,
@@ -96,7 +96,7 @@ export default function CategoriesPage() {
 
       <HelpNote>
         <p>
-          Une prestation est un <strong>type de séance</strong> : « Première consultation », « Séance de suivi »…
+          Une prestation est un <strong>type de séance</strong> : « Première consultation », « Séance de suivi »…
           Elle a un nom, une durée, un tarif et un lieu, et s'affiche sur votre page de réservation.
           <strong> Sans prestation, personne ne peut réserver.</strong>
         </p>
@@ -106,7 +106,7 @@ export default function CategoriesPage() {
         <p className="flex items-start gap-2">
           <Video className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
           <span>
-            Pour une séance en visio, choisissez le lieu « Visio ». Un <strong>lien Google Meet</strong> est créé pour chaque
+            Pour une séance en visio, choisissez le lieu « Visio ». Un <strong>lien Google Meet</strong> est créé pour chaque
             rendez-vous et envoyé à la cliente, à condition d'avoir connecté Google Agenda dans les Paramètres.
           </span>
         </p>

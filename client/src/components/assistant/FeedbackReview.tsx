@@ -22,7 +22,7 @@ export function FeedbackReview() {
       </h2>
       <p className="text-sm text-muted-foreground mb-3">
         {data?.total
-          ? `${plural(data.negativeTotal, "réponse notée", "réponses notées")} « pouce bas » sur ${data.total} avis.${data.negativeTotal > data.negative.length ? ` Les ${data.negative.length} plus récentes :` : ""}`
+          ? `${plural(data.negativeTotal, "réponse notée", "réponses notées")} « pouce bas » sur ${data.total} avis.${data.negativeTotal > data.negative.length ? ` Les ${data.negative.length} plus récentes :` : ""}`
           : "Avis des praticiennes sur les réponses de Naturobot."}
       </p>
       {isError ? (

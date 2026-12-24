@@ -180,7 +180,7 @@ export function AppointmentForm({ target, cats, clients, onClose }: { target: Fo
         title: Array.isArray(r) ? `${r.length} rendez-vous créés` : editing ? (cancelled ? "Rendez-vous annulé" : "Rendez-vous modifié") : "Rendez-vous créé",
         description: [
           result.autoInvoice === "created" && "Sa facture est prête en brouillon.",
-          result.autoInvoice === "failed" && "Sa facture n'a pas pu être créée : utilisez « Créer une facture ».",
+          result.autoInvoice === "failed" && "Sa facture n'a pas pu être créée : utilisez « Créer une facture ».",
           noticeText(result.clientNotified) ?? (upcoming && (!editing || notice) && "La cliente n'est pas prévenue automatiquement."),
         ].filter(Boolean).join(" ") || undefined,
         variant: failed ? "destructive" : "success",

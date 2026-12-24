@@ -106,7 +106,7 @@ function Packages() {
   async function askRemove(p: Package) {
     if (await confirm({
       title: "Supprimer ce forfait ?",
-      description: `« ${p.name} » de ${nameOf(clientOf(p))} et le suivi de ses séances seront supprimés. C'est définitif.`,
+      description: `« ${p.name} » de ${nameOf(clientOf(p))} et le suivi de ses séances seront supprimés. C'est définitif.`,
       confirmLabel: "Supprimer",
       destructive: true,
     })) remove.mutate(p.id);
@@ -124,12 +124,12 @@ function Packages() {
       <HelpNote title="Comment fonctionnent les forfaits ?">
         <p>
           Un <strong>forfait</strong> vous permet de vendre plusieurs séances d'avance à une cliente (par exemple
-          « Pack 5 séances », 250 €) et de décompter chaque consultation.
+          « Pack 5 séances », 250 €) et de décompter chaque consultation.
         </p>
         <ul>
           <li><strong>Créez</strong> un forfait : la cliente, le nombre de séances, le prix total.</li>
-          <li>Après chaque consultation, cliquez sur <strong>« Utiliser une séance »</strong>.</li>
-          <li>Une séance décomptée par erreur ? <strong>« Annuler »</strong> dans le message, ou <strong>« Rendre une séance »</strong> dans le menu du forfait.</li>
+          <li>Après chaque consultation, cliquez sur <strong>« Utiliser une séance »</strong>.</li>
+          <li>Une séance décomptée par erreur ? <strong>« Annuler »</strong> dans le message, ou <strong>« Rendre une séance »</strong> dans le menu du forfait.</li>
           <li>Vous pouvez <strong>modifier</strong> un forfait à tout moment (nom, séances, prix, notes).</li>
         </ul>
       </HelpNote>

@@ -104,7 +104,7 @@ function ObservancePanel({ programId }: { programId: number }) {
                 <span className="w-24 text-muted-foreground">{formatDayFR(c.day, "short")}</span>
                 <span className={`rounded-sm px-1.5 py-0.5 text-xs font-bold ${ADHERENCE_CLASS[c.adherence] ?? ""}`}>{ADHERENCE_LABEL[c.adherence] ?? "?"}</span>
                 {c.energy != null && <span className="text-xs text-muted-foreground">énergie {c.energy}/5</span>}
-                {c.note && <span className="text-xs italic text-muted-foreground">« {c.note} »</span>}
+                {c.note && <span className="text-xs italic text-muted-foreground">« {c.note} »</span>}
               </li>
             ))}
           </ul>
@@ -232,8 +232,8 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
     setPickerSection(null);
     setPickerSearch("");
     toast(full.length > ITEM_MAX
-      ? { title: `« ${sol.name} » ajouté, texte raccourci`, description: `Un conseil compte ${ITEM_MAX} caractères au plus : relisez la fin.` }
-      : { title: `« ${sol.name} » ajouté`, variant: "success" });
+      ? { title: `« ${sol.name} » ajouté, texte raccourci`, description: `Un conseil compte ${ITEM_MAX} caractères au plus : relisez la fin.` }
+      : { title: `« ${sol.name} » ajouté`, variant: "success" });
   }
 
   // Focus sur le champ qui vient d'être ajouté (section ou conseil).
@@ -254,7 +254,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
   async function removeSection(idx: number) {
     const sec = sections[idx];
     if (sec.items.some(it => it.trim()) && !(await confirm({
-      title: `Supprimer la section « ${sec.section.trim() || "sans nom"} » ?`,
+      title: `Supprimer la section « ${sec.section.trim() || "sans nom"} » ?`,
       description: "Ses conseils seront retirés du programme.",
       confirmLabel: "Supprimer",
       cancelLabel: "Annuler",
@@ -482,7 +482,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
 
         {sections.length === 0 && (
           <p className="text-sm text-muted-foreground italic">
-            Aucune section. Cliquez sur « Ajouter une section » pour commencer.
+            Aucune section. Cliquez sur « Ajouter une section » pour commencer.
           </p>
         )}
 
@@ -700,7 +700,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
             {solutions.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-6">Aucune solution dans la base pour le moment.</p>
             ) : pickerResults.length === 0 && (
-              <p className="text-sm text-muted-foreground text-center py-6">Aucune solution ne correspond à « {pickerSearch.trim()} ».</p>
+              <p className="text-sm text-muted-foreground text-center py-6">Aucune solution ne correspond à « {pickerSearch.trim()} ».</p>
             )}
           </div>
         </DialogContent>
@@ -927,11 +927,11 @@ function ProgrammesPage() {
           <div>
             <p className="font-semibold text-foreground mb-1">Comment ça marche ?</p>
             <ol>
-              <li>Cliquez sur <strong>« Nouveau programme »</strong> et choisissez un <strong>modèle</strong> (ou une page blanche).</li>
+              <li>Cliquez sur <strong>« Nouveau programme »</strong> et choisissez un <strong>modèle</strong> (ou une page blanche).</li>
               <li>Adaptez les <strong>sections</strong> et les <strong>conseils</strong>, réordonnez-les, piochez dans votre base de solutions.</li>
               <li>Pour une cure par étapes, indiquez une <strong>date de début</strong> et la durée de chaque étape.</li>
-              <li>Liez le programme à une cliente puis cliquez sur <strong>« Partager avec la cliente »</strong> : il apparaît dans son espace.</li>
-              <li><strong>« Voir le PDF »</strong> affiche un document à remettre en main propre.</li>
+              <li>Liez le programme à une cliente puis cliquez sur <strong>« Partager avec la cliente »</strong> : il apparaît dans son espace.</li>
+              <li><strong>« Voir le PDF »</strong> affiche un document à remettre en main propre.</li>
             </ol>
           </div>
         </HelpNote>
@@ -1073,13 +1073,13 @@ function ProgrammesPage() {
                             </Button>
                           )}
                           <Button variant="outline" className="flex-1 sm:flex-none" asChild>
-                            <a href={`/api/programmes/${prog.id}/pdf`} target="_blank" rel="noopener" data-testid={`button-preview-${prog.id}`} aria-label={`Voir le PDF « ${prog.title} »`}>
+                            <a href={`/api/programmes/${prog.id}/pdf`} target="_blank" rel="noopener" data-testid={`button-preview-${prog.id}`} aria-label={`Voir le PDF « ${prog.title} »`}>
                               <FileText /> Voir le PDF
                             </a>
                           </Button>
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" aria-label={`Plus d'actions pour « ${prog.title} »`} data-testid={`button-more-${prog.id}`}>
+                              <Button variant="ghost" size="icon" aria-label={`Plus d'actions pour « ${prog.title} »`} data-testid={`button-more-${prog.id}`}>
                                 <MoreHorizontal />
                               </Button>
                             </DropdownMenuTrigger>

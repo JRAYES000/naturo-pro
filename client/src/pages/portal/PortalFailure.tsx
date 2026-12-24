@@ -49,7 +49,7 @@ export function PortalFailure({ error, onRetry, kind, slug }: PortalFailureProps
         <p>{kind === "lien" ? "Un lien de connexion ne sert qu'une fois, pour protéger vos données." : "Pour protéger vos données, l'accès se referme au bout d'un moment."}</p>
         {target
           ? <p>Demandez-en un nouveau : il arrive par e-mail en quelques instants.</p>
-          : <p>Demandez une nouvelle invitation à votre naturopathe, ou ouvrez sa page de réservation, puis « Mon espace cliente ».</p>}
+          : <p>Demandez une nouvelle invitation à votre naturopathe, ou ouvrez sa page de réservation, puis « Mon espace cliente ».</p>}
       </PublicMessage>
     </>
   );

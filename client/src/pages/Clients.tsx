@@ -249,7 +249,7 @@ export default function Clients() {
                 )}
               </div>
               <p className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere] sm:shrink-0" aria-live="polite" data-testid="text-clients-count">
-                {plural(shown.length, "fiche")}{search ? ` pour « ${search} »` : ""}
+                {plural(shown.length, "fiche")}{search ? ` pour « ${search} »` : ""}
               </p>
             </div>
           </div>
@@ -436,7 +436,7 @@ function NewClientDialog({ open, onClose, existing, onCreated }: { open: boolean
     if (doublon) {
       const ok = await confirm({
         title: "Cette cliente existe peut-être déjà",
-        description: `Une fiche « ${doublon.firstName} ${doublon.lastName}${doublon.email ? `, ${doublon.email}` : ""} » existe déjà. Créer une seconde fiche éclaterait son historique. Créer quand même ?`,
+        description: `Une fiche « ${doublon.firstName} ${doublon.lastName}${doublon.email ? `, ${doublon.email}` : ""} » existe déjà. Créer une seconde fiche éclaterait son historique. Créer quand même ?`,
         confirmLabel: "Créer quand même",
         cancelLabel: "Annuler",
       });

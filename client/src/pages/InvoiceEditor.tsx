@@ -411,7 +411,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
     description: isDevis
       ? "La cliente ne pourra plus l'accepter."
       : isAvoir ? "Il ne viendra plus en déduction de la facture."
-        : "Elle sort de votre chiffre d'affaires et son PDF porte la mention « Annulée ». Si votre cliente l'a déjà reçue, créez plutôt un avoir.",
+        : "Elle sort de votre chiffre d'affaires et son PDF porte la mention « Annulée ». Si votre cliente l'a déjà reçue, créez plutôt un avoir.",
     confirmLabel: `Annuler ${theDoc}`,
     destructive: true,
   }, isDevis ? "Devis annulé" : isAvoir ? "Avoir annulé" : "Facture annulée");
@@ -461,7 +461,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
       transmitted={transmitted && !isAvoir}
       busy={!!busy}
       hint={isAvoir ? undefined : stripeReady
-        ? "Votre cliente peut régler par carte depuis l'e-mail ou le lien : la facture passe alors seule en « Payée »."
+        ? "Votre cliente peut régler par carte depuis l'e-mail ou le lien : la facture passe alors seule en « Payée »."
         : "Pour proposer le règlement par carte, ajoutez votre clé Stripe dans Paramètres."}
       onConfirm={markPaid}
     />
@@ -588,9 +588,9 @@ function InvoiceEditor({ id }: { id: number | null }) {
       {isDevis && isLocked && (
         <p className="mb-4 text-sm" data-testid="text-quote-decision">
           {status === "accepted" && <>Accepté{invoice!.quoteDecidedAt ? ` le ${formatDateCabinet(invoice!.quoteDecidedAt)}` : ""}{invoice!.quoteSignerName ? ` en ligne par ${invoice!.quoteSignerName} (bon pour accord)` : ""}. Ce devis est une pièce à garder : il ne se modifie plus.</>}
-          {status === "refused" && <>Refusé{invoice!.quoteDecidedAt ? ` le ${formatDateCabinet(invoice!.quoteDecidedAt)}` : ""}{invoice!.quoteDecisionNote ? ` : « ${invoice!.quoteDecisionNote} »` : "."}</>}
+          {status === "refused" && <>Refusé{invoice!.quoteDecidedAt ? ` le ${formatDateCabinet(invoice!.quoteDecidedAt)}` : ""}{invoice!.quoteDecisionNote ? ` : « ${invoice!.quoteDecisionNote} »` : "."}</>}
           {status === "expired" && "Sa date de validité est passée."}
-          {status === "sent" && "Votre cliente peut l'accepter en ligne. Pour changer son contenu, ouvrez le menu « Autres actions », puis « Modifier le devis »."}
+          {status === "sent" && "Votre cliente peut l'accepter en ligne. Pour changer son contenu, ouvrez le menu « Autres actions », puis « Modifier le devis »."}
         </p>
       )}
 

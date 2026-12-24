@@ -562,7 +562,7 @@ function Chat() {
     mutationFn: async () => (await apiRequest("POST", `/api/discussions/${selectedId}/create-programme`)).json(),
     onSuccess: async (prog: { id: number; title: string }) => {
       await queryClient.invalidateQueries({ queryKey: ["/api/programmes"] });
-      toast({ title: "Programme créé", description: `« ${prog.title} » est prêt dans vos Programmes (brouillon, modifiable, exportable en PDF).`, variant: "success" });
+      toast({ title: "Programme créé", description: `« ${prog.title} » est prêt dans vos Programmes (brouillon, modifiable, exportable en PDF).`, variant: "success" });
       navigate(withIntent("/app/programmes", { id: prog.id }));
     },
     onError: (e: any) => toast({ title: "Impossible de créer le programme", description: e?.message, variant: "destructive" }),

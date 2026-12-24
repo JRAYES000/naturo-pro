@@ -270,9 +270,9 @@ function AnamnesePage() {
         </p>
         <ol>
           <li>Créez un <strong>modèle</strong> avec vos questions habituelles, ou partez d'un modèle fourni.</li>
-          <li>Cliquez sur <strong>« Envoyer à une cliente »</strong> et choisissez sa fiche.</li>
+          <li>Cliquez sur <strong>« Envoyer à une cliente »</strong> et choisissez sa fiche.</li>
           <li>Envoyez-lui le lien par e-mail, ou copiez-le dans un SMS.</li>
-          <li>Lisez ses réponses dans <strong>« Réponses reçues »</strong>, puis reportez-les dans sa fiche.</li>
+          <li>Lisez ses réponses dans <strong>« Réponses reçues »</strong>, puis reportez-les dans sa fiche.</li>
         </ol>
       </HelpNote>
 

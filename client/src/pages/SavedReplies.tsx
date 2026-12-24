@@ -47,10 +47,10 @@ function SavedReplyCard({ reply, onDelete }: { reply: AiSavedReply; onDelete: ()
             <span className="block text-sm text-muted-foreground">Enregistrée le {formatDateCabinet(reply.createdAt)}</span>
           </span>
         </button>
-        <Button variant="ghost" size="icon" onClick={() => void copy(stripMarkdown(reply.content), "Réponse copiée")} aria-label={`Copier « ${reply.title} »`} title="Copier" data-testid={`button-copy-reply-${reply.id}`}>
+        <Button variant="ghost" size="icon" onClick={() => void copy(stripMarkdown(reply.content), "Réponse copiée")} aria-label={`Copier « ${reply.title} »`} title="Copier" data-testid={`button-copy-reply-${reply.id}`}>
           <Copy />
         </Button>
-        <Button variant="ghost" size="icon" className="text-destructive" onClick={onDelete} aria-label={`Supprimer « ${reply.title} »`} title="Supprimer" data-testid={`button-delete-reply-${reply.id}`}>
+        <Button variant="ghost" size="icon" className="text-destructive" onClick={onDelete} aria-label={`Supprimer « ${reply.title} »`} title="Supprimer" data-testid={`button-delete-reply-${reply.id}`}>
           <Trash2 />
         </Button>
       </div>

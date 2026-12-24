@@ -84,7 +84,7 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
             </p>
             <p>
               Allez dans l'espace client de votre hébergeur, trouvez la rubrique
-              « Zone DNS » ou « Gérer les DNS », et ajoutez les 3 lignes telles quelles.
+              « Zone DNS » ou « Gérer les DNS », et ajoutez les 3 lignes telles quelles.
               Sauvegardez, puis revenez sur Resend et cliquez sur <strong>Verify DNS Records</strong>.
             </p>
             <p className="text-xs text-muted-foreground">
@@ -100,7 +100,7 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
             title="Créez votre clé API"
           >
             <p>
-              Une fois le domaine vérifié (statut vert « Verified »), allez dans le menu{" "}
+              Une fois le domaine vérifié (statut vert « Verified »), allez dans le menu{" "}
               <strong>API Keys</strong> à gauche, puis cliquez sur{" "}
               <strong>Create API Key</strong>.
             </p>
@@ -114,7 +114,7 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
                 <strong>Sending access</strong> (envoi seulement, plus sûr).
               </li>
               <li>
-                <strong>Domain</strong> : laissez sur « All domains » ou choisissez le
+                <strong>Domain</strong> : laissez sur « All domains » ou choisissez le
                 domaine que vous venez de vérifier.
               </li>
             </ul>

@@ -54,7 +54,7 @@ export function ClientDocuments({ clientId, documents }: { clientId: number; doc
     e.target.value = ""; // le même fichier peut être choisi deux fois
     if (!file) return;
     if (file.size > MAX_BYTES) {
-      return toast({ title: "Fichier trop volumineux", description: `« ${file.name} » pèse ${formatFileSize(file.size)}, le maximum est 5 Mo.`, variant: "destructive" });
+      return toast({ title: "Fichier trop volumineux", description: `« ${file.name} » pèse ${formatFileSize(file.size)}, le maximum est 5 Mo.`, variant: "destructive" });
     }
     setUploading(true);
     try {
@@ -107,7 +107,7 @@ export function ClientDocuments({ clientId, documents }: { clientId: number; doc
                 </Button>
                 <Button variant="ghost" size="icon" className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                   onClick={async () => {
-                    if (await confirm({ title: "Supprimer ce document ?", description: `Le fichier « ${doc.filename} » sera supprimé définitivement.`, confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true })) remove.mutate(doc.id);
+                    if (await confirm({ title: "Supprimer ce document ?", description: `Le fichier « ${doc.filename} » sera supprimé définitivement.`, confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true })) remove.mutate(doc.id);
                   }}
                   data-testid={`button-delete-document-${doc.id}`} aria-label={`Supprimer ${doc.filename}`}>
                   <Trash2 />
@@ -120,7 +120,7 @@ export function ClientDocuments({ clientId, documents }: { clientId: number; doc
 
       <div className="mt-4">
         <HelpNote title="Qui voit ces documents ?">
-          <p>Rangez ici les <strong>analyses, bilans, ordonnances ou tout autre fichier</strong> de cette cliente. Vous seule y avez accès, sauf si vous cochez « Visible dans l'espace de la cliente ».</p>
+          <p>Rangez ici les <strong>analyses, bilans, ordonnances ou tout autre fichier</strong> de cette cliente. Vous seule y avez accès, sauf si vous cochez « Visible dans l'espace de la cliente ».</p>
           <ul>
             <li><strong>Taille maximale :</strong> 5 Mo par fichier.</li>
             <li><strong>Supprimer :</strong> le fichier disparaît définitivement.</li>

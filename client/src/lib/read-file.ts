@@ -16,7 +16,7 @@ export function readAsBase64(file: Blob): Promise<string> {
  */
 export function decodeTextFile(bytes: Uint8Array): string {
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-    throw new Error("C'est un classeur Excel. Ouvrez-le, puis « Enregistrer sous » au format CSV, et importez ce nouveau fichier.");
+    throw new Error("C'est un classeur Excel. Ouvrez-le, puis « Enregistrer sous » au format CSV, et importez ce nouveau fichier.");
   }
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);

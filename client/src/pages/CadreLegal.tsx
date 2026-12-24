@@ -17,25 +17,25 @@ const INTERDITS: Array<{ titre: string; detail: string }> = [
     titre: "Ne jamais poser de diagnostic médical",
     detail:
       "Le diagnostic est un acte médical réservé aux médecins (art. L.4161-1 du Code de la santé publique). " +
-      "Nommer une maladie à partir des signes observés (« vous faites de l'hypothyroïdie ») relève de l'exercice illégal de la médecine.",
+      "Nommer une maladie à partir des signes observés (« vous faites de l'hypothyroïdie ») relève de l'exercice illégal de la médecine.",
   },
   {
     titre: "Ne jamais prescrire, arrêter ou modifier un traitement",
     detail:
-      "Seul un médecin prescrit. Conseiller d'arrêter ou de réduire un médicament, même « naturellement », engage votre " +
+      "Seul un médecin prescrit. Conseiller d'arrêter ou de réduire un médicament, même « naturellement », engage votre " +
       "responsabilité pénale — surtout si l'état de la personne se dégrade.",
   },
   {
     titre: "Ne jamais promettre une guérison",
     detail:
-      "« Cette cure va guérir votre eczéma » est à la fois une pratique commerciale trompeuse et une sortie du cadre " +
+      "« Cette cure va guérir votre eczéma » est à la fois une pratique commerciale trompeuse et une sortie du cadre " +
       "du bien-être. La naturopathie accompagne la vitalité, elle ne traite pas une maladie.",
   },
   {
     titre: "Ne pas utiliser de termes réservés aux professions réglementées",
     detail:
-      "« Consultation médicale », « patient », « thérapeute agréé », « massage kinésithérapique », « ordonnance »… " +
-      "Ces termes créent une confusion avec les professions de santé réglementées. Préférez « séance », « client », « conseils personnalisés ».",
+      "« Consultation médicale », « patient », « thérapeute agréé », « massage kinésithérapique », « ordonnance »… " +
+      "Ces termes créent une confusion avec les professions de santé réglementées. Préférez « séance », « client », « conseils personnalisés ».",
   },
   {
     titre: "Ne jamais dissuader de consulter un médecin",

@@ -242,7 +242,7 @@ export default function PublicPageEditor() {
         title: enabled ? "Votre page est en ligne" : "Votre page est hors ligne",
         description: enabled
           ? "Vos clientes peuvent réserver dès maintenant."
-          : `Votre lien affiche désormais « Page introuvable ».${cityMissing ? " Pour la remettre en ligne, il faudra indiquer votre ville." : ""}`,
+          : `Votre lien affiche désormais « Page introuvable ».${cityMissing ? " Pour la remettre en ligne, il faudra indiquer votre ville." : ""}`,
         variant: enabled ? "success" : undefined,
       });
     },

@@ -152,7 +152,7 @@ export function PendingBookings() {
                 {[cats.find((c) => c.id === a.categoryId)?.name, durationLabel(Math.round((a.endAt - a.startAt) / 60000))].filter(Boolean).join(" · ")}
               </p>
               {a.clientEmail && <p className="text-muted-foreground">{a.clientEmail}</p>}
-              {a.notesBefore && <p className="mt-1 text-muted-foreground">« {a.notesBefore} »</p>}
+              {a.notesBefore && <p className="mt-1 text-muted-foreground">« {a.notesBefore} »</p>}
             </div>
             <div className="flex w-full gap-2 sm:w-auto">
               <Button size="sm" className="flex-1 sm:flex-none" onClick={() => decision.accept(a)} disabled={decision.pending} data-testid={`button-accept-${a.id}`}>

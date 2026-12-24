@@ -169,7 +169,7 @@ function Solutions() {
   });
 
   async function remove(s: NaturalSolution) {
-    if (!(await confirm({ title: `Supprimer « ${s.name} » ?`, description: "Votre fiche sera définitivement supprimée.", confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true }))) return;
+    if (!(await confirm({ title: `Supprimer « ${s.name} » ?`, description: "Votre fiche sera définitivement supprimée.", confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true }))) return;
     delMut.mutate(s.id);
   }
 
@@ -240,7 +240,7 @@ function Solutions() {
             <li><strong>Cliquez sur une ligne</strong> pour déplier la fiche complète.</li>
             <li><strong>Cliente concernée</strong> : cochez grossesse, anticoagulants… pour masquer les fiches contre-indiquées.</li>
             <li><strong>Dupliquez une fiche de base</strong> pour l'adapter, ou ajoutez la vôtre (l'IA peut la pré-remplir).</li>
-            <li>Depuis un <strong>programme</strong>, bouton « Piocher dans la base » : les traitements de la cliente sont croisés avec les précautions.</li>
+            <li>Depuis un <strong>programme</strong>, bouton « Piocher dans la base » : les traitements de la cliente sont croisés avec les précautions.</li>
           </ul>
         </div>
       </HelpNote>
@@ -536,7 +536,7 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
 
           <section aria-labelledby="solution-profils">
             <h3 id="solution-profils" className="text-base">Précautions par profil</h3>
-            <p className="mb-3 text-sm text-muted-foreground">Servent au filtre « Cliente concernée » et aux alertes des programmes.</p>
+            <p className="mb-3 text-sm text-muted-foreground">Servent au filtre « Cliente concernée » et aux alertes des programmes.</p>
             <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
               {SAFETY_CRITERIA.map(({ key, label }) => (
                 <div key={key} className="flex flex-col gap-1 min-[360px]:flex-row min-[360px]:items-center min-[360px]:justify-between min-[360px]:gap-3">

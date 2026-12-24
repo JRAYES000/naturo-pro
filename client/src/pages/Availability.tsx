@@ -106,9 +106,9 @@ export default function Availability() {
             Un créneau déjà pris n'apparaît jamais.
           </p>
           <ol>
-            <li>Pour un jour donné, choisissez <strong>« Ajouter une plage »</strong>.</li>
+            <li>Pour un jour donné, choisissez <strong>« Ajouter une plage »</strong>.</li>
             <li>Indiquez l'heure de <strong>début</strong> et l'heure de <strong>fin</strong>.</li>
-            <li><strong>« Copier sur… »</strong> reprend les plages d'un jour sur d'autres jours.</li>
+            <li><strong>« Copier sur… »</strong> reprend les plages d'un jour sur d'autres jours.</li>
             <li>Enregistrez avec la barre qui s'affiche <strong>en bas de l'écran</strong>.</li>
           </ol>
           <HelpTip>Un changement d'horaires ne touche pas les rendez-vous déjà pris.</HelpTip>
@@ -356,7 +356,7 @@ function BlockedDatesSection() {
       <h2 id="blocked-title" className="flex items-center gap-2 text-lg"><CalendarOff className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" /> Congés et absences</h2>
       <p className="mb-4 text-sm text-muted-foreground">
         Une période, une plage horaire, ou une absence qui revient chaque semaine, comme le mercredi après-midi jusqu'en juin.
-        Elle est enregistrée quand vous cliquez sur « Bloquer ».
+        Elle est enregistrée quand vous cliquez sur « Bloquer ».
       </p>
 
       <form className="mb-5 space-y-4" onSubmit={(e) => { e.preventDefault(); addMut.mutate(); }}>

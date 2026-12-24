@@ -268,7 +268,7 @@ function EmailTemplates() {
   async function onReset() {
     if (await confirm({
       title: "Revenir au modèle d'origine ?",
-      description: `Votre texte de l'e-mail « ${KIND_LABELS[kind]} » sera effacé.`,
+      description: `Votre texte de l'e-mail « ${KIND_LABELS[kind]} » sera effacé.`,
       confirmLabel: "Revenir au modèle d'origine",
       destructive: true,
     })) reset.mutate(kind);
@@ -336,11 +336,11 @@ function EmailTemplates() {
           <p className="mb-2 font-semibold text-foreground">Modifier un texte</p>
           <ol>
             <li>Choisissez l'e-mail dans les onglets.</li>
-            <li>Écrivez votre texte. Les étiquettes vertes, comme « Prénom de la cliente », sont remplies à l'envoi. Un clic sur les boutons « + » en ajoute.</li>
+            <li>Écrivez votre texte. Les étiquettes vertes, comme « Prénom de la cliente », sont remplies à l'envoi. Un clic sur les boutons « + » en ajoute.</li>
             <li>Vérifiez l'aperçu, puis enregistrez.</li>
           </ol>
         </div>
-        <HelpTip>Une ligne sans information disparaît toute seule : « Lien de la visio » ne s'affiche que pour un rendez-vous en visio.</HelpTip>
+        <HelpTip>Une ligne sans information disparaît toute seule : « Lien de la visio » ne s'affiche que pour un rendez-vous en visio.</HelpTip>
       </HelpNote>
 
       <Tabs value={kind} onValueChange={(k) => { setKind(k as EmailKind); caret.current = null; lastField.current = "body"; }} className="mb-6">
@@ -389,7 +389,7 @@ function EmailTemplates() {
                 </Field>
 
                 {oldFormat && (
-                  <p className="text-sm text-muted-foreground">Ce modèle est écrit en code HTML complet. « Revenir au modèle d'origine » rend l'éditeur simple.</p>
+                  <p className="text-sm text-muted-foreground">Ce modèle est écrit en code HTML complet. « Revenir au modèle d'origine » rend l'éditeur simple.</p>
                 )}
                 {missesConfirm && (
                   <Notice

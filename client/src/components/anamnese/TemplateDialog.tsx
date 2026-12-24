@@ -271,7 +271,7 @@ function QuestionEditor({ question: q, index, last, scored, labelError, optionsE
                   <button
                     type="button"
                     onClick={() => onChange((x) => ({ ...x, options: x.options?.filter((_, j) => j !== i) }))}
-                    aria-label={`Retirer « ${opt} »`}
+                    aria-label={`Retirer « ${opt} »`}
                     className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 tactile:w-11"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
@@ -334,7 +334,7 @@ function ScoringEditor({ scoring, onChange, errorOf }: {
         />
         <span>
           <span className="font-semibold">Bilan noté</span>
-          <span className="block text-muted-foreground">Les questions « Échelle » donnent un score sur 100, suivi dans la fiche de la cliente.</span>
+          <span className="block text-muted-foreground">Les questions « Échelle » donnent un score sur 100, suivi dans la fiche de la cliente.</span>
         </span>
       </label>
       {sectionError && <p className="mt-1.5 text-sm text-destructive">{sectionError}</p>}
