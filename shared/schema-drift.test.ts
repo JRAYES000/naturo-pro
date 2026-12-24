@@ -9,6 +9,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { getTableColumns } from "drizzle-orm";
 
 import * as sqlite from "./schema";
@@ -80,6 +81,20 @@ test("cascade RGPD — toute table avec user_id est couverte par deleteUserCasca
     `Tables avec user_id absentes de USER_SCOPED_TABLES (server/storage.ts) :\n  ${manquantes.join("\n  ")}\n` +
       `→ leurs lignes survivraient à la suppression du compte.`,
   );
+});
+
+// ─── Test 5 : une migration MySQL se rejoue ──────────────────────────────────
+// MariaDB valide chaque ligne aussitôt : sans `IF NOT EXISTS`, une migration coupée en route échoue au
+// démarrage suivant, et l'application ne revient pas. drizzle-kit ne l'écrit pas : à ajouter à la main
+// après `npm run db:generate:mysql`.
+test("migrations MySQL — rejouables si l'arrêt survient en route", () => {
+  const files = readdirSync("migrations-mysql").filter((f) => f.endsWith(".sql") && f >= "0017");
+  assert.ok(files.length >= 3);
+  for (const f of files) {
+    const once = readFileSync(`migrations-mysql/${f}`, "utf8").split("\n")
+      .filter((l) => /^(CREATE|DROP|ALTER TABLE \S+ (ADD|DROP)) /.test(l) && !/ IF (NOT )?EXISTS /.test(l));
+    assert.deepEqual(once, [], f);
+  }
 });
 
 // ─── Test 4 : le DDL SQLite crée bien TOUTES les tables du schéma ─────────────

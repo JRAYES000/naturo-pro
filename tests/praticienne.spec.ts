@@ -89,6 +89,19 @@ test.describe("Navigation authentifiée", () => {
     await expect(page).toHaveURL(/#\/app\/clients$/);
   });
 
+  test("une note tapée sur un devis envoyé part avec « Accepté »", async ({ page }) => {
+    const devis = await (await page.request.post("/api/invoices", {
+      data: { docType: "devis", clientFirstName: "Essai", clientLastName: "Note", clientEmail: "essai-note@example.invalid", items: [{ description: "Bilan", quantity: 1, unitPriceCents: 6000 }] },
+    })).json();
+    await page.request.patch(`/api/invoices/${devis.id}`, { data: { status: "sent" } });
+    await page.goto(`/#/app/invoices/${devis.id}`);
+    await page.getByTestId("input-notes").fill("Trois séances");
+    await page.getByTestId("button-status-accepted").click();
+    await expect(page.getByTestId("text-quote-decision")).toContainText("Accepté le");
+    await expect(page.getByTestId("input-notes")).toHaveValue("Trois séances");
+    expect((await (await page.request.get(`/api/invoices/${devis.id}`)).json()).notes).toBe("Trois séances");
+  });
+
   test("aucune erreur JavaScript sur les pages principales", async ({ page }) => {
     const erreurs: string[] = [];
     page.on("pageerror", (e) => erreurs.push(`${page.url()} → ${e.message}`));

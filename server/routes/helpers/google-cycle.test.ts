@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { storage } from "../../storage";
-import { estAccesRefuse, getOAuth2Client, instantGoogle, laisseLibre, type GoogleEventLite } from "../../google";
+import { estAccesRefuse, getOAuth2Client, horsAgenda, instantGoogle, laisseLibre, type GoogleEventLite } from "../../google";
 import { zonedTimeToUtc } from "../../timezone";
 import { importFromGoogleForUser, syncApptAndSave, detacherAncienAgenda } from "./google-sync";
 import { registerAppointmentRoutes } from "../appointments";
@@ -336,12 +336,23 @@ test("changer de compte Google garde les rendez-vous à venir de l'ancien", asyn
   assert.ok(apres.googleEventId && agenda.has(apres.googleEventId), "envoyé au nouvel agenda");
 });
 
-test("journée entière au fuseau du cabinet, événements qui laissent la praticienne libre écartés", () => {
+test("journée entière au fuseau du cabinet, et bloquante même marquée « Disponible » d'office par Google", () => {
   assert.equal(instantGoogle({ date: "2026-07-14" }), zonedTimeToUtc(2026, 7, 14, 0, 0));
   assert.equal(instantGoogle({ dateTime: "2026-07-14T10:00:00+02:00" }), Date.UTC(2026, 6, 14, 8));
   assert.equal(instantGoogle({}), null);
-  assert.ok(laisseLibre({ transparency: "transparent" }));
-  assert.ok(laisseLibre({ eventType: "birthday" }));
-  assert.ok(laisseLibre({ attendees: [{ self: true, responseStatus: "declined" }] }));
-  assert.equal(laisseLibre({ attendees: [{ email: "x", responseStatus: "declined" }] }), false);
+  assert.equal(laisseLibre({ transparency: "transparent", start: { date: "2026-07-14" } }), false, "des congés ne fermaient plus rien");
+  assert.ok(laisseLibre({ transparency: "transparent", start: { dateTime: "2026-07-14T10:00:00+02:00" } }));
+  assert.ok(horsAgenda({ eventType: "birthday" }));
+  assert.ok(horsAgenda({ attendees: [{ self: true, responseStatus: "declined" }] }));
+  assert.equal(horsAgenda({ attendees: [{ email: "x", responseStatus: "declined" }] }), false);
+});
+
+test("passé à « Disponible » dans Google : un blocage libère son créneau, le rendez-vous d'une cliente tient", async () => {
+  await storage.createClient(userId, { firstName: "Lou", lastName: "Faure", email: "lou@example.invalid" } as any);
+  const bloc = evenement("bloc");
+  const seance = evenement("lou", { attendees: [{ email: "lou@example.invalid" }] });
+  await importer(bloc, seance);
+  assert.equal((await storage.listAllAppointments(userId)).length, 2);
+  await importer(...[bloc, seance, evenement("neuf")].map((ev) => ({ ...ev, leavesFree: true })));
+  assert.deepEqual((await storage.listAllAppointments(userId)).map((a) => [a.googleEventId, a.status]), [["lou", "confirmed"]]);
 });

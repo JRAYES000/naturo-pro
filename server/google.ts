@@ -343,18 +343,24 @@ export type GoogleEventLite = {
   attendees?: { email?: string | null; displayName?: string | null }[];
   status?: string | null; // confirmed | tentative | cancelled
   isAllDay: boolean;
+  /** Voir laisseLibre. */
+  leavesFree?: boolean;
   isCreatedByNaturo: boolean;
   updatedAtMs: number;
 };
 
+/** Anniversaire, lieu de travail, invitation refusée : importé, il fermait sa journée à la réservation en ligne. */
+export function horsAgenda(e: any): boolean {
+  return e.eventType === "birthday" || e.eventType === "workingLocation"
+    || !!e.attendees?.some((a: any) => a.self && a.responseStatus === "declined");
+}
+
 /**
- * Un événement qui ne prend pas de temps à la praticienne : « Disponible » dans Google, anniversaire,
- * lieu de travail, invitation refusée. Importé, il fermait sa journée à la réservation en ligne.
+ * Événement à heure fixe marqué « Disponible » : il ne bloque pas le créneau. Une journée entière, si :
+ * Google la marque ainsi d'office, et des congés notés sans toucher au réglage ne fermeraient plus rien.
  */
 export function laisseLibre(e: any): boolean {
-  return e.transparency === "transparent"
-    || e.eventType === "birthday" || e.eventType === "workingLocation"
-    || !!e.attendees?.some((a: any) => a.self && a.responseStatus === "declined");
+  return e.transparency === "transparent" && !!e.start?.dateTime;
 }
 
 /** Borne d'un événement. Une journée entière n'a pas d'heure : elle va de minuit à minuit au cabinet. */
@@ -391,7 +397,7 @@ export async function listEventsFromCalendar(
         pageToken,
       });
       for (const e of res.data?.items || []) {
-        if (!e.id || laisseLibre(e)) continue;
+        if (!e.id || horsAgenda(e)) continue;
         const startAt = instantGoogle(e.start);
         const endAt = instantGoogle(e.end);
         if (startAt === null || endAt === null) continue;
@@ -408,6 +414,7 @@ export async function listEventsFromCalendar(
           })),
           status: e.status || null,
           isAllDay: !e.start?.dateTime,
+          leavesFree: laisseLibre(e),
           isCreatedByNaturo: !!(e.description && e.description.includes(NATURO_DESC_MARKER)),
           updatedAtMs: e.updated ? new Date(e.updated).getTime() : Date.now(),
         });

@@ -244,6 +244,18 @@ test("devis : un numéro pris entre-temps fait essayer le suivant, lignes compri
   assert.equal(second.items.length, 2);
 });
 
+test("devis signé en ligne : annulé puis remis « Accepté », il garde le nom, la date et le texte signés", async () => {
+  const quote = await draft({ docType: "devis", notes: "Trois séances" });
+  await storage.updateInvoice(quote.id, { status: "accepted", quoteDecidedAt: 1000, quoteSignerName: "Léa Martin" } as any);
+  assert.equal((await call("PATCH", `/api/invoices/${quote.id}`, { status: "cancelled" })).status, 200);
+  assert.equal((await call("PATCH", `/api/invoices/${quote.id}`, { notes: "Deux séances" })).status, 409);
+  assert.equal((await call("PATCH", `/api/invoices/${quote.id}`, { status: "accepted" })).status, 200);
+  const kept = (await storage.getInvoice(quote.id))!;
+  assert.deepEqual([kept.status, kept.quoteSignerName, kept.quoteDecidedAt, kept.notes], ["accepted", "Léa Martin", 1000, "Trois séances"]);
+  await call("PATCH", `/api/invoices/${quote.id}`, { status: "refused" });
+  assert.equal((await storage.getInvoice(quote.id))!.quoteSignerName, null, "un refus efface l'accord");
+});
+
 test("deux onglets enregistrent le même brouillon : un seul jeu de lignes, celui du total ; émis entre-temps, il ne se réécrit pas", async (t) => {
   const d = await draft();
   // La base de production répond après un aller-retour : les requêtes s'y entremêlent, pas avec SQLite.

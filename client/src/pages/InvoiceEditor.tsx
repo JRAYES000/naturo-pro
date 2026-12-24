@@ -192,6 +192,9 @@ function InvoiceEditor({ id }: { id: number | null }) {
   const isLocked = !isNew && !isDraft;
   const isAwaiting = status === "issued" || status === "sent";
   const transmitted = !!invoice?.einvoiceExternalId;
+  const quoteAccepted = isDevis && status === "accepted";
+  /** Notes et échéance imprimées sur un document que la plateforme détient, ou que la cliente a signé. */
+  const frozen = transmitted || quoteAccepted || !!invoice?.quoteSignerName;
   const credited = invoice?.creditedCents ?? 0;
   const noun = isDevis ? "devis" : isAvoir ? "avoir" : "facture";
   const theDoc = isDevis ? "le devis" : isAvoir ? "l'avoir" : "la facture";
@@ -252,6 +255,12 @@ function InvoiceEditor({ id }: { id: number | null }) {
     };
   }
   const payment = () => (isDevis || isAvoir ? {} : { paymentMethod: form.paymentMethod || null, paidAt: fromDateInput(form.paidAt) });
+  /** Ce qui reste ouvert sur un document émis. */
+  const printed = () => (frozen ? {} : { dueDate: fromDateInput(form.dueDate), notes: form.notes || null });
+  const tracking = () => ({
+    ...printed(),
+    ...(status === "paid" ? { paymentMethod: form.paymentMethod || null, paidAt: fromDateInput(form.paidAt) } : {}),
+  });
 
   async function patch(body: Record<string, unknown>): Promise<InvoiceDetail> {
     const data = await (await apiRequest("PATCH", `/api/invoices/${id}`, body)).json();
@@ -261,12 +270,12 @@ function InvoiceEditor({ id }: { id: number | null }) {
   }
 
   /** Avant d'émettre, d'envoyer, de partager ou de convertir : ce qui part est toujours ce qui est affiché. */
-  async function saveDraft() {
-    if (!isDraft) return;
+  async function saveEdits() {
+    if (!isDraft && !dirty) return;
     try {
-      await patch({ ...content(), ...payment() });
+      await patch(isDraft ? { ...content(), ...payment() } : tracking());
     } catch (e) {
-      throw new Error(`Le brouillon n'a pas pu être enregistré, rien n'est parti : ${errorText(e)}`);
+      throw new Error(`Votre saisie n'a pas pu être enregistrée, rien n'est parti : ${errorText(e)}`);
     }
   }
 
@@ -286,10 +295,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
         await patch({ ...content(), ...payment() });
         toast({ title: "Enregistré", variant: "success" });
       } else {
-        await patch({
-          ...(transmitted ? {} : { dueDate: fromDateInput(form.dueDate), notes: form.notes || null }),
-          ...(status === "paid" ? { paymentMethod: form.paymentMethod || null, paidAt: fromDateInput(form.paidAt) } : {}),
-        });
+        await patch(tracking());
         toast({ title: "Enregistré", variant: "success" });
       }
     });
@@ -309,7 +315,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
       // Payée : contenu, numéro et règlement dans la même requête.
       const issued = paid
         ? await patch({ ...content(), status: "paid", paymentMethod: form.paymentMethod || null, paidAt: fromDateInput(form.paidAt) ?? Date.now() })
-        : await saveDraft().then(async () => (await apiRequest("POST", `/api/invoices/${id}/issue`, {})).json());
+        : await saveEdits().then(async () => (await apiRequest("POST", `/api/invoices/${id}/issue`, {})).json());
       toast({ title: isAvoir ? "Avoir émis" : issued.status === "paid" ? "Facture émise et payée" : "Facture émise", description: `Numéro ${issued.number}`, variant: "success" });
     });
   }
@@ -322,7 +328,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
       confirmLabel: "Émettre et envoyer",
     }))) return;
     void run("send", "Envoi impossible", async () => {
-      await saveDraft();
+      await saveEdits();
       await apiRequest("POST", `/api/invoices/${id}/send`, {});
       toast({ title: "E-mail envoyé", description: `À ${form.clientEmail}, avec le PDF en pièce jointe.`, variant: "success" });
     });
@@ -331,7 +337,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
   function share() {
     if (isDraft && !linesReady()) return;
     void run("share", "Lien indisponible", async () => {
-      await saveDraft();
+      await saveEdits();
       const { url, payable } = await (await apiRequest("POST", `/api/invoices/${id}/share-link`, {})).json();
       await copy(url, "Lien copié", isDevis
         ? "La cliente peut y lire le devis et l'accepter en ligne."
@@ -342,7 +348,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
   function convert() {
     if (isDraft && !linesReady()) return;
     void run("convert", "Conversion impossible", async () => {
-      await saveDraft();
+      await saveEdits();
       const created = await (await apiRequest("POST", `/api/invoices/${id}/convert`, {})).json();
       toast({
         title: created.alreadyConverted ? "Facture déjà créée pour ce devis" : "Brouillon de facture créé",
@@ -359,7 +365,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
     const tab = window.open("", "_blank");
     void run("pdf", "Aperçu impossible", async () => {
       try {
-        await saveDraft();
+        await saveEdits();
       } catch (e) {
         tab?.close();
         throw e;
@@ -380,7 +386,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
 
   function markPaid(p: { paymentMethod: string | null; paidAt: number }) {
     void run("paid", "Règlement non enregistré", async () => {
-      await patch({ status: "paid", ...p, ...(transmitted ? {} : { dueDate: fromDateInput(form.dueDate), notes: form.notes || null }) });
+      await patch({ status: "paid", ...p, ...printed() });
       toast({ title: isAvoir ? "Avoir marqué remboursé" : "Facture marquée payée", description: `Au ${formatDateCabinet(p.paidAt)}, dans votre livre des recettes.`, variant: "success" });
     });
   }
@@ -388,8 +394,8 @@ function InvoiceEditor({ id }: { id: number | null }) {
   async function changeStatus(next: string, ask: { title: string; description: string; confirmLabel: string; destructive?: boolean } | null, done: string) {
     if (next === status || (ask && !(await confirm(ask)))) return;
     void run("status", "Changement impossible", async () => {
-      await saveDraft();
-      await patch({ status: next });
+      if (isDraft) await saveEdits();
+      await patch({ status: next, ...(dirty && !isDraft ? printed() : {}) });
       toast({ title: done, variant: "success" });
     });
   }
@@ -399,8 +405,8 @@ function InvoiceEditor({ id }: { id: number | null }) {
     confirmLabel: isAvoir ? "Annuler le remboursement" : "Annuler le règlement",
     destructive: true,
   }, isAvoir ? "Remboursement annulé" : "Règlement annulé");
-  /** Accord donné en ligne : un autre statut l'efface, et le remettre à la main ne rend pas la signature. */
-  const signed = status === "accepted" && invoice?.quoteSignerName ? {
+  /** Accord donné en ligne : « En attente » ou « Refusé » l'efface pour de bon, une annulation le garde. */
+  const signed = invoice?.quoteSignerName ? {
     title: "Effacer l'accord de la cliente ?",
     description: `Le nom de ${invoice.quoteSignerName} et la date de sa signature seront perdus.`,
     confirmLabel: "Effacer l'accord",
@@ -450,9 +456,6 @@ function InvoiceEditor({ id }: { id: number | null }) {
   const hasMenu = isDraft || (isLocked && (!isDevis || canReopenQuote));
   const noEmail = !isNew && status !== "cancelled" && !form.clientEmail.trim();
   const sendIsMain = isDevis && isDraft;
-  /** Notes et échéance imprimées sur un document que la plateforme ou la cliente détient déjà. */
-  const quoteAccepted = isDevis && status === "accepted";
-  const frozen = transmitted || quoteAccepted;
 
   /** Ce qu'on attend d'une facture émise : en tête de colonne. */
   const settlement = isAwaiting && !isDevis && (canMarkPaid(invoice!, credited, invoice!.credited?.status) ? (
@@ -483,7 +486,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
             variant={status === s ? "secondary" : "outline"}
             aria-pressed={status === s}
             disabled={!!busy}
-            onClick={() => (s === "cancelled" ? cancelDoc() : changeStatus(s, signed, `Devis : ${label.toLowerCase()}`))}
+            onClick={() => (s === "cancelled" ? cancelDoc() : changeStatus(s, s === "accepted" ? null : signed, `Devis : ${label.toLowerCase()}`))}
             data-testid={`button-status-${s}`}
           >
             {label}
@@ -675,7 +678,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
             <p id="invoice-notes-help" className="mt-1.5 text-xs text-muted-foreground">
               {transmitted
                 ? "Facture transmise à la plateforme agréée : ses notes et son échéance ne changent plus."
-                : quoteAccepted ? "Votre cliente a donné son accord : les notes et la validité ne changent plus."
+                : frozen ? "Votre cliente a donné son accord : les notes et la validité ne changent plus."
                 : `Imprimées sur ${theDoc}${isLocked ? ". Après une modification, renvoyez le PDF à votre cliente." : " et reprises dans l'e-mail."}`}
             </p>
           </section>

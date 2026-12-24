@@ -239,66 +239,108 @@ function concernsClient(clause: string, word: string, relativeVerb = "(?:sous|pr
   return !stopped || Object.values(TREATMENT_KEYWORDS).some((words) => words.some((o) => containsWord(stopped[1].replace(/^\S+/, ""), o)));
 }
 
-const PREGNANT = /(?:^|[^a-z])enceinte|grossesse (?:en cours|actuelle)/;
-/** « Plus de 5 mois » est une durée, « plus enceinte » une fin. */
-const NO_MORE = "plus(?! d(?:e |')\\S+ (?:mois|semaines?|ans?|sa)(?:$|[^a-z]))";
-/** « Aucune grossesse », pas « aucun » : « Aucun traitement (enceinte) » parle d'une grossesse en cours. */
-const NEGATED_PREGNANCY = `pas|non|jamais|${NO_MORE}|aucune|quand|lorsque?|lors|ete|etai\\w*|tomber`;
-const NOT_PREGNANT = new RegExp(`\\b(?:${NEGATED_PREGNANCY}|desir|souhait\\w*|essai\\w*|projet|depuis que|apres|avant|fin de)\\b`);
-/** Dite sans équivoque, un essai ou un projet cité à côté ne l'annule plus ; « essaie d'être enceinte de nouveau », si. */
-const SURELY_PREGNANT = /(?:^|[^a-z])enceinte (?:de |d'|depuis )|^enceinte apres |grossesse (?:en cours|actuelle)/;
-const WANTS = "\\b(?:desir|souhait|essa|projet|envie|veut|voudrai|aimerai)\\w* ";
-const NOT_SURELY_PREGNANT = new RegExp(`\\b(?:${NEGATED_PREGNANCY})\\b|${WANTS}(?:.*\\betre enceinte|(?:(?:de|d'une|une|nouvelle|seconde|deuxieme|2e|troisieme|3e) )*grossesse)`);
-/** « … après une fausse couche en 2025 », « … ne dort pas » : la suite ne parle plus de la grossesse en cours. */
-const AFTER_PREGNANCY = /((?:enceinte|grossesse (?:en cours|actuelle)).*?) (?:(?:apres|qui|ne|a) |n').*/;
-const BREASTFEEDING = /(?:^|[^a-zà-ÿ])allaite(?:$|[^a-zà-ÿ])|(?:^|[^a-zà-ÿ])allaitante|allaitement (?:en cours|actuel)/;
-const NOT_BREASTFEEDING = new RegExp(`(?:^|[^a-zà-ÿ])(?:pas|non|jamais|${NO_MORE}|aucun|ai|a été|été|quand)(?:$|[^a-zà-ÿ])|(?:^|[^a-zà-ÿ])a allaite`);
+// ── Grossesse et allaitement en cours ──
+// Les antécédents parlent surtout du passé : seul le présent compte. Et seuls les mots qui touchent l'état
+// le nient ou le datent : « Pas de pilule (enceinte) » ou « Ne fume plus depuis qu'elle est enceinte » alertent.
 
-/**
- * C'est une proche qui est enceinte ou qui allaite. « Enceinte d'une fille », « allaite sa fille » et
- * « mère allaitante » parlent bien de la cliente.
- */
-const RELATIVE_MOTHER = "(?:^|[^a-zà-ÿ])(?:(?:sa|ma) (?:belle-)?(?:mère|mere|femme)|(?:(?:sa|ma) )?(?:belle-)?(?:sœur|soeur|fille|compagne|nièce|niece|cousine))s?(?: (?!et |je |moi |de |d')\\S+){0,2} ";
-const RELATIVE_PREGNANT = new RegExp(`${RELATIVE_MOTHER}enceinte|grossesse \\S+(?: \\S+)? (?:de|chez|pour) (?:sa|ma|la) (?:belle-)?(?:mere|femme|soeur|fille|compagne|niece|cousine)`);
-const RELATIVE_NURSING = new RegExp(`${RELATIVE_MOTHER}allait`);
+/** Petits mots admis entre une négation, un souhait ou un passé et l'état : « pas de », « projet d'une 2e ». */
+const LINK = "(?: ?(?:a|au|de|d'|du tout|la|une?|etre|tombee|actuellement|encore|nouvelle|autre|seconde|premiere|deuxieme|troisieme|\\d(?:e|eme|nde?|re)|(?:enceinte|allaitante) ?(?:ou|ni|/)))* ?$";
+const DENIED = "pas|plus|non|jamais|ni|sans|aucune?(?: (?:risque|signe|symptome|suspicion|possibilite|chance|projet|desir|souhait|envie))?";
+const WISHED = "(?:(?:desir|souhait|essa[iy]|projet|envie|peur|crain|cherch|esper|envisag|tent|difficult)\\w*|veut|voul\\w+|voudr\\w+|aimer\\w+|tomber|pour etre)(?: ?:)?";
+const NOT_BEFORE = new RegExp(`(?:^|[^a-z])(?:(?:${DENIED}|${WISHED}|etai\\w*|ete)(?![a-z])${LINK}|(?:n'|ne |a |ai |avai\\w* |(?:quand |lorsqu(?:e |'))(?:elle |je )?(?:est |suis )?)$)`);
+/** « En plus », « vient de tomber enceinte », « a appris qu'elle était enceinte » : ces mots-là ne nient rien. */
+const HARMLESS = /(?:^|[^a-z])(?:(?:en|de) plus|vien[st] (?:juste )?de tomber|(?:su|appris|apprendre|decouvert) qu(?:'elle|e j') ?etai[st]) $/;
+/** « Enceinte : non », « Grossesse en cours ? Pas encore ». « (non immunisée) » et « : pas de traitement » parlent d'autre chose. */
+const NOT_AFTER = /^(?:[ /]*(?:ou )?(?:enceinte|allaitante|allaitement))?[\s?:(=]*(?:non(?! [a-z])|non (?:pas|plus|jamais|mais|merci)(?![a-z])|(?:pas|plus|jamais|aucune?)(?: (?:encore|actuellement|du tout|a ma connaissance|pour (?:le moment|l'instant)|en ce moment))?(?:$|\))|plus depuis )/;
 
-/**
- * Questions auxquelles « oui » suffit. Celles posées au présent (`…_NOW`) alertent même si elles citent
- * aussi le passé ou un projet ; les autres se taisent dès qu'elles en parlent (`ASKS_OTHERWISE`).
- */
-const ASKS_PREGNANT = /(?:^|[^a-z])enceinte|grossesse(?![s(])/;
-const ASKS_PREGNANT_NOW = /(?:etes-vous|es-tu|vous etes|tu es)(?: (?!pas |deja |ete |tombee? )\S+){0,2} enceinte|grossesse (?:est )?(?:en cours|actuelle)/;
-const ASKS_NURSING = /(?:^|[^a-zà-ÿ])allait(?:ez|e|ante|ement)(?![a-zà-ÿ])/;
-const ASKS_NURSING_NOW = /allaitez-vous|vous allaitez|(?:etes-vous|es-tu)(?: (?!pas |deja |ete )\S+){0,3} allaitante|allaitement (?:est )?(?:en cours|actuel)/;
-const ASKS_OTHERWISE = /\b(?:deja|eu|ete|connu|combien|nombre|antecedents?|precedent\w*|dernier\w*|passees?|le passe|apres|depuis|lors|suite|souhait\w*|desir\w*|projet\w*|envisag\w*|prevo\w*|essa\w*|cherche\w*|voul\w*|tomb\w*|evit\w*|naissance|mere|fille|soeur|famille|compagne|conjointe)\b|\bn(?:e |')|avez-vous (?:\S+ )?allaite\b/;
+/** Un morceau de phrase se date seul : « Enceinte (fausse couche en 2024) », « Hypothyroïdie (2015) - enceinte ». */
+const PART = /[():→]|\s[-–—]\s|\/(?!\d)/;
+const ONLY_DATE = /^(?:(?:en|le|depuis|des|vers|debut|fin|courant|nee?s?|ete|hiver|automne|printemps|janv\w*|fev\w*|mars|avr\w*|mai|juin|juil\w*|aout|sept\w*|oct\w*|nov\w*|dec\w*|\d\d?)[ ./-]+)*(?:19|20)\d\d$/;
 
-/** Grossesse ou allaitement en cours : les antécédents parlent surtout du passé, on ne retient que le présent. */
-function currentMaternity(raw: string | null | undefined, now: Date): SafetyKey[] {
+function hasOldYear(text: string, now: Date): boolean {
   // « Enceinte depuis octobre 2026 », lu en janvier 2027, est toujours au présent.
-  const past = (clause: string) => {
-    const oldest = now.getFullYear() - (/(?:enceinte|en cours|allait).* depuis /.test(clause) ? 1 : 0);
-    return (clause.match(/\b(?:19|20)\d\d\b/g) ?? []).some((y) => Number(y) < oldest);
-  };
-  const pregnant = clientClauses(raw).some((c) => {
-    if (!PREGNANT.test(c) || RELATIVE_PREGNANT.test(c)) return false;
-    if (!SURELY_PREGNANT.test(c)) return !NOT_PREGNANT.test(c) && !past(c);
-    const said = c.replace(AFTER_PREGNANCY, "$1");
-    return !NOT_SURELY_PREGNANT.test(said) && !past(said);
+  const oldest = now.getFullYear() - (/(?:^| )depuis /.test(text) ? 1 : 0);
+  return (text.match(/\b(?:19|20)\d\d\b/g) ?? []).some((y) => Number(y) < oldest);
+}
+
+const stripAccents = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+interface MaternityState {
+  /** L'état dit au présent, après ce qui le précède. Les accents comptent : « allaite » est un présent, « allaité » un passé. */
+  said: RegExp;
+  /** La suite ne date plus l'état : « … après une fausse couche en 2024 », « … ne dort pas ». */
+  elsewhere: RegExp;
+  relative: RegExp;
+  asked: RegExp;
+  /** Question posée au présent : elle alerte même si elle cite aussi le passé ou un projet. */
+  askedNow: RegExp;
+  /** Réponse qui reprend le mot proposé par la question : « (contraception, grossesse, allaitement…) ». */
+  answered: RegExp;
+}
+
+/** La cliente est dite dans cet état aujourd'hui : ni nié, ni souhaité, ni daté d'une année passée. */
+function isStated(clause: string, state: MaternityState, now: Date): boolean {
+  if (state.relative.test(stripAccents(clause))) return false;
+  return Array.from(clause.matchAll(state.said)).some((m) => {
+    const before = stripAccents(clause.slice(0, m.index + m[1].length));
+    const after = stripAccents(clause.slice(m.index + m[0].length));
+    const left = before.split(PART).map((x) => x.trim());
+    const right = after.replace(state.elsewhere, "").split(PART).map((x) => x.trim());
+    // Une date seule à côté compte aussi : « 2019 : enceinte de Léo », « Enceinte (2019) ».
+    const near = [left.pop(), right[0], ...[left.pop(), right[1]].filter((x) => x && ONLY_DATE.test(x))].join(" ");
+    if (hasOldYear(near, now)) return false;
+    if (/^[\s?:=(]*oui\b/.test(after)) return true;
+    return (HARMLESS.test(before) || !NOT_BEFORE.test(before)) && !NOT_AFTER.test(after);
   });
-  // Accents gardés ici : « allaite » (présent) et « allaité » (passé) ne se distinguent que par eux.
-  const nursing = rawClauses(raw).map((c) => c.toLowerCase())
-    .some((c) => BREASTFEEDING.test(c) && !NOT_BREASTFEEDING.test(c) && !RELATIVE_NURSING.test(c) && !past(c));
+}
+
+/** C'est une proche qui est enceinte ou qui allaite. « Enceinte d'une fille », « allaite sa fille » et « mère allaitante » parlent de la cliente. */
+const RELATIVE_MOTHER = "(?:^|[^a-z])(?:(?:sa|ma) (?:belle-)?(?:mere|femme)|(?:belle-)?(?:soeur|fille|compagne|niece|cousine|amie|copine|collegue|voisine))s?(?: (?!et |je |moi |de |d')\\S+){0,2} ";
+const MATERNITY: Record<"grossesse" | "allaitement", MaternityState> = {
+  grossesse: {
+    said: /(^|[^a-zà-ÿ])(?:enceinte(?![a-zà-ÿ]| (?:\d+|deux|trois|plusieurs) fois)|grossesse(?: ?:? ?(?:en cours(?! d'année)|actuelle)| ?[:?] ?(?:oui|\d+ ?(?:mois|sa|semaines?)))|attend (?:un|son|des)(?: \S+)? (?:b[ée]b[ée]s?|enfants?|jumeaux))/g,
+    elsewhere: / (?:(?:apres|qui|ne(?! en | le )|a(?! nouveau)) |n').*/,
+    relative: new RegExp(`${RELATIVE_MOTHER}(?:enceinte|attend)|grossesse \\S+(?: \\S+)? (?:de|chez|pour) (?:sa|ma|la) (?:belle-)?(?:mere|femme|soeur|fille|compagne|niece|cousine)`),
+    asked: /(?:^|[^a-z])enceinte|grossesse(?![s(])/,
+    askedNow: /(?:etes-vous|es-tu|vous etes|tu es)(?: (?!pas |deja |ete |tombee? )\S+){0,2} enceinte|grossesse (?:est )?(?:en cours|actuelle)/,
+    answered: /^(?:(?:une|ma|\d\S*|premiere|deuxieme|troisieme) )*grossesse(?! (?:passee|terminee|precedente|prevue|souhaitee|envisagee|arretee|extra|il y a|en projet))(?![a-z])/,
+  },
+  allaitement: {
+    said: /(^|[^a-zà-ÿ])(?:allaite(?![a-zà-ÿ])|allaitante|allaitement(?: (?:maternel|exclusif|mixte))?(?: ?:? ?(?:en cours|actuel)| depuis| ?[:?] ?oui)|allaitement (?:exclusif|mixte)$)/g,
+    elsewhere: / (?:(?:apres|qui|nee?s?|a) |n').*/,
+    relative: new RegExp(`${RELATIVE_MOTHER}allait`),
+    asked: /(?:^|[^a-zà-ÿ])allait(?:ez|e|ante|ement)(?![a-zà-ÿ])/,
+    askedNow: /allaitez-vous|vous allaitez|(?:etes-vous|es-tu)(?: (?!pas |deja |ete )\S+){0,3} allaitante|allaitement (?:est )?(?:en cours|actuel)/,
+    answered: /^allaitement(?! (?:passe|termine|arrete|fini|prevu|souhaite|il y a|en projet))(?![a-z])/,
+  },
+};
+const ASKS_PAST = /\b(?:deja|eu|ete|antecedents?|precedent\w*|dernier\w*|passees?|le passe)\b|avez-vous (?:\S+ )?allaite\b/;
+const ASKS_OTHERWISE = new RegExp(`${ASKS_PAST.source}|\\b(?:connu|combien|nombre|apres|depuis|lors|suite|souhait\\w*|desir\\w*|projet\\w*|envisag\\w*|prevo\\w*|essa\\w*|cherche\\w*|voul\\w*|tomb\\w*|evit\\w*|naissance|mere|fille|soeur|famille|compagne|conjointe)\\b|\\bn(?:e |')`);
+const PLAN = /\b(?:projet|souhait|desir|envisag|essa[iy]|prevo)/;
+/** « Si oui, de combien de mois ? » : « 5 mois », « 22 SA » ou « depuis 6 semaines » vaut un oui. */
+const DURATION = /^(?:(?:de|d'|depuis|environ|presque|bientot|deja|a) ?)*(?:[1-9]\d?(?:er?|eme|nd)? ?|un |deux |trois |quatre |cinq |six |sept |huit |neuf )(?:mois|semaines?|sem|sa|trimestre|jours?|ans?)(?![a-z])/;
+
+/** Grossesse ou allaitement en cours, d'après une phrase de la fiche ou la réponse à une question. */
+function currentMaternity(raw: string | null | undefined, now: Date): SafetyKey[] {
+  const clauses = rawClauses(raw).map((c) => c.toLowerCase().replace(/\s+/g, " ").trim());
   const lines = fileLines(raw);
-  const saysYes = (asks: RegExp, asksNow: RegExp) => lines.some((l, i) => {
-    const answer = /^\s*→\s*(oui\b.*)/i.exec(lines[i + 1] ?? "")?.[1];
-    if (!answer || !asks.test(l.toLowerCase())) return false;
-    // Au présent, « oui » suffit : l'année citée ensuite parle d'autre chose (« Oui, fausse couche en 2024 »).
-    const question = normalizeText(l);
-    return asksNow.test(question) || (!ASKS_OTHERWISE.test(question) && !past(`enceinte ${normalizeText(answer)}`));
+  return (["grossesse", "allaitement"] as const).filter((key) => {
+    const state = MATERNITY[key];
+    return clauses.some((c) => isStated(c, state, now)) || lines.some((line, i) => {
+      const reply = /^\s*→\s*(.+)/.exec(lines[i + 1] ?? "")?.[1];
+      if (!reply || !state.asked.test(line.toLowerCase())) return false;
+      const [question, answer] = [normalizeText(line), normalizeText(reply)];
+      if (state.askedNow.test(question)) {
+        return (/^oui\b/.test(answer) || DURATION.test(answer))
+          && !(ASKS_PAST.test(question) && hasOldYear(answer, now)) && !(PLAN.test(question) && PLAN.test(answer));
+      }
+      if (ASKS_OTHERWISE.test(question) || hasOldYear(answer, now)) return false;
+      return /^oui\b/.test(answer) || rawClauses(reply).map(normalizeText).some((c) => {
+        const word = state.answered.exec(c)?.[0];
+        return !!word && !NOT_AFTER.test(c.slice(word.length));
+      });
+    });
   });
-  const saysPregnant = saysYes(ASKS_PREGNANT, ASKS_PREGNANT_NOW);
-  const saysNursing = saysYes(ASKS_NURSING, ASKS_NURSING_NOW);
-  return [...(pregnant || saysPregnant ? ["grossesse" as const] : []), ...(nursing || saysNursing ? ["allaitement" as const] : [])];
 }
 
 function recognizedTreatments(raw: string | null | undefined): Array<[SafetyKey, string]> {

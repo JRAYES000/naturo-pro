@@ -103,8 +103,9 @@ export function GoogleAgendaCard({ fullAccess }: { fullAccess: boolean }) {
             </p>
             <p className="max-w-[75ch] text-muted-foreground">
               Synchronisation toutes les 15 minutes, dans les deux sens : vos rendez-vous partent vers Google, et vos
-              événements Google bloquent les créneaux. Un rendez-vous créé dans Naturo Pro se déplace dans Naturo Pro,
-              pas dans Google.
+              événements Google bloquent les créneaux. Un événement à heure fixe marqué « Disponible » dans Google
+              ne bloque rien ; une journée entière bloque toujours, sauf un anniversaire. Un rendez-vous créé dans
+              Naturo Pro se déplace dans Naturo Pro, pas dans Google.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">

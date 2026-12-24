@@ -178,7 +178,7 @@ export default function AssistantAdmin() {
 
       <div className="card-naturo mb-6">
         <h2 className="mb-2 text-lg">Instructions globales</h2>
-        {instrQuery.isError ? (
+        {instrQuery.isError && !instrQuery.data ? (
           <LoadError what="les instructions" error={instrQuery.error} onRetry={instrQuery.refetch} card={false} />
         ) : instrQuery.isLoading ? (
           <Loading />
@@ -261,7 +261,7 @@ export default function AssistantAdmin() {
             </span>
           )}
         </div>
-        {docsQuery.isError ? (
+        {docsQuery.isError && !docsQuery.data ? (
           <LoadError what="les supports" error={docsQuery.error} onRetry={docsQuery.refetch} card={false} />
         ) : docsQuery.isLoading ? (
           <Loading />

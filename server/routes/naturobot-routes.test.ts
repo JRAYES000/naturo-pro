@@ -142,6 +142,25 @@ test("régénération relancée avant la fin de la première : un seul échange 
   assert.deepEqual((await storage.listDiscussionMessages(d.id)).map((m) => m.content), ["Une question assez longue", "Seconde."]);
 });
 
+test("régénération relancée, la première finit d'abord : la réponse lue à l'écran est gardée", async () => {
+  const d = await newDiscussion();
+  await call("POST", `/api/discussions/${d.id}/messages`, { message: "Une question assez longue" }).then((r) => r.text());
+  const launch = async (text: string) => {
+    let release = () => {};
+    const slow = new Promise<void>((r) => { release = r; });
+    chat = async () => { await slow; return answer(text)(); };
+    const already = sent.filter((b) => b.stream).length;
+    const done = call("POST", `/api/discussions/${d.id}/regenerate`).then((r) => r.text());
+    await until(async () => sent.filter((b) => b.stream).length > already);
+    return () => { release(); return done; };
+  };
+  const finishFirst = await launch("Première.");
+  const finishSecond = await launch("Seconde.");
+  await finishFirst();
+  await finishSecond();
+  assert.deepEqual((await storage.listDiscussionMessages(d.id)).map((m) => m.content), ["Une question assez longue", "Seconde."]);
+});
+
 test("rien produit : message lisible, crédit rendu, rien d'enregistré", async (t) => {
   t.mock.method(console, "error", () => {});
   chat = () => sse(delta("", "stop"), "[DONE]");

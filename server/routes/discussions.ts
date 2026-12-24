@@ -196,6 +196,9 @@ export function registerDiscussionRoutes(app: Express): void {
   });
 }
 
+/** Dernière régénération lancée, par discussion : relancée après une coupure du réseau, c'est elle que l'écran affiche. */
+const latestRegeneration = new Map<number, symbol>();
+
 /**
  * Génère et streame une réponse (texte brut, puis `@@SOURCES@@:` + JSON des sources).
  * `replaceIds` : échange remplacé (régénération), exclu du contexte et supprimé
@@ -210,6 +213,8 @@ async function streamReply(req: AuthedRequest, res: Response, d: AiDiscussion, u
   const userId = req.userId!;
   const credit = await takeAiCredit(req, res);
   if (!credit) return;
+  const turn = Symbol();
+  if (replaceIds.length) latestRegeneration.set(d.id, turn);
 
   const prior = (await storage.listDiscussionMessages(d.id, CONTEXT_LIMIT)).filter((m) => !replaceIds.includes(m.id));
   const history: ChatTurn[] = prior.map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));
@@ -269,9 +274,13 @@ async function streamReply(req: AuthedRequest, res: Response, d: AiDiscussion, u
   if (replaceIds.length && stopped) return res.end();
   // Discussion supprimée pendant la réponse : rien à enregistrer.
   if (!(await storage.getDiscussion(d.id))) return res.end();
-  // L'échange n'est plus le dernier du fil (régénération relancée après une coupure, question envoyée
-  // entre-temps) : le remplacer doublerait la question.
-  if (replaceIds.length && (await storage.listDiscussionMessages(d.id, 2))[0]?.id !== replaceIds[0]) return res.end();
+  // Une régénération plus récente est à l'écran : celle-ci, personne ne l'a lue. Ou l'échange n'est plus le
+  // dernier du fil (question envoyée entre-temps) : le remplacer doublerait la question.
+  if (replaceIds.length) {
+    const [question] = await storage.listDiscussionMessages(d.id, 2);
+    if (latestRegeneration.get(d.id) !== turn || question?.id !== replaceIds[0]) return res.end();
+    latestRegeneration.delete(d.id);
+  }
 
   if (failure) {
     full += INTERRUPTED_NOTE;

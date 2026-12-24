@@ -52,6 +52,8 @@ devrait alors les recoller.
 ligne, une fois la CI verte sur `main`, sur le VPS :
 
 ```bash
+/opt/naturo-pro/dump-quotidien.sh                          # sauvegarde fraîche, puis sa copie à part :
+cp -p /opt/naturo-pro/dumps/auto-$(date +%Y%m%d).sql.gz /opt/naturo-pro/dumps/avant-$(date +%F-%H%M).sql.gz
 docker tag naturo-pro:local naturo-pro:avant-$(date +%F)   # retour arrière
 git -C /opt/naturo-pro/src pull --ff-only origin main
 cd /opt/naturo-pro && docker compose build naturo-pro && docker compose up -d --no-deps naturo-pro
@@ -60,12 +62,16 @@ docker logs --since 2m naturo-pro                          # « migrations MySQL
 
 Environ 15 s de coupure. Les migrations de `migrations-mysql/` se jouent au démarrage. Retour
 arrière : `docker tag naturo-pro:avant-<date> naturo-pro:local`, puis la même ligne `up -d`. **Vers
-une image d'avant la migration `0017`, remettre d'abord les clés en clair**, sinon paiements et
-e-mails des praticiennes s'arrêtent :
+une image d'avant la migration `0017`, préparer d'abord la base** :
 
 ```bash
-docker exec -i naturo-pro node - < /opt/naturo-pro/src/script/desceller-cles.cjs
+docker exec -i naturo-pro node - < /opt/naturo-pro/src/script/retour-arriere.cjs
 ```
+
+Ce script remet en clair les clés Stripe et Resend (sans quoi paiements et e-mails des praticiennes
+s'arrêtent), adapte les modèles d'e-mail enregistrés depuis, met de côté celui des relances éteintes et
+liste les factures dont l'ancienne page publique redemanderait l'acompte. De retour sur la version
+récente : `UPDATE email_templates SET kind = 'relance' WHERE kind = 'relance_coupee';`.
 
 L'image gardée disparaît la nuit suivante (nettoyage du VPS) ; ensuite, revenir au commit voulu dans
 `src` et reconstruire.
@@ -125,6 +131,10 @@ route `server/routes/email-templates.ts`, page `client/src/pages/EmailTemplates.
 - **`drizzle.config.ts` pointe vers `./migrations-sqlite`, dossier qui n'existe pas.** Un
   `drizzle-kit generate` sans `--config` créerait un dossier fantôme. Pour la prod, toujours
   `npm run db:generate:mysql`.
+- **Une migration doit pouvoir se rejouer.** MariaDB valide chaque ligne aussitôt : coupée en route, une
+  migration sans `IF NOT EXISTS` échoue au démarrage suivant et l'application ne revient pas. drizzle-kit ne
+  l'écrit pas : l'ajouter à la main (`CREATE TABLE`, `ADD COLUMN`, `CREATE INDEX`). Contrôlé depuis `0017`
+  par `shared/schema-drift.test.ts`.
 - **`npm run db:push` est `drizzle-kit push --force`** et tourne **automatiquement** en `predev`
   et en `pretest`. Le `--force` supprime sans demander les colonnes retirées du schéma : lancer
   `npm run dev` après un changement de schéma peut faire perdre des données locales.

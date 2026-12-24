@@ -1,2 +1,2 @@
-ALTER TABLE `appointments` ADD `google_outdated` boolean;--> statement-breakpoint
+ALTER TABLE `appointments` ADD COLUMN IF NOT EXISTS `google_outdated` boolean;--> statement-breakpoint
 UPDATE `anamnesis_responses` r JOIN `anamnesis_templates` t ON t.`id` = r.`template_id` AND t.`user_id` = r.`user_id` SET r.`questions_snapshot` = t.`questions` WHERE r.`submitted_at` IS NOT NULL AND r.`questions_snapshot` IS NULL;

@@ -21,7 +21,7 @@ présente.
 **Depuis le 28/11/2026, l'app tourne en Docker sur le VPS** (`/opt/naturo-pro`, conteneurs
 `naturo-pro` et `naturo-pro-db`) et **la mise en ligne se fait à la main**, une fois la CI verte.
 Un push seul ne met rien en ligne. **Revenir à une image d'avant la migration `0017` : jouer
-d'abord `script/desceller-cles.cjs`.** Le workflow `Déploiement` visait l'ancien hébergeur : désactivé
+d'abord `script/retour-arriere.cjs`.** Le workflow `Déploiement` visait l'ancien hébergeur : désactivé
 le 24/12/2026. ↗
 
 ## Contexte business ↗
@@ -99,7 +99,7 @@ le 24/12/2026. ↗
   échoue sur schémas divergents, table à `user_id` hors cascade RGPD ou table déclarée non créée.
 - **Schéma vers la prod : `npm run db:generate:mysql`** (migration dans `migrations-mysql/`, copiée
   dans l'image et jouée au démarrage du conteneur). `db:push` ne touche que le SQLite local : sans migration, la
-  prod ne voit jamais la colonne.
+  prod ne voit jamais la colonne. `IF NOT EXISTS` sur chaque ligne ajoutée (contrôlé par `schema-drift`). ↗
 
 ### Naming
 - Variables camelCase ; fichiers kebab-case (helpers), PascalCase (composants React). Routes

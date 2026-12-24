@@ -500,7 +500,7 @@ export interface IStorage {
   getAppointmentByGoogleEventId(userId: number, googleEventId: string): Promise<GoogleLinkedAppointment | undefined>;
   listAppointmentsByGoogleEventIds(userId: number, ids: string[]): Promise<GoogleLinkedAppointment[]>;
   // Consommateur unique : google-sync.ts (réconciliation suppression). N'utilise que id/googleEventId/source.
-  listAppointmentsWithGoogleEventId(userId: number, from: number, to: number): Promise<Pick<Appointment, "id" | "googleEventId" | "source" | "status" | "endAt">[]>;
+  listAppointmentsWithGoogleEventId(userId: number, from: number, to: number): Promise<Pick<Appointment, "id" | "clientId" | "googleEventId" | "source" | "status" | "endAt">[]>;
   listAppointmentsToSyncToGoogle(userId: number, now: number): Promise<Appointment[]>;
   appointmentHasRecords(id: number): Promise<boolean>;
   deleteFutureGoogleBlocks(userId: number, now: number): Promise<number>;
@@ -1462,10 +1462,11 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Chantier C : consommateur unique google-sync.ts (événements disparus, changement de compte).
-  async listAppointmentsWithGoogleEventId(userId: number, from: number, to: number): Promise<Pick<Appointment, "id" | "googleEventId" | "source" | "status" | "endAt">[]> {
+  async listAppointmentsWithGoogleEventId(userId: number, from: number, to: number): Promise<Pick<Appointment, "id" | "clientId" | "googleEventId" | "source" | "status" | "endAt">[]> {
     const rows = await db
       .select({
         id: appointments.id,
+        clientId: appointments.clientId,
         googleEventId: appointments.googleEventId,
         source: appointments.source,
         status: appointments.status,

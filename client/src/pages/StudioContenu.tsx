@@ -682,7 +682,7 @@ function StudioContenu() {
         </TabsContent>
 
         <TabsContent value="bibliotheque" className="mt-4">
-          {postsQuery.isError ? <LoadError what="vos contenus" error={postsQuery.error} onRetry={postsQuery.refetch} /> : (
+          {postsQuery.isError && !postsQuery.data ? <LoadError what="vos contenus" error={postsQuery.error} onRetry={postsQuery.refetch} /> : (
             <ContentLibrary posts={posts} loading={postsQuery.isLoading} onReuse={reuse} onReopen={(p) => void reopen(p)} onCreate={() => setTab("creer")} />
           )}
         </TabsContent>

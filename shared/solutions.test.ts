@@ -179,6 +179,25 @@ test("detectClientRisks — grossesse datée de l'an dernier ou dite avec son hi
   ]) assert.deepEqual(lu(texte), [], texte);
 });
 
+test("detectClientRisks — grossesse : seuls les mots qui touchent l'état le nient ou le datent", () => {
+  for (const texte of [
+    "Désir de grossesse (enceinte de 6 semaines)", "Pas de pilule (enceinte)", "Ne fume plus depuis qu'elle est enceinte",
+    "Enceinte (fausse couche en 2024)", "Hypothyroïdie (2015) - enceinte", "Vient de tomber enceinte", "En plus, enceinte de jumeaux",
+    "A arrêté le tabac quand elle a su qu'elle était enceinte", "Projet d'une 2e grossesse réalisé : enceinte de 3 mois",
+  ]) assert.deepEqual(risques({ antecedents: texte }), ["grossesse"], texte);
+  for (const texte of [
+    "Aucun risque d'être enceinte", "Ni enceinte ni allaitante", "2019 : enceinte de Léo", "Enceinte (2019)", "Pas encore enceinte",
+    "Peur d'être enceinte", "Désir de grossesse", "Projet d'une 2e grossesse",
+  ]) assert.deepEqual(risques({ antecedents: texte }), [], texte);
+  const hormonale = "Où en êtes-vous dans votre vie hormonale (contraception, grossesse, allaitement, périménopause) ?";
+  for (const [question, reponse, attendu] of [
+    ["Êtes-vous enceinte ? Si oui, de combien de mois ?", "5 mois", ["grossesse"]], ["Êtes-vous enceinte ? Si oui, de combien de semaines ?", "22 SA", ["grossesse"]],
+    ["Allaitez-vous ? Si oui, depuis combien de temps ?", "Depuis 6 mois", ["allaitement"]],
+    ["Grossesse en cours ou passée ?", "Oui, 2 enfants nés en 2015 et 2018", []],
+    [hormonale, "Grossesse", ["grossesse"]], [hormonale, "Allaitement", ["allaitement"]], [hormonale, "Désir de grossesse", []], [hormonale, "2 grossesses", []],
+  ] as Array<[string, string, SafetyKey[]]>) assert.deepEqual(risques({ antecedents: `${question}\n→ ${reponse}` }), attendu, `${question} ${reponse}`);
+});
+
 test("hasUnrecognizedTreatments — signale un silence qui ne vaut pas feu vert", () => {
   assert.equal(hasUnrecognizedTreatments("Machinol 5 mg"), true);
   assert.equal(hasUnrecognizedTreatments("Kardégic 75 mg"), false);

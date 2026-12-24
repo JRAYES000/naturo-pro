@@ -1,1 +1,1 @@
-ALTER TABLE `appointments` ADD `pending_since` bigint;
+ALTER TABLE `appointments` ADD COLUMN IF NOT EXISTS `pending_since` bigint;

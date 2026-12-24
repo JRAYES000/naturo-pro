@@ -199,7 +199,8 @@ const JOUR = 24 * HEURE;
 /**
  * Rapproche Google et l'application, des 90 derniers jours jusqu'au bout de la réservation en ligne :
  * au-delà de ce qui est importé, les congés notés dans Google seraient proposés aux clientes.
- * - Un événement avec une cliente déjà connue devient son rendez-vous ; tout autre bloque le créneau.
+ * - Un événement avec une cliente déjà connue devient son rendez-vous ; tout autre bloque le créneau,
+ *   sauf s'il est marqué « Disponible ».
  *   Aucune fiche n'est créée : une collègue ou une proche invitée recevait les rappels du cabinet.
  * - Google fait foi pour l'horaire ; l'issue (terminé, annulé) appartient à l'application.
  * - Un rendez-vous disparu de Google ne perd ni sa note, ni sa facture, ni son règlement.
@@ -232,6 +233,7 @@ async function importer(userId: number, lister: typeof listEventsFromCalendar): 
 
   // Build set of remote event ids for delete-detection
   const remoteIds = new Set(events.map(e => e.id));
+  const libres = new Set(events.filter((e) => e.leavesFree).map((e) => e.id));
   const connus = new Map((await storage.listAppointmentsByGoogleEventIds(userId, Array.from(remoteIds))).map((a) => [a.googleEventId, a]));
 
   const importerEvenement = async (ev: GoogleEventLite): Promise<void> => {
@@ -239,8 +241,8 @@ async function importer(userId: number, lister: typeof listEventsFromCalendar): 
     // Relu à l'unité s'il manque : une réservation a pu partir vers Google pendant l'import.
     const existing = connus.get(ev.id) ?? await storage.getAppointmentByGoogleEventId(userId, ev.id);
     if (existing) {
-      // Né dans l'application : c'est elle qui fait foi.
-      if (existing.source !== "google") { stats.skipped++; return; }
+      // Né dans l'application : c'est elle qui fait foi. Blocage passé à « Disponible » : retiré plus bas.
+      if (existing.source !== "google" || (ev.leavesFree && !existing.clientId)) { stats.skipped++; return; }
       const patch: Partial<Appointment> = {
         startAt: ev.startAt,
         endAt: ev.endAt,
@@ -276,6 +278,7 @@ async function importer(userId: number, lister: typeof listEventsFromCalendar): 
       if (client || !email || email.toLowerCase() === compte) continue;
       client = await storage.findClientByEmail(userId, email);
     }
+    if (ev.leavesFree && !client) { stats.skipped++; return; }
 
     await storage.createAppointment({
       userId,
@@ -314,9 +317,11 @@ async function importer(userId: number, lister: typeof listEventsFromCalendar): 
 
   // Disparus de Google. Le passé reste : c'est l'historique du cabinet, et peut-être une note.
   // À venir : un simple blocage libère le créneau, le rendez-vous d'une cliente devient « Annulé ».
+  // Toujours là mais « Disponible » : seul le blocage s'en va, le rendez-vous d'une cliente tient.
   try {
     for (const a of await storage.listAppointmentsWithGoogleEventId(userId, rangeStart, rangeEnd)) {
-      if (a.endAt <= now || a.source !== "google" || a.status === "cancelled" || remoteIds.has(a.googleEventId!)) continue;
+      if (a.endAt <= now || a.source !== "google" || a.status === "cancelled") continue;
+      if (remoteIds.has(a.googleEventId!) && (a.clientId || !libres.has(a.googleEventId!))) continue;
       if (a.status === "blocked" && !(await storage.appointmentHasRecords(a.id))) await storage.deleteAppointment(a.id);
       // Identifiant effacé : restauré depuis la corbeille de Google, l'événement revient comme un nouveau rendez-vous.
       else await storage.updateAppointment(a.id, { status: "cancelled", googleEventId: null });

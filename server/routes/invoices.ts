@@ -561,8 +561,8 @@ export function registerInvoiceRoutes(app: Express): void {
         if (inv.einvoiceExternalId) {
           return res.status(409).json({ message: "Cette facture est transmise à la plateforme agréée : son échéance et ses notes ne changent plus." });
         }
-        if (inv.docType === "devis" && inv.status === "accepted") {
-          return res.status(409).json({ message: "Ce devis est accepté : ses notes et sa validité ne changent plus." });
+        if (inv.docType === "devis" && (inv.status === "accepted" || inv.quoteSignerName)) {
+          return res.status(409).json({ message: "Votre cliente a accepté ce devis : ses notes et sa validité ne changent plus." });
         }
       }
     }
@@ -611,7 +611,8 @@ export function registerInvoiceRoutes(app: Express): void {
         // Sorti du brouillon, il se lit figé : à l'identité du jour, comme à l'envoi.
         const user = inv.status === "draft" ? await storage.getUserById(req.userId!) : undefined;
         if (user) tracking.practitionerSnapshot = JSON.stringify(buildPractitionerSnapshot(user));
-        if (data.status === "accepted" || data.status === "refused") {
+        // Annulé puis remis « Accepté » : la signature donnée en ligne garde son nom et sa date.
+        if (data.status === "refused" || (data.status === "accepted" && !inv.quoteSignerName)) {
           Object.assign(tracking, { quoteDecidedAt: Date.now(), quoteSignerName: null, quoteDecisionNote: null });
         } else if (data.status === "sent") {
           Object.assign(tracking, { quoteDecidedAt: null, quoteSignerName: null, quoteDecisionNote: null });
