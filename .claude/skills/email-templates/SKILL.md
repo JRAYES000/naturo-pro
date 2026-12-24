@@ -1,10 +1,10 @@
 ---
 name: email-templates
 description: >
-  Fonctionnement des templates e-mail de Naturo Pro (confirmation, rappel J-1, annulation,
-  relance) : kinds, helper renderUserTemplate, variables disponibles. À charger quand la
-  tâche touche server/email-templates/, la page /app/email-templates ou l'envoi d'e-mails
-  aux clients et praticiens.
+  Templates e-mail de Naturo Pro : à charger quand la tâche touche server/email-templates/,
+  la page /app/email-templates ou l'envoi d'e-mails aux clients et praticiens. Confirmation,
+  rappel J-1, annulation, relance : kinds, helper renderUserTemplate, variables disponibles,
+  règles de contenu, script de contrôle.
 ---
 
 # Modèles d'e-mails
@@ -21,6 +21,9 @@ type `EmailKind` (`server/email-templates/defaults.ts`) :
 
 **Rendu** : `renderUserTemplate(userId, kind, vars, options)` lit le modèle enregistré, sinon celui
 d'origine (aussi quand la base ne répond pas), et rend toujours `{ subject, html, text }`.
+Modifier `defaults.ts` ne change rien pour une praticienne qui a déjà enregistré ce modèle : ce que
+chaque envoi doit porter s'ajoute dans le code d'envoi, pas dans le modèle d'origine. Un ancien
+modèle enregistré en page complète (`<html>` ou `<!doctype>`) garde sa présentation.
 
 **Variables** : `TEMPLATE_VAR_NAMES` (`render.ts`), remplies par `appointmentVars`
 (`appointment-vars.ts`) pour l'envoi comme pour l'aperçu. Une nouvelle variable s'ajoute aux deux et
@@ -30,6 +33,12 @@ d'origine (aussi quand la base ne répond pas), et rend toujours `{ subject, htm
 - `{{appointment.date}}` contient l'heure, sauf à côté de `{{appointment.time}}`.
 - `{{#if x}}…{{/if}}` n'est plus lu que pour les anciens modèles enregistrés.
 - Un modèle enregistré qui dit « demain » en dur ne sert que la veille.
+
+**Contenu** : pas d'offre ni de promotion dans `confirmation`, `reminder_d1` et `cancellation` :
+l'e-mail pourrait être requalifié en prospection (CNIL, 10/06/2026). `relance` pousse à reprendre
+rendez-vous, donc elle est traitée comme de la prospection : elle saute les fiches qui ont
+`emailOptOutAt` et porte un lien de désinscription (`unsubscribeUrl`), comme `runBroadcast`
+(`server/routes/broadcasts.ts`).
 
 **Habillage** : `emailShell(titre, corps, options)` pour tout e-mail, `emailButtons` pour les
 boutons. Le corps est inséré tel quel : échapper les données avant.
@@ -46,4 +55,5 @@ Ajouter un modèle : `EmailKind`, `DEFAULT_TEMPLATES` et `VALID_KINDS`
 **Après modification** : `npm test` (`render.test.ts` rend les quatre modèles), puis, depuis la racine
 du dépôt, `npx tsx .claude/skills/email-templates/scripts/verifier-defauts.ts` : le script rend chaque
 modèle d'origine, variables remplies puis vides, sans base ni envoi. Terminé quand il sort en code 0,
-c'est-à-dire sans aucun `{{…}}` restant.
+c'est-à-dire sans aucun `{{…}}` restant. Une ligne `ATTENTION` nomme une variable absente de l'éditeur
+(`TEMPLATE_VARS`), sans changer le code de sortie.
