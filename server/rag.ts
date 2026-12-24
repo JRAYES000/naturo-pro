@@ -1,3 +1,4 @@
+import { providerPrivacy } from "./mistral";
 import { storage } from "./storage";
 
 export const CHUNK_SIZE = 900;
@@ -59,7 +60,7 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
         "HTTP-Referer": process.env.PUBLIC_URL || "https://app.ecole-naturo.fr",
         "X-Title": "Naturo Pro",
       },
-      body: JSON.stringify({ model: EMBED_MODEL, input: batch }),
+      body: JSON.stringify({ model: EMBED_MODEL, input: batch, ...providerPrivacy() }),
       // `fetch` (Node) n'a aucun timeout par défaut : sans ça, un upstream qui pend
       // immobilise la requête Express et un slot du pool MySQL indéfiniment.
       signal: AbortSignal.timeout(60_000),
@@ -67,6 +68,7 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
     if (!res.ok) throw new Error(`Embeddings OpenRouter ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const data: any = await res.json();
     const vecs = [...data.data].sort((x: any, y: any) => x.index - y.index).map((d: any) => d.embedding as number[]);
+    if (vecs.length !== batch.length) throw new Error(`Embeddings OpenRouter : ${vecs.length} vecteurs reçus pour ${batch.length} passages`);
     out.push(...vecs);
   }
   return out;
@@ -83,21 +85,26 @@ let cache: ChunkCache[] | null = null;
 // un cache froid déclenchaient deux chargements complets et deux parsings JSON.
 let chargement: Promise<ChunkCache[]> | null = null;
 
-export function invalidateVectorCache() { cache = null; chargement = null; }
+// Un chargement commencé avant l'ajout d'un support ne doit pas être gardé après : il l'ignore.
+let version = 0;
+
+export function invalidateVectorCache() { cache = null; chargement = null; version++; }
 
 async function loadCache(): Promise<ChunkCache[]> {
   if (cache) return cache;
-  if (!chargement) {
-    chargement = (async () => {
-      const rows = await storage.listAllKbChunks();
-      cache = rows.map((r) => {
-        const vec = JSON.parse(r.embedding) as number[];
-        return { id: r.id, documentId: r.documentId, content: r.content, vec, norme: norme(vec) };
-      });
-      return cache;
-    })().finally(() => { chargement = null; });
-  }
-  return chargement;
+  if (chargement) return chargement;
+  const depart = version;
+  const enCours = (async () => {
+    const rows = await storage.listAllKbChunks();
+    const lus = rows.map((r) => {
+      const vec = JSON.parse(r.embedding) as number[];
+      return { id: r.id, documentId: r.documentId, content: r.content, vec, norme: norme(vec) };
+    });
+    if (version === depart) cache = lus;
+    return lus;
+  })().finally(() => { if (chargement === enCours) chargement = null; });
+  chargement = enCours;
+  return enCours;
 }
 
 export interface RetrievedChunk { content: string; documentId: number; score: number; }

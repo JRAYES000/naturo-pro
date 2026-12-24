@@ -75,7 +75,8 @@ test("suggestContentAngles — repli déterministe sans clé API", async () => {
   delete process.env.OPENROUTER_API_KEY;
   try {
     const { suggestContentAngles } = await import("./social-content");
-    const angles = await suggestContentAngles(["Sommeil", "Digestion"], { name: "Marie" });
+    const { angles, generated } = await suggestContentAngles(["Sommeil", "Digestion"], { name: "Marie" });
+    assert.equal(generated, false, "rien produit par l'IA : le crédit du jour est rendu");
     assert.equal(angles.length, 2);
     assert.equal(angles[0].suggestedFormat, "carrousel");
     assert.ok(angles[0].title.includes("Sommeil"));
@@ -136,6 +137,29 @@ test("splitSlidesFromText — découpe les « Slide N » et isole légende + has
   assert.ok(deck.caption.includes("dormait mieux"));
   assert.ok(!/#/.test(deck.caption)); // hashtags retirés de la légende
   assert.deepEqual(deck.hashtags, ["#Sommeil", "#Naturopathie", "#BienÊtre"]);
+});
+
+test("splitSlidesFromText : slides en gras, dont une parle d'une légende", () => {
+  const deck = splitSlidesFromText([
+    "**Slide 1 :** Ton ventre gonfle ?",
+    "**Slide 2 :** « Le foie se nettoie »",
+    "**Slide 3 :** La légende du citron à jeun",
+    "Une slide 4 fois partagée.",
+    "**Slide 4 :** Réserve ta séance",
+    "",
+    "**Légende** :",
+    "On en parle ? #digestion",
+  ].join("\n"));
+  assert.deepEqual(deck.slides.map((s) => s.title), [
+    "Ton ventre gonfle ?", "« Le foie se nettoie »", "La légende du citron à jeun", "Réserve ta séance",
+  ]);
+  assert.equal(deck.slides[2].body, "Une slide 4 fois partagée.");
+  assert.equal(deck.caption, "On en parle ?");
+});
+
+test("splitSlidesFromText : un titre trop long finit par « … »", () => {
+  const { title } = splitSlidesFromText(`Slide 1 : ${"mot ".repeat(60)}`).slides[0];
+  assert.ok(title.length <= 120 && title.endsWith("…"));
 });
 
 test("splitSlidesFromText — repli sur une slide unique si aucun marqueur", () => {

@@ -6,6 +6,7 @@
  * Fonctions PURES testées : buildContentMessages, buildBookingCta, rankThemes,
  * buildAnglesPrompt, FORMAT_TEMPLATES.
  */
+import { stripMarkdown } from "@shared/markdown";
 import { streamCompletion, LLM_MODEL } from "./mistral";
 
 export type Channel = "instagram" | "facebook";
@@ -39,6 +40,7 @@ export const CONTENT_SYSTEM_PROMPT = [
   "- Ton incarné ; émojis avec parcimonie (jamais d'excès).",
   "- Termine par un appel à l'action vers la prise de rendez-vous, en intégrant le lien fourni s'il existe.",
   "- Fournis le contenu DIRECTEMENT, prêt à copier-coller, sans méta-commentaire ni introduction du type « Voici… ».",
+  "- Texte brut, sans Markdown : pas d'astérisques, pas de titres avec #, pas de lignes de tirets. Les réseaux sociaux ne les affichent pas.",
 ].join("\n");
 
 export const FORMAT_TEMPLATES: Record<ContentFormat, string> = {
@@ -148,13 +150,16 @@ export function buildAnglesPrompt(themes: string[], voice: { name: string }): st
 export interface Angle { title: string; hook: string; suggestedFormat: ContentFormat; }
 const FORMATS: ContentFormat[] = ["carrousel", "reel", "story", "post_groupe", "legende"];
 
-/** Génère 5 angles via un appel LLM court (non-stream). Repli déterministe si indispo. */
-export async function suggestContentAngles(themes: string[], voice: { name: string }): Promise<Angle[]> {
-  const fallback: Angle[] = themes.slice(0, 5).map((t) => ({
-    title: `Idée de post : ${t}`,
-    hook: `Et si on parlait de ${t.toLowerCase()} ?`,
-    suggestedFormat: "carrousel",
-  }));
+/** Génère 5 angles via un appel LLM court (non-stream). Repli déterministe si indispo (`generated: false`). */
+export async function suggestContentAngles(themes: string[], voice: { name: string }): Promise<{ angles: Angle[]; generated: boolean }> {
+  const fallback = {
+    angles: themes.slice(0, 5).map((t): Angle => ({
+      title: `Idée de post : ${t}`,
+      hook: `Et si on parlait de ${t.toLowerCase()} ?`,
+      suggestedFormat: "carrousel",
+    })),
+    generated: false,
+  };
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey || themes.length === 0) return fallback;
   try {
@@ -186,7 +191,7 @@ export async function suggestContentAngles(themes: string[], voice: { name: stri
         hook: String(a.hook).slice(0, 200),
         suggestedFormat: FORMATS.includes(a.suggestedFormat) ? a.suggestedFormat : "carrousel",
       }));
-    return clean.length ? clean.slice(0, 5) : fallback;
+    return clean.length ? { angles: clean.slice(0, 5), generated: true } : fallback;
   } catch { return fallback; }
 }
 
@@ -197,9 +202,9 @@ export async function* streamContentStudio(params: {
   topic: string;
   voice: ContentVoice;
   contextChunks?: string[];
+  signal?: AbortSignal;
 }): AsyncGenerator<string, void, unknown> {
-  const messages = buildContentMessages(params);
-  yield* streamCompletion(messages);
+  yield* streamCompletion(buildContentMessages(params), { signal: params.signal });
 }
 
 // ── Retouches rapides d'un contenu déjà rédigé ─────────────────────────────────
@@ -238,8 +243,8 @@ ${params.text.slice(0, 12000)}
   return [system, { role: "user", content: userMsg }];
 }
 
-export async function* streamContentRewrite(params: Parameters<typeof buildRewriteMessages>[0]): AsyncGenerator<string, void, unknown> {
-  yield* streamCompletion(buildRewriteMessages(params));
+export async function* streamContentRewrite(params: Parameters<typeof buildRewriteMessages>[0] & { signal?: AbortSignal }): AsyncGenerator<string, void, unknown> {
+  yield* streamCompletion(buildRewriteMessages(params), { signal: params.signal });
 }
 
 // ── Carrousels en images : structuration du texte en slides + prompt de fond ────
@@ -274,46 +279,54 @@ export function buildBackgroundPrompt(topic: string, voice?: { specialties?: str
   );
 }
 
-/** Repli déterministe (PUR) : découpe un carrousel texte en slides via les marqueurs « Slide N ». */
+// Par constructeur : TypeScript refuse le drapeau « u » dans une expression littérale à la cible du projet.
+const CAPTION_MARK = new RegExp(String.raw`^[^\p{L}\n]*l[ée]gende\s*(?::|[^\p{L}\n]*$)`, "gimu");
+const SLIDE_MARK = new RegExp(String.raw`^[^\p{L}\n]*slide\s*\d+[^\p{L}\p{N}\n«"(]*`, "gimu");
+
+/** Coupe un texte trop long pour une slide, en le montrant. */
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+/**
+ * Repli déterministe (PUR) : découpe un carrousel texte en slides via les marqueurs « Slide N ».
+ * « Slide 2 » et « Légende » ne comptent qu'en début de ligne : une slide peut parler d'une légende.
+ */
 export function splitSlidesFromText(text: string): CarouselDeck {
-  const clean = (text || "").replace(/\r\n/g, "\n").trim();
+  const clean = stripMarkdown(text);
   const hashtags = Array.from(new Set((clean.match(/#[^\s#]+/g) || []).map((h) => h.trim()))).slice(0, 30);
 
   let caption = "";
-  const capM = clean.match(/l[eé]gende\s*:?\s*/i);
-  const beforeCaption = capM && capM.index !== undefined ? clean.slice(0, capM.index) : clean;
-  if (capM && capM.index !== undefined) {
+  let beforeCaption = clean;
+  // La dernière : la légende suit toujours les slides.
+  const capM = Array.from(clean.matchAll(CAPTION_MARK)).pop();
+  if (capM) {
+    beforeCaption = clean.slice(0, capM.index);
     caption = clean.slice(capM.index + capM[0].length).replace(/#[^\s#]+/g, "").replace(/\n{2,}/g, "\n").trim();
   }
 
-  const parts = beforeCaption
-    .split(/\n?\s*slide\s*\d+\s*[:\-–.]?\s*/i)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  const slides: CarouselSlide[] = parts.map((p) => {
-    const lines = p.split("\n").map((l) => l.trim()).filter(Boolean);
-    return { kicker: "", title: (lines[0] || "").slice(0, 120), body: lines.slice(1).join(" ").slice(0, 300) };
-  });
+  const slides: CarouselSlide[] = beforeCaption
+    .split(SLIDE_MARK)
+    .map((p) => p.split("\n").map((l) => l.trim()).filter(Boolean))
+    .filter((lines) => lines.length)
+    .map((lines) => ({ kicker: "", title: cut(lines[0], 120), body: cut(lines.slice(1).join(" "), 300) }));
 
   const finalSlides = slides.length
     ? slides
-    : [{ kicker: "", title: (clean.split("\n")[0] || "Carrousel").slice(0, 120), body: "" }];
+    : [{ kicker: "", title: cut(clean.split("\n")[0] || "Carrousel", 120), body: "" }];
   return { slides: finalSlides.slice(0, 10), caption, hashtags };
 }
 
-/** Valide/normalise un JSON de deck renvoyé par le LLM ; repli sur splitSlidesFromText. */
-function normalizeDeck(parsed: any, fallbackText: string): CarouselDeck {
+/** Valide/normalise un JSON de deck renvoyé par le LLM. `null` s'il ne contient aucune slide. */
+function normalizeDeck(parsed: any): CarouselDeck | null {
   const rawSlides = Array.isArray(parsed?.slides) ? parsed.slides : [];
   const slides: CarouselSlide[] = rawSlides
     .filter((s: any) => s && (typeof s.title === "string" || typeof s.body === "string"))
     .slice(0, 10)
     .map((s: any) => ({
       kicker: String(s.kicker || "").slice(0, 40),
-      title: String(s.title || "").slice(0, 120),
-      body: String(s.body || "").slice(0, 300),
+      title: cut(String(s.title || ""), 120),
+      body: cut(String(s.body || ""), 300),
     }));
-  if (!slides.length) return splitSlidesFromText(fallbackText);
+  if (!slides.length) return null;
   const caption = String(parsed?.caption || "").slice(0, 2200);
   const hashtags = (Array.isArray(parsed?.hashtags) ? parsed.hashtags : [])
     .map((h: any) => String(h).trim())
@@ -323,10 +336,11 @@ function normalizeDeck(parsed: any, fallbackText: string): CarouselDeck {
   return { slides, caption, hashtags };
 }
 
-/** Structure un carrousel texte en deck via un appel LLM court (JSON) ; repli déterministe. */
-export async function structureCarouselSlides(text: string): Promise<CarouselDeck> {
+/** Structure un carrousel texte en deck via un appel LLM court (JSON) ; repli déterministe (`generated: false`). */
+export async function structureCarouselSlides(text: string): Promise<CarouselDeck & { generated: boolean }> {
+  const fallback = () => ({ ...splitSlidesFromText(text), generated: false });
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) return splitSlidesFromText(text);
+  if (!apiKey) return fallback();
   try {
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
@@ -345,11 +359,12 @@ export async function structureCarouselSlides(text: string): Promise<CarouselDec
       // `fetch` (Node) n'a aucun timeout par défaut.
       signal: AbortSignal.timeout(60_000),
     });
-    if (!res.ok) return splitSlidesFromText(text);
+    if (!res.ok) return fallback();
     const data: any = await res.json();
     const parsed = JSON.parse(data?.choices?.[0]?.message?.content || "{}");
-    return normalizeDeck(parsed, text);
+    const deck = normalizeDeck(parsed);
+    return deck ? { ...deck, generated: true } : fallback();
   } catch {
-    return splitSlidesFromText(text);
+    return fallback();
   }
 }

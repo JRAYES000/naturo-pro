@@ -10,12 +10,17 @@
  * Format Instagram 4:5 (1080×1350). Typos de la marque (Spectral pour l'affichage,
  * Nunito pour le texte) déjà auto-hébergées par l'app. Aucune dépendance externe.
  *
- * `wrapLines` / `stripMarkdown` / `slideRole` sont PURS → testables hors navigateur.
+ * `wrapLines` / `fitLines` / `slideRole` sont PURS → testables hors navigateur.
  */
+import { stripMarkdown } from "@shared/markdown";
 
 export interface CarouselSlide { kicker: string; title: string; body: string; }
 export interface CarouselDeck { slides: CarouselSlide[]; caption: string; hashtags: string[]; }
-export interface RenderedSlide { index: number; blob: Blob; url: string; }
+export interface RenderedSlide {
+  index: number; blob: Blob; url: string;
+  /** Le texte dépassait de la slide : il finit par « … ». */
+  truncated: boolean;
+}
 
 const W = 1080;
 const H = 1350;
@@ -35,20 +40,6 @@ export function slideRole(index: number, total: number): "cover" | "content" | "
   if (index === 0) return "cover";
   if (total >= 2 && index === total - 1) return "cta";
   return "content";
-}
-
-/** Retire les marqueurs Markdown (gras/italique/code…) pour un rendu Canvas en texte brut. PURE. */
-export function stripMarkdown(s: string): string {
-  return (s || "")
-    .replace(/\*\*(.*?)\*\*/g, "$1")     // **gras**
-    .replace(/__(.*?)__/g, "$1")          // __gras__
-    .replace(/~~(.*?)~~/g, "$1")          // ~~barré~~
-    .replace(/`([^`]*)`/g, "$1")          // `code`
-    .replace(/\*(.*?)\*/g, "$1")          // *italique*
-    .replace(/(^|\s)_(.+?)_(?=\s|$)/g, "$1$2") // _italique_ (pas les snake_case)
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")   // # titres
-    .replace(/[*_`]{2,}/g, "")            // résidus de marqueurs non appariés
-    .trim();
 }
 
 /** Découpe `text` en lignes tenant dans `maxWidth` selon la fonction de mesure. PURE. */
@@ -134,21 +125,33 @@ function drawPill(
   return w;
 }
 
+/** Garde `maxLines` lignes. Au-delà, la dernière finit par « … » : une coupe ne passe jamais inaperçue. PURE. */
+export function fitLines(
+  measure: (s: string) => number, text: string, maxWidth: number, maxLines: number,
+): { lines: string[]; truncated: boolean } {
+  const all = wrapLines(measure, text, maxWidth);
+  if (all.length <= maxLines) return { lines: all, truncated: false };
+  const lines = all.slice(0, maxLines);
+  let last = lines[maxLines - 1];
+  while (last.includes(" ") && measure(`${last}…`) > maxWidth) last = last.slice(0, last.lastIndexOf(" "));
+  lines[maxLines - 1] = `${last.replace(/[\s.,;:!?]+$/, "")}…`;
+  return { lines, truncated: true };
+}
+
 /** Choisit la plus grande taille de police dont le texte tient en `maxLines`. */
 function fitText(
   ctx: CanvasRenderingContext2D,
   text: string,
   opts: { weight: number | string; family: string; sizes: number[]; maxWidth: number; maxLines: number },
-): { size: number; lines: string[] } {
+): { size: number; lines: string[]; truncated: boolean } {
   const measure = (s: string) => ctx.measureText(s).width;
+  let fit = { size: opts.sizes[0], lines: [] as string[], truncated: false };
   for (const size of opts.sizes) {
     ctx.font = `${opts.weight} ${size}px ${opts.family}`;
-    const lines = wrapLines(measure, text, opts.maxWidth);
-    if (lines.length <= opts.maxLines) return { size, lines };
+    fit = { size, ...fitLines(measure, text, opts.maxWidth, opts.maxLines) };
+    if (!fit.truncated) break;
   }
-  const size = opts.sizes[opts.sizes.length - 1];
-  ctx.font = `${opts.weight} ${size}px ${opts.family}`;
-  return { size, lines: wrapLines(measure, text, opts.maxWidth).slice(0, opts.maxLines) };
+  return fit;
 }
 
 function drawDots(ctx: CanvasRenderingContext2D, index: number, total: number, active: string, rest: string): void {
@@ -166,7 +169,7 @@ function drawDots(ctx: CanvasRenderingContext2D, index: number, total: number, a
 
 function drawCoverSlide(
   ctx: CanvasRenderingContext2D, slide: CarouselSlide, total: number, name: string,
-): void {
+): boolean {
   drawScrim(ctx);
   const maxTextW = W - PAD * 2;
 
@@ -182,11 +185,10 @@ function drawCoverSlide(
 
   const t = fitText(ctx, title, { weight: 600, family: DISPLAY, sizes: [96, 84, 74], maxWidth: maxTextW, maxLines: 5 });
   const titleLH = Math.round(t.size * 1.14);
-  ctx.font = `400 40px ${SANS}`;
-  const bodyLines = body ? wrapLines((s) => ctx.measureText(s).width, body, maxTextW).slice(0, 3) : [];
+  const b = fitText(ctx, body, { weight: 400, family: SANS, sizes: [40, 36], maxWidth: maxTextW, maxLines: 3 });
 
   const kickerH = kicker ? 70 + 34 : 0;
-  const blockH = kickerH + t.lines.length * titleLH + (bodyLines.length ? 30 + bodyLines.length * 54 : 0);
+  const blockH = kickerH + t.lines.length * titleLH + (b.lines.length ? 30 + b.lines.length * 54 : 0);
   let y = H - 190 - blockH;
   if (y < 320) y = 320;
 
@@ -208,11 +210,11 @@ function drawCoverSlide(
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
 
-  if (bodyLines.length) {
+  if (b.lines.length) {
     y += 30;
-    ctx.font = `400 40px ${SANS}`;
+    ctx.font = `400 ${b.size}px ${SANS}`;
     ctx.fillStyle = "rgba(255,255,255,0.92)";
-    for (const line of bodyLines) { ctx.fillText(line, PAD, y + 34); y += 54; }
+    for (const line of b.lines) { ctx.fillText(line, PAD, y + 34); y += 54; }
   }
 
   drawDots(ctx, 0, total, ACCENT, "rgba(255,255,255,0.4)");
@@ -222,11 +224,12 @@ function drawCoverSlide(
       font: `700 30px ${SANS}`, align: "right",
     });
   }
+  return t.truncated || b.truncated;
 }
 
 function drawContentSlide(
   ctx: CanvasRenderingContext2D, slide: CarouselSlide, index: number, total: number, name: string,
-): void {
+): boolean {
   ctx.fillStyle = CREAM;
   ctx.fillRect(0, 0, W, H);
 
@@ -260,9 +263,7 @@ function drawContentSlide(
 
   const t = fitText(ctx, title, { weight: 800, family: SANS, sizes: [68, 60, 52], maxWidth: maxTextW, maxLines: 4 });
   const titleLH = Math.round(t.size * 1.2);
-  const b = body
-    ? fitText(ctx, body, { weight: 400, family: SANS, sizes: [41, 38], maxWidth: maxTextW, maxLines: 7 })
-    : { size: 41, lines: [] as string[] };
+  const b = fitText(ctx, body, { weight: 400, family: SANS, sizes: [41, 38], maxWidth: maxTextW, maxLines: 7 });
   const bodyLH = Math.round(b.size * 1.42);
 
   const kickerH = kicker ? 46 + 40 : 0;
@@ -298,11 +299,12 @@ function drawContentSlide(
   ctx.fillStyle = PRIMARY;
   ctx.fillText("→", W - PAD, H - 84);
   ctx.textAlign = "left";
+  return t.truncated || b.truncated;
 }
 
 function drawCtaSlide(
   ctx: CanvasRenderingContext2D, slide: CarouselSlide, index: number, total: number, name: string,
-): void {
+): boolean {
   drawBrandGradient(ctx);
 
   // Anneau décoratif accent.
@@ -324,12 +326,11 @@ function drawCtaSlide(
 
   const t = fitText(ctx, title, { weight: 600, family: DISPLAY, sizes: [80, 70, 62], maxWidth: maxTextW, maxLines: 4 });
   const titleLH = Math.round(t.size * 1.16);
-  ctx.font = `400 40px ${SANS}`;
-  const bodyLines = body ? wrapLines((s) => ctx.measureText(s).width, body, maxTextW).slice(0, 5) : [];
+  const b = fitText(ctx, body, { weight: 400, family: SANS, sizes: [40, 36], maxWidth: maxTextW, maxLines: 5 });
 
   const kickerH = kicker ? 70 + 34 : 0;
   const footerH = 150; // séparateur + rappel « enregistre »
-  const blockH = kickerH + t.lines.length * titleLH + (bodyLines.length ? 30 + bodyLines.length * 54 : 0);
+  const blockH = kickerH + t.lines.length * titleLH + (b.lines.length ? 30 + b.lines.length * 54 : 0);
   const zoneTop = 240, zoneBottom = H - 160 - footerH;
   let y = zoneTop + Math.max(0, (zoneBottom - zoneTop - blockH) / 2);
 
@@ -344,11 +345,11 @@ function drawCtaSlide(
   ctx.fillStyle = "#ffffff";
   for (const line of t.lines) { ctx.fillText(line, PAD, y + Math.round(t.size * 0.9)); y += titleLH; }
 
-  if (bodyLines.length) {
+  if (b.lines.length) {
     y += 30;
-    ctx.font = `400 40px ${SANS}`;
+    ctx.font = `400 ${b.size}px ${SANS}`;
     ctx.fillStyle = "rgba(255,255,255,0.9)";
-    for (const line of bodyLines) { ctx.fillText(line, PAD, y + 34); y += 54; }
+    for (const line of b.lines) { ctx.fillText(line, PAD, y + 34); y += 54; }
   }
 
   // Pied CTA : séparateur + rappel d'enregistrement (mécanique Instagram).
@@ -360,6 +361,7 @@ function drawCtaSlide(
   ctx.fillText("📌 Enregistre ce post pour le retrouver", PAD, sepY + 62);
 
   drawDots(ctx, index, total, ACCENT, "rgba(255,255,255,0.4)");
+  return t.truncated || b.truncated;
 }
 
 // ── API ──────────────────────────────────────────────────────────────────────
@@ -401,24 +403,41 @@ export async function renderCarouselSlides(
     if (!ctx) continue;
 
     const role = slideRole(i, total);
+    let truncated: boolean;
     if (role === "cover") {
       if (bg) drawCoverImage(ctx, bg); else drawBrandGradient(ctx);
-      drawCoverSlide(ctx, deck.slides[i], total, opts.practitionerName);
+      truncated = drawCoverSlide(ctx, deck.slides[i], total, opts.practitionerName);
     } else if (role === "cta") {
-      drawCtaSlide(ctx, deck.slides[i], i, total, opts.practitionerName);
+      truncated = drawCtaSlide(ctx, deck.slides[i], i, total, opts.practitionerName);
     } else {
-      drawContentSlide(ctx, deck.slides[i], i, total, opts.practitionerName);
+      truncated = drawContentSlide(ctx, deck.slides[i], i, total, opts.practitionerName);
     }
 
     const blob = await canvasToPng(canvas);
-    out.push({ index: i, blob, url: URL.createObjectURL(blob) });
+    out.push({ index: i, blob, url: URL.createObjectURL(blob), truncated });
   }
   return out;
 }
 
+/**
+ * Réduit le fond généré à la taille d'une slide, en JPEG : l'image brute pèse plusieurs Mo, que
+ * l'enregistrement renverrait au serveur. En cas d'échec, l'original est gardé.
+ */
+export async function compressBackground(dataUrl: string): Promise<string> {
+  const img = await loadImage(dataUrl);
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  if (!img || !ctx) return dataUrl;
+  drawCoverImage(ctx, img);
+  const jpeg = canvas.toDataURL("image/jpeg", 0.85);
+  return jpeg.length < dataUrl.length ? jpeg : dataUrl;
+}
+
 /** Construit le contenu de `legende.txt` (légende + hashtags) pour le ZIP. */
 export function buildCaptionFile(deck: CarouselDeck): string {
-  const parts = [deck.caption?.trim()].filter(Boolean);
+  const parts = [stripMarkdown(deck.caption)].filter(Boolean);
   if (deck.hashtags?.length) parts.push(deck.hashtags.join(" "));
   return parts.join("\n\n") + "\n";
 }
