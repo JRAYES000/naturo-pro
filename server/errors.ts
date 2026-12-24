@@ -70,3 +70,33 @@ export function errorResponse(e: unknown): { status: number; message: string } {
   const status = declared >= 400 && declared <= 599 ? declared : 500;
   return { status, message: status >= 500 ? GENERIC_ERROR_MESSAGE : messageForUser(e) };
 }
+
+type ZodIssueLike = {
+  path: (string | number)[]; code: string; type?: string; validation?: unknown;
+  minimum?: unknown; maximum?: unknown; message: string;
+};
+
+function issueReason(i: ZodIssueLike): string {
+  if (i.code === "too_big" && i.type === "string") return `${i.maximum} caractères au maximum`;
+  if (i.code === "too_small" && i.type === "string") {
+    return Number(i.minimum) <= 1 ? "à remplir" : `${i.minimum} caractères au minimum`;
+  }
+  if (i.code === "too_big") return `${i.maximum} au maximum`;
+  if (i.code === "too_small") return `${i.minimum} au minimum`;
+  if (i.validation === "email") return "adresse e-mail incomplète ou mal écrite";
+  if (i.validation === "url") return "lien incomplet, il doit commencer par https://";
+  return "valeur à corriger";
+}
+
+/**
+ * Première erreur de saisie, en français et nommée : « Lien d'avis Google : lien incomplet… ».
+ * La valeur saisie n'y figure jamais. `field` permet à l'écran de désigner le champ.
+ */
+export function validationError(
+  issues: ZodIssueLike[], labels: Record<string, string>, fallback = "Données invalides",
+): { message: string; field?: string } {
+  const issue = issues.find((i) => labels[String(i.path[0])]);
+  if (!issue) return { message: fallback };
+  const field = String(issue.path[0]);
+  return { message: `${labels[field]} : ${issue.code === "custom" ? issue.message : issueReason(issue)}.`, field };
+}

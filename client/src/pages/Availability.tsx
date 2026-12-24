@@ -5,6 +5,7 @@ import { AppLayout } from "@/components/AppLayout";
 import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
 import { HelpNote, HelpTip } from "@/components/HelpNote";
 import { PageHeader } from "@/components/PageHeader";
+import { ExampleNotice } from "@/components/ExampleNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -191,6 +192,7 @@ export default function Availability() {
             </div>
           }
         />
+        <ExampleNotice />
 
         {isDirty && (
           <div className="card-naturo mb-4 flex flex-wrap items-center justify-between gap-3 border border-amber-300 bg-amber-50/60 py-3" data-testid="banner-dirty">

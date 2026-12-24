@@ -11,7 +11,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import {
-  requireAuth, requireAdmin, isAdminEmail,
+  requireAuth, requireAdmin, isAdminUser,
   createSessionFor, setSessionCookie,
   type AuthedRequest,
 } from "../auth";
@@ -76,7 +76,12 @@ export function registerAdminRoutes(app: Express): void {
     if (existing.plan === "active" && existing.stripeSubscriptionId && ["trial", "free"].includes(parsed.data.plan ?? "")) {
       return res.status(409).json({ message: "Ce compte a un abonnement en cours. Résiliez-le d'abord dans Stripe : la formule changera toute seule." });
     }
-    const updated = await storage.updateUser(id, parsed.data as any);
+    const patch: Record<string, unknown> = { ...parsed.data };
+    // La purge compte 12 mois à partir de la perte de l'accès complet, pas de la dernière connexion.
+    if (existing.plan === "active" && (patch.plan === "free" || patch.plan === "suspended") && patch.trialEndsAt === undefined) {
+      patch.trialEndsAt = Date.now();
+    }
+    const updated = await storage.updateUser(id, patch as any);
     res.json({ user: await userWithStats(updated) });
   });
 
@@ -88,7 +93,7 @@ export function registerAdminRoutes(app: Express): void {
     await storage.createAnalyticsEvent(req.userId!, "impersonation", { targetId: target.id, targetName: target.name });
     const token = await createSessionFor(target.id, IMPERSONATION_TTL_MS);
     setSessionCookie(res, token, IMPERSONATION_TTL_MS);
-    res.json({ user: publicUser(target), token });
+    res.json({ user: publicUser(target) });
   });
 
   app.post("/api/admin/users/:id/extend-trial", requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
@@ -117,7 +122,7 @@ export function registerAdminRoutes(app: Express): void {
   // Helper côté client pour savoir si l'utilisateur courant est admin
   app.get("/api/admin/me", requireAuth, async (req: AuthedRequest, res) => {
     const u = await storage.getUserById(req.userId!);
-    res.json({ isAdmin: isAdminEmail(u?.email) });
+    res.json({ isAdmin: isAdminUser(u) });
   });
 
   // Lot 1 (action 9) — tableau de bord des événements de conversion :

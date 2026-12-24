@@ -6,16 +6,14 @@ import { z } from "zod";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { Logo } from "@/components/Logo";
 
 const schema = z.object({
-  email: z.string().email("Email invalide"),
+  email: z.string().email("Adresse e-mail incomplète ou mal écrite"),
 });
 
 export default function ForgotPassword() {
-  const { toast } = useToast();
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
@@ -30,9 +28,8 @@ export default function ForgotPassword() {
       await apiRequest("POST", "/api/auth/forgot-password", values);
       setSubmitted(true);
     } catch (e: any) {
-      // Pour rester anti-énumération côté UI, on affiche le même message
-      setSubmitted(true);
-      toast({ title: "Demande envoyée", description: "Vérifiez votre boîte mail." });
+      // Rien n'est parti (réseau, trop d'essais, panne) : le dire ne révèle pas si le compte existe.
+      form.setError("root", { message: e.message || "La demande n'a pas pu partir. Réessayez dans un instant." });
     } finally {
       setLoading(false);
     }
@@ -43,27 +40,33 @@ export default function ForgotPassword() {
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <Link href="/" className="inline-block mb-6"><Logo /></Link>
-          <h1 className="text-3xl font-bold mb-2 text-heading">Mot de passe oublié</h1>
-          <p className="text-muted-foreground">Entrez votre email, nous vous enverrons un lien.</p>
+          <h1 className="mb-2 text-3xl">Mot de passe oublié</h1>
+          <p className="text-muted-foreground">Indiquez votre adresse : nous vous enverrons un lien.</p>
         </div>
         <div className="card-naturo">
           {submitted ? (
-            <div className="text-center py-4">
-              <p className="font-semibold mb-2 text-heading">Si un compte existe avec cet email, vous recevrez un lien.</p>
-              <p className="text-sm text-muted-foreground">Pensez à vérifier vos spams.</p>
+            <div className="space-y-3 py-2 text-center" role="status">
+              <p className="font-semibold text-heading [overflow-wrap:anywhere]">
+                Si un compte existe avec {form.getValues("email")}, un lien vient de partir.
+              </p>
+              <p className="text-sm text-muted-foreground">Il reste valable une heure. Pensez à regarder dans vos indésirables.</p>
+              <Button variant="outline" onClick={() => setSubmitted(false)} data-testid="button-forgot-again">Changer d'adresse ou renvoyer</Button>
             </div>
           ) : (
             <Form {...form}>
               <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
                 <FormField control={form.control} name="email" render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Email</FormLabel>
+                    <FormLabel>Adresse e-mail</FormLabel>
                     <FormControl>
-                      <Input type="email" placeholder="vous@exemple.fr" {...field} data-testid="input-email" />
+                      <Input type="email" autoComplete="email" placeholder="vous@exemple.fr" {...field} data-testid="input-email" />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )} />
+                {form.formState.errors.root && (
+                <p role="alert" className="text-sm text-destructive" data-testid="text-form-error">{form.formState.errors.root.message}</p>
+              )}
                 <Button
                   type="submit"
                   disabled={loading}
@@ -77,7 +80,7 @@ export default function ForgotPassword() {
           )}
         </div>
         <div className="mt-6 text-center text-sm text-muted-foreground">
-          <Link href="/login" className="text-primary font-bold" data-testid="link-back-login">Retour à la connexion</Link>
+          <Link href="/login" className="inline-flex items-center font-bold text-primary underline-offset-4 hover:underline tactile:min-h-11" data-testid="link-back-login">Retour à la connexion</Link>
         </div>
       </div>
     </div>

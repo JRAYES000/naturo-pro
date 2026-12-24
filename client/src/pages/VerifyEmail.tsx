@@ -7,7 +7,7 @@ import { Logo } from "@/components/Logo";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
 
-type Status = "loading" | "success" | "error";
+type Status = "loading" | "success" | "already" | "error";
 
 export default function VerifyEmail() {
   const params = useParams<{ token: string }>();
@@ -28,11 +28,11 @@ export default function VerifyEmail() {
         return;
       }
       try {
-        await apiRequest("POST", `/api/auth/verify-email/${encodeURIComponent(token)}`);
+        const r = await (await apiRequest("POST", `/api/auth/verify-email/${encodeURIComponent(token)}`)).json();
         if (cancelled) return;
         await queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
         await refetch();
-        setStatus("success");
+        setStatus(r.alreadyVerified ? "already" : "success");
       } catch (e: any) {
         if (cancelled) return;
         setErrorMessage(e?.message || "Le lien a expiré ou est invalide.");
@@ -44,16 +44,12 @@ export default function VerifyEmail() {
   }, [token]);
 
   async function resend() {
-    if (!user) {
-      navigate("/login");
-      return;
-    }
     setResending(true);
     try {
       await apiRequest("POST", "/api/auth/resend-verification");
-      toast({ title: "Email envoyé", description: "Un nouveau lien vient de partir." });
+      toast({ title: "E-mail envoyé", description: "Un nouveau lien vient de partir. Pensez aux indésirables." });
     } catch (e: any) {
-      toast({ title: "Erreur", description: e?.message || "Impossible de renvoyer l'email.", variant: "destructive" });
+      toast({ title: "E-mail non envoyé", description: e?.message || "Réessayez dans quelques minutes.", variant: "destructive" });
     } finally {
       setResending(false);
     }
@@ -68,50 +64,43 @@ export default function VerifyEmail() {
         <div className="card-naturo text-center">
           {status === "loading" && (
             <>
-              <Loader2 className="h-12 w-12 mx-auto mb-4 animate-spin text-primary" />
-              <h1 className="text-2xl font-bold mb-2 text-heading">Vérification en cours…</h1>
+              <Loader2 className="h-12 w-12 mx-auto mb-4 animate-spin text-primary" aria-hidden="true" />
+              <h1 className="mb-2 text-2xl">Vérification en cours…</h1>
               <p className="text-muted-foreground">Nous validons votre lien.</p>
             </>
           )}
-          {status === "success" && (
+          {(status === "success" || status === "already") && (
             <>
-              <CheckCircle2 className="h-12 w-12 mx-auto mb-4" style={{ color: "#17EC9B" }} />
-              <h1 className="text-2xl font-bold mb-2 text-heading">Email vérifié</h1>
-              <p className="text-muted-foreground mb-6">Votre adresse est confirmée. Bienvenue sur Naturo Pro</p>
+              <CheckCircle2 className="mx-auto mb-4 h-12 w-12 text-primary" aria-hidden="true" />
+              <h1 className="mb-2 text-2xl">{status === "already" ? "Votre adresse est déjà confirmée" : "Adresse confirmée"}</h1>
+              <p className="mb-6 text-muted-foreground">{status === "already" ? "Vous n'avez rien d'autre à faire." : "Merci. Votre compte est complet."}</p>
               <Button
                 onClick={() => navigate("/app")}
                 size="lg" className="w-full"
                 data-testid="button-goto-dashboard"
               >
-                Aller à mon tableau de bord
+                {user ? "Ouvrir mon espace" : "Se connecter"}
               </Button>
             </>
           )}
           {status === "error" && (
             <>
-              <AlertCircle className="h-12 w-12 mx-auto mb-4 text-destructive" />
-              <h1 className="text-2xl font-bold mb-2 text-heading">Lien invalide</h1>
+              <AlertCircle className="h-12 w-12 mx-auto mb-4 text-destructive" aria-hidden="true" />
+              <h1 className="mb-2 text-2xl">Lien non valable</h1>
               <p className="text-muted-foreground mb-6">
                 {errorMessage || "Ce lien a expiré ou n'est plus valable."}
               </p>
-              <Button
-                onClick={resend}
-                disabled={resending}
-                size="lg" className="w-full"
-                data-testid="button-resend-verification"
-              >
-                {resending ? "Envoi…" : "Renvoyer l'email"}
-              </Button>
-              {!user && (
-                <p className="mt-4 text-xs text-muted-foreground">
-                  Vous devrez vous reconnecter pour recevoir un nouveau lien.
-                </p>
+              {user ? (
+                <Button onClick={resend} disabled={resending} size="lg" className="w-full" data-testid="button-resend-verification">
+                  {resending ? "Envoi…" : "Recevoir un nouveau lien"}
+                </Button>
+              ) : (
+                <Button asChild size="lg" className="w-full">
+                  <Link href="/login" data-testid="button-resend-verification">Se connecter pour recevoir un nouveau lien</Link>
+                </Button>
               )}
             </>
           )}
-        </div>
-        <div className="mt-6 text-center text-sm text-muted-foreground">
-          <Link href="/login" className="text-primary font-bold" data-testid="link-to-login">Retour à la connexion</Link>
         </div>
       </div>
     </div>

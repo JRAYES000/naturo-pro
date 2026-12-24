@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { genToken, slugify, publicUser } from "./tokens";
+import { genToken, slugify, publicUser, stripeKeyMode } from "./tokens";
 
 test("genToken — 48 caractères hex", () => {
   const t = genToken();
@@ -87,4 +87,14 @@ test("publicUser — daysUntilTrialEnds arrondi au jour supérieur", () => {
   // now + 10 jours pile : Date.now() interne ≥ celui-ci → ms ≤ 10j, ceil = 10.
   const u = publicUser({ plan: "trial", trialEndsAt: Date.now() + 10 * 86400000 });
   assert.equal(u!.daysUntilTrialEnds, 10);
+});
+
+test("stripeMode — déduit du début de la clé, clés restreintes comprises, sans la montrer", () => {
+  assert.equal(stripeKeyMode("sk_test_abc"), "test");
+  assert.equal(stripeKeyMode("rk_live_abc"), "live");
+  assert.equal(stripeKeyMode("autre"), null);
+  assert.equal(stripeKeyMode(null), null);
+  const vu = JSON.stringify(publicUser({ id: 1, email: "a@b.fr", stripeSecretKey: "sk_live_secret" }));
+  assert.match(vu, /"stripeMode":"live"/);
+  assert.doesNotMatch(vu, /secret"/);
 });

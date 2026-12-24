@@ -70,9 +70,6 @@ async function main() {
       const sc = setCookies.find((c) => c.startsWith("naturo_session="));
       if (sc) token = sc.split(";")[0].split("=")[1];
     }
-    if (!token) {
-      try { token = (await login.clone().json())?.token || ""; } catch {}
-    }
     if (token) {
       cookie = `naturo_session=${token}`;
       pass("cookie", "naturo_session capturé");

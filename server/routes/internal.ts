@@ -19,6 +19,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Express } from "express";
 import { storage } from "../storage";
+import { hasFullAccess } from "@shared/plan-access";
 import { importFromGoogleForUser } from "./helpers/google-sync";
 import {
   sendRemindersForUser, sendDailyRecapForUser, sendReviewRequestsForUser, getLocalHour,
@@ -37,7 +38,7 @@ export function registerInternalRoutes(app: Express): void {
   app.post("/api/internal/sync-google-all", async (req, res) => {
     if (!checkInternalToken(req, res)) return;
 
-    const usersWithToken = await storage.listUsersWithGoogleToken();
+    const usersWithToken = (await storage.listUsersWithGoogleToken()).filter((u) => hasFullAccess(u));
     const results: any[] = [];
     for (const u of usersWithToken) {
       try {
@@ -106,7 +107,7 @@ export function registerInternalRoutes(app: Express): void {
 
     // Import Google Calendar (idempotent : rapproché par google_event_id).
     try {
-      const avecGoogle = await storage.listUsersWithGoogleToken();
+      const avecGoogle = (await storage.listUsersWithGoogleToken()).filter((u) => hasFullAccess(u));
       let importes = 0;
       for (const u of avecGoogle) {
         try {

@@ -1,363 +1,289 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
-import { Check, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, ChevronLeft, ChevronRight, Copy, ExternalLink } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { Field } from "@/components/Field";
+import { NumberField, PriceField } from "@/components/NumberField";
+import { LoadError } from "@/components/LoadError";
+import { Loading } from "@/components/Loading";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useCopyBookingLink } from "@/hooks/use-copy";
+import { apiRequest, queryClient, SESSION_KEY } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
+import { tenantPathUrl } from "@/lib/tenant";
+import { isExampleHours } from "@shared/account";
 
-const SPECIALTY_OPTIONS = [
-  "Alimentation",
-  "Stress",
-  "Sommeil",
-  "Digestion",
-  "Hormones",
-  "Énergie",
-  "Détox",
-  "Sport",
-];
+const SPECIALTY_OPTIONS = ["Alimentation", "Stress", "Sommeil", "Digestion", "Hormones", "Énergie", "Détox", "Sport"];
+const BIO_MAX = 2000;
+const BIO_RECOMMENDED = 300;
+const TOTAL_STEPS = 3;
 
-type FormData = {
-  phone: string;
-  city: string;
-  address: string;
-  bio: string;
-  specialties: string[];
-  customSpecialty: string;
-  serviceName: string;
-  serviceDuration: number;
-  servicePrice: number;
-  serviceColor: string;
-};
+type Category = { id: number; name: string; durationMinutes: number; priceCents: number };
+type Profile = { phone: string; city: string; address: string; bio: string; specialties: string[] };
+type ServiceEdit = { name?: string; durationMinutes?: number | null; priceCents?: number | null };
+
+/** Prestation telle qu'à l'écran, et le premier point à corriger. */
+const edited = (c: Category, e: ServiceEdit = {}) => ({
+  name: e.name ?? c.name,
+  durationMinutes: e.durationMinutes === undefined ? c.durationMinutes : e.durationMinutes,
+  priceCents: e.priceCents === undefined ? c.priceCents : e.priceCents,
+});
+const serviceErrors = (s: ReturnType<typeof edited>) => ({
+  name: s.name.trim() ? undefined : "À remplir",
+  durationMinutes: s.durationMinutes && s.durationMinutes > 0 ? undefined : "Durée à remplir",
+  priceCents: s.priceCents === null ? "Prix à remplir (0 si gratuit)" : undefined,
+});
+const hasError = (s: ReturnType<typeof edited>) => Object.values(serviceErrors(s)).some(Boolean);
 
 export default function Onboarding() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
-  const { refetch } = useAuth();
+  const { user } = useAuth();
+  const copyLink = useCopyBookingLink(user?.slug);
   const [step, setStep] = useState(1);
+  const [done, setDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [data, setData] = useState<FormData>({
-    phone: "",
-    city: "",
-    address: "",
-    bio: "",
-    specialties: [],
-    customSpecialty: "",
-    serviceName: "Consultation",
-    serviceDuration: 60,
-    servicePrice: 60,
-    serviceColor: "#186749",
-  });
+  const [initial] = useState<Profile>(() => ({
+    phone: user?.phone || "", city: user?.city || "", address: user?.address || "", bio: user?.bio || "",
+    specialties: parseList(user?.specialties),
+  }));
+  const [data, setData] = useState<Profile>(initial);
+  const [customSpecialty, setCustomSpecialty] = useState("");
+  const [services, setServices] = useState<Record<number, ServiceEdit>>({});
 
-  const totalSteps = 3;
-  const progress = (step / totalSteps) * 100;
+  const categories = useQuery<Category[]>({ queryKey: ["/api/categories"] });
+  const { data: hours } = useQuery<any[]>({ queryKey: ["/api/availability"] });
 
-  function update<K extends keyof FormData>(key: K, value: FormData[K]) {
-    setData((d) => ({ ...d, [key]: value }));
-  }
+  useEffect(() => { document.title = "Mise en route · Naturo Pro"; }, []);
+  useEffect(() => { window.scrollTo(0, 0); }, [step, done]);
 
-  function toggleSpecialty(s: string) {
-    setData((d) => ({
-      ...d,
-      specialties: d.specialties.includes(s)
-        ? d.specialties.filter((x) => x !== s)
-        : [...d.specialties, s],
-    }));
-  }
+  const update = <K extends keyof Profile>(key: K, value: Profile[K]) => setData((d) => ({ ...d, [key]: value }));
+  const toggleSpecialty = (s: string) =>
+    update("specialties", data.specialties.includes(s) ? data.specialties.filter((x) => x !== s) : [...data.specialties, s]);
+  const editService = (id: number, patch: ServiceEdit) =>
+    setServices((all) => ({ ...all, [id]: { ...all[id], ...patch } }));
 
-  function addCustomSpecialty() {
-    const v = data.customSpecialty.trim();
-    if (!v) return;
-    if (!data.specialties.includes(v)) {
-      setData((d) => ({ ...d, specialties: [...d.specialties, v], customSpecialty: "" }));
-    } else {
-      setData((d) => ({ ...d, customSpecialty: "" }));
-    }
-  }
+  const addCustomSpecialty = () => {
+    const v = customSpecialty.trim();
+    if (v && !data.specialties.includes(v)) update("specialties", [...data.specialties, v]);
+    setCustomSpecialty("");
+  };
 
-  async function finish(skipped = false) {
+  /** Enregistre ce qui est saisi. `false` si le serveur a refusé : la saisie reste à l'écran. */
+  async function save(): Promise<boolean> {
     setSubmitting(true);
     try {
-      const payload = skipped
-        ? {}
-        : {
-            phone: data.phone || undefined,
-            city: data.city || undefined,
-            address: data.address || undefined,
-            bio: data.bio || undefined,
-            // ATTENTION : ces noms doivent correspondre EXACTEMENT à onboardingSchema
-            // (server/routes/auth.ts), qui est `.strict()`. Le client envoyait
-            // `specialties` en chaîne et une clé `firstService` inconnue : le
-            // formulaire rempli était rejeté en 400 et RIEN n'était enregistré.
-            specialties: data.specialties.length ? data.specialties : undefined,
-            firstCategory: {
-              name: data.serviceName || "Consultation",
-              durationMinutes: Number(data.serviceDuration) || 60,
-              priceCents: Math.round((Number(data.servicePrice) || 0) * 100),
-              color: data.serviceColor || "#186749",
-            },
-          };
+      for (const c of categories.data ?? []) {
+        const s = edited(c, services[c.id]);
+        const changed = s.name.trim() !== c.name || s.durationMinutes !== c.durationMinutes || s.priceCents !== c.priceCents;
+        if (!changed || hasError(s)) continue;
+        await apiRequest("PATCH", `/api/categories/${c.id}`, { ...s, name: s.name.trim() });
+      }
+      // Une spécialité tapée sans « Ajouter » compte aussi. Seuls les champs modifiés partent :
+      // le schéma du serveur refuse toute clé inconnue.
+      const pending = customSpecialty.trim();
+      const specialties = pending && !data.specialties.includes(pending) ? [...data.specialties, pending] : data.specialties;
+      const values: Profile = { ...data, specialties };
+      const payload = Object.fromEntries((Object.keys(values) as (keyof Profile)[])
+        .filter((k) => JSON.stringify(values[k]) !== JSON.stringify(initial[k]))
+        .map((k) => [k, typeof values[k] === "string" ? (values[k] as string).trim() : values[k]]));
       await apiRequest("POST", "/api/auth/onboarding", payload);
-      await queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
-      await refetch();
-      toast({ title: "C'est prêt", description: "Votre cabinet est configuré." });
-      navigate("/app");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: SESSION_KEY }),
+        queryClient.invalidateQueries({ queryKey: ["/api/profile"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/categories"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/onboarding/checklist"] }),
+      ]);
+      return true;
     } catch (e: any) {
-      toast({
-        title: "Erreur",
-        description: e?.message || "Impossible de terminer la configuration.",
-        variant: "destructive",
-      });
+      toast({ title: "Enregistrement impossible", description: e?.message, variant: "destructive" });
+      return false;
     } finally {
       setSubmitting(false);
     }
   }
 
-  return (
-    <div className="min-h-screen leaf-bg px-4 py-10">
-      <div className="w-full max-w-2xl mx-auto">
-        <div
-          className="rounded-lg p-4 mb-6 flex items-center gap-3"
-          style={{ background: "rgba(23, 236, 155, 0.12)", border: "1px solid rgba(24, 103, 73, 0.18)" }}
-        >
-          <Sparkles className="h-5 w-5 flex-shrink-0" style={{ color: "#186749" }} />
-          <p className="text-sm font-semibold text-heading">
-            Configurez votre compte pour commencer
-          </p>
+  async function leave() {
+    if (!(await save())) return;
+    toast({ title: "À plus tard", description: "Vous pourrez compléter votre profil dans Ma page publique." });
+    navigate("/app");
+  }
+  async function editHours() {
+    if (await save()) navigate("/app/availability");
+  }
+  async function finish() {
+    if (await save()) setDone(true);
+  }
+
+  if (done && user) {
+    const url = tenantPathUrl(user.slug);
+    return (
+      <main className="leaf-bg flex min-h-screen items-center justify-center px-4 py-10">
+        <div className="card-naturo w-full max-w-xl space-y-5" data-testid="onboarding-done">
+          <div>
+            <h1 className="text-2xl">{user.publicPageEnabled ? "Votre page est en ligne" : "C'est prêt"}</h1>
+            <p className="mt-1 text-muted-foreground">
+              {user.publicPageEnabled
+                ? "Vos clientes peuvent réserver dès maintenant avec ce lien."
+                : "Mettez votre page en ligne depuis Ma page publique quand vous le voulez."}
+            </p>
+          </div>
+          {user.publicPageEnabled && (
+            <>
+              <p className="rounded-md bg-secondary px-3 py-2 text-sm font-semibold text-heading [overflow-wrap:anywhere]" data-testid="text-public-url">{url}</p>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Button variant="outline" onClick={copyLink} data-testid="button-copy-public-url"><Copy /> Copier le lien</Button>
+                <Button variant="outline" asChild>
+                  <a href={url} target="_blank" rel="noopener" data-testid="link-open-public-page"><ExternalLink /> Ouvrir ma page</a>
+                </Button>
+              </div>
+            </>
+          )}
+          <Button size="lg" className="w-full" onClick={() => navigate("/app")} data-testid="button-goto-dashboard">Aller au tableau de bord</Button>
         </div>
+      </main>
+    );
+  }
+
+  const canFinish = (categories.data ?? []).every((c) => !hasError(edited(c, services[c.id])));
+
+  return (
+    <main className="leaf-bg min-h-screen px-4 py-10">
+      <div className="mx-auto w-full max-w-2xl">
+        <h1 className="text-2xl sm:text-3xl">Préparez votre page de réservation</h1>
+        <p className="mb-6 mt-1 text-muted-foreground">
+          Elle est déjà en ligne avec des exemples : mettez-y vos informations avant de partager votre lien.
+        </p>
 
         <div className="mb-6">
-          <div className="flex items-center justify-between mb-2 text-sm font-semibold text-heading">
-            <span>Étape {step} sur {totalSteps}</span>
-            <span>{Math.round(progress)}%</span>
-          </div>
-          <Progress value={progress} className="h-2" />
+          <p className="mb-2 text-sm font-semibold" id="onboarding-step">Étape {step} sur {TOTAL_STEPS}</p>
+          <Progress value={(step / TOTAL_STEPS) * 100} className="h-2" aria-labelledby="onboarding-step" />
         </div>
 
         <div className="card-naturo">
           {step === 1 && (
-            <div className="space-y-4">
+            <div className="space-y-5">
               <div>
-                <h2 className="text-2xl font-bold mb-1 text-heading">Votre profil pro</h2>
-                <p className="text-sm text-muted-foreground">Ces informations apparaîtront sur votre page publique.</p>
+                <h2 className="mb-1 text-xl">Votre cabinet</h2>
+                <p className="text-sm text-muted-foreground">
+                  La ville, l'adresse et la présentation apparaîtront sur votre page. Votre téléphone reste privé.
+                </p>
               </div>
-              <div>
-                <Label htmlFor="phone">Téléphone</Label>
-                <Input
-                  id="phone"
-                  type="tel"
-                  placeholder="06 12 34 56 78"
-                  value={data.phone}
-                  onChange={(e) => update("phone", e.target.value)}
-                  data-testid="input-phone"
-                />
-              </div>
-              <div>
-                <Label htmlFor="city">Ville</Label>
-                <Input
-                  id="city"
-                  placeholder="Paris"
-                  value={data.city}
-                  onChange={(e) => update("city", e.target.value)}
-                  data-testid="input-city"
-                />
-              </div>
-              <div>
-                <Label htmlFor="address">Adresse</Label>
-                <Input
-                  id="address"
-                  placeholder="12 rue de la Paix"
-                  value={data.address}
-                  onChange={(e) => update("address", e.target.value)}
-                  data-testid="input-address"
-                />
-              </div>
-              <div>
-                <Label htmlFor="bio">Présentation courte</Label>
-                <Textarea
-                  id="bio"
-                  placeholder="Quelques mots sur vous, votre approche…"
-                  maxLength={200}
-                  rows={3}
-                  value={data.bio}
-                  onChange={(e) => update("bio", e.target.value.slice(0, 200))}
-                  data-testid="input-bio"
-                />
-                <p className="text-xs text-muted-foreground mt-1">{data.bio.length}/200</p>
-              </div>
+              <Field label="Ville" help="C'est elle qui vous fait trouver sur Google.">
+                <Input autoComplete="address-level2" maxLength={255} placeholder="Lyon" value={data.city} onChange={(e) => update("city", e.target.value)} data-testid="input-city" />
+              </Field>
+              <Field label="Adresse" optional>
+                <Input autoComplete="street-address" maxLength={500} placeholder="12 rue de la Paix" value={data.address} onChange={(e) => update("address", e.target.value)} data-testid="input-address" />
+              </Field>
+              <Field label="Téléphone" optional>
+                <Input type="tel" autoComplete="tel" maxLength={50} placeholder="06 12 34 56 78" value={data.phone} onChange={(e) => update("phone", e.target.value)} data-testid="input-phone" />
+              </Field>
+              <Field
+                label="Présentation"
+                optional
+                help={`${data.bio.trim().length} / ${BIO_RECOMMENDED} caractères conseillés pour être visible sur Google`}
+              >
+                <Textarea placeholder="Quelques mots sur vous, votre approche…" maxLength={BIO_MAX} rows={5} value={data.bio} onChange={(e) => update("bio", e.target.value)} data-testid="input-bio" />
+              </Field>
             </div>
           )}
 
           {step === 2 && (
-            <div className="space-y-4">
+            <div className="space-y-5">
               <div>
-                <h2 className="text-2xl font-bold mb-1 text-heading">Vos spécialités</h2>
+                <h2 className="mb-1 text-xl">Vos spécialités</h2>
                 <p className="text-sm text-muted-foreground">Choisissez celles qui vous correspondent.</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {SPECIALTY_OPTIONS.map((s) => {
+                {[...SPECIALTY_OPTIONS, ...data.specialties.filter((s) => !SPECIALTY_OPTIONS.includes(s))].map((s) => {
                   const active = data.specialties.includes(s);
                   return (
-                    <button
-                      type="button"
+                    <Button
                       key={s}
+                      type="button"
+                      variant={active ? "default" : "outline"}
+                      aria-pressed={active}
                       onClick={() => toggleSpecialty(s)}
                       data-testid={`chip-specialty-${s.toLowerCase()}`}
-                      className={`px-4 py-2 rounded-full text-sm font-semibold border transition ${
-                        active
-                          ? "text-white"
-                          : "bg-white text-foreground border-border hover:bg-secondary"
-                      }`}
-                      style={
-                        active
-                          ? { background: "#186749", borderColor: "#186749" }
-                          : undefined
-                      }
                     >
-                      {active && <Check className="inline h-3 w-3 mr-1" />}
-                      {s}
-                    </button>
+                      {active && <Check aria-hidden="true" />}{s}
+                    </Button>
                   );
                 })}
-                {data.specialties
-                  .filter((s) => !SPECIALTY_OPTIONS.includes(s))
-                  .map((s) => (
-                    <button
-                      type="button"
-                      key={s}
-                      onClick={() => toggleSpecialty(s)}
-                      className="px-4 py-2 rounded-full text-sm font-semibold border text-white"
-                      style={{ background: "#186749", borderColor: "#186749" }}
-                      data-testid={`chip-specialty-custom-${s}`}
-                    >
-                      <Check className="inline h-3 w-3 mr-1" />
-                      {s}
-                    </button>
-                  ))}
               </div>
-              <div className="flex gap-2 pt-2">
-                <Input
-                  placeholder="Ajouter une spécialité personnalisée"
-                  value={data.customSpecialty}
-                  onChange={(e) => update("customSpecialty", e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addCustomSpecialty();
-                    }
-                  }}
-                  data-testid="input-custom-specialty"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={addCustomSpecialty}
-
-                  data-testid="button-add-specialty"
-                >
-                  Ajouter
-                </Button>
+              <div className="flex items-end gap-2">
+                <Field label="Une autre spécialité" optional className="flex-1">
+                  <Input
+                    maxLength={100}
+                    value={customSpecialty}
+                    onChange={(e) => setCustomSpecialty(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCustomSpecialty(); } }}
+                    data-testid="input-custom-specialty"
+                  />
+                </Field>
+                <Button type="button" variant="outline" onClick={addCustomSpecialty} data-testid="button-add-specialty">Ajouter</Button>
               </div>
             </div>
           )}
 
           {step === 3 && (
-            <div className="space-y-4">
+            <div className="space-y-6">
               <div>
-                <h2 className="text-2xl font-bold mb-1 text-heading">Votre première prestation</h2>
-                <p className="text-sm text-muted-foreground">Vous pourrez en ajouter d'autres ensuite.</p>
+                <h2 className="mb-1 text-xl">Vos prestations</h2>
+                <p className="text-sm text-muted-foreground">
+                  Ces exemples sont visibles sur votre page. Mettez vos noms, vos durées et vos tarifs.
+                </p>
               </div>
-              <div>
-                <Label htmlFor="service-name">Nom de la prestation</Label>
-                <Input
-                  id="service-name"
-                  value={data.serviceName}
-                  onChange={(e) => update("serviceName", e.target.value)}
-                  data-testid="input-service-name"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label htmlFor="service-duration">Durée (minutes)</Label>
-                  <Input
-                    id="service-duration"
-                    type="number"
-                    min={15}
-                    step={15}
-                    value={data.serviceDuration}
-                    onChange={(e) => update("serviceDuration", Number(e.target.value))}
-                    data-testid="input-service-duration"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="service-price">Prix (€)</Label>
-                  <Input
-                    id="service-price"
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={data.servicePrice}
-                    onChange={(e) => update("servicePrice", Number(e.target.value))}
-                    data-testid="input-service-price"
-                  />
-                </div>
-              </div>
-              <div>
-                <Label htmlFor="service-color">Couleur</Label>
-                <div className="flex items-center gap-3">
-                  <input
-                    id="service-color"
-                    type="color"
-                    value={data.serviceColor}
-                    onChange={(e) => update("serviceColor", e.target.value)}
-                    className="h-10 w-16 rounded-lg border border-input cursor-pointer"
-                    data-testid="input-service-color"
-                  />
-                  <Input
-                    value={data.serviceColor}
-                    onChange={(e) => update("serviceColor", e.target.value)}
-                    className="flex-1"
-                  />
-                </div>
-              </div>
+              {categories.error ? (
+                <LoadError card={false} what="vos prestations" error={categories.error} onRetry={categories.refetch} />
+              ) : !categories.data ? <Loading variant="list" /> : (
+                <ul className="divide-y divide-border">
+                  {categories.data.map((c) => {
+                    const s = edited(c, services[c.id]);
+                    const errors = serviceErrors(s);
+                    return (
+                      <li key={c.id} className="grid grid-cols-2 gap-3 py-4 first:pt-0 last:pb-0 sm:grid-cols-[1fr_8rem_8rem]" data-testid={`row-service-${c.id}`}>
+                        <Field label="Prestation" error={errors.name} className="col-span-2 sm:col-span-1">
+                          <Input maxLength={255} value={s.name} onChange={(e) => editService(c.id, { name: e.target.value })} data-testid={`input-service-name-${c.id}`} />
+                        </Field>
+                        <Field label="Durée (min)" error={errors.durationMinutes}>
+                          <NumberField value={s.durationMinutes} onValueChange={(v) => editService(c.id, { durationMinutes: v })} data-testid={`input-service-duration-${c.id}`} />
+                        </Field>
+                        <Field label="Prix (€)" error={errors.priceCents}>
+                          <PriceField cents={s.priceCents} onCentsChange={(v) => editService(c.id, { priceCents: v })} data-testid={`input-service-price-${c.id}`} />
+                        </Field>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {hours && isExampleHours(hours) && (
+                <p className="border-t pt-4 text-sm" data-testid="text-example-hours">
+                  <strong className="font-semibold">Vos horaires :</strong> lundi à vendredi, 9 h-12 h et 14 h-18 h.{" "}
+                  <button type="button" onClick={editHours} disabled={submitting || !canFinish} className="font-semibold text-primary underline underline-offset-4 tactile:min-h-11" data-testid="button-edit-hours">
+                    Modifier
+                  </button>
+                </p>
+              )}
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-3 mt-8">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setStep((s) => Math.max(1, s - 1))}
-              disabled={step === 1 || submitting}
-              size="lg"
-              data-testid="button-prev"
-            >
-              <ChevronLeft />
-              Précédent
-            </Button>
-            {step < totalSteps ? (
-              <Button
-                type="button"
-                onClick={() => setStep((s) => Math.min(totalSteps, s + 1))}
-                disabled={submitting}
-                size="lg"
-                data-testid="button-next"
-              >
-                Suivant
-                <ChevronRight />
+          <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+            {step > 1 ? (
+              <Button type="button" variant="outline" size="lg" onClick={() => setStep(step - 1)} disabled={submitting} data-testid="button-prev">
+                <ChevronLeft /> Précédent
+              </Button>
+            ) : <span />}
+            {step < TOTAL_STEPS ? (
+              <Button type="button" size="lg" onClick={() => setStep(step + 1)} disabled={submitting} data-testid="button-next">
+                Suivant <ChevronRight />
               </Button>
             ) : (
-              <Button
-                type="button"
-                onClick={() => finish(false)}
-                disabled={submitting}
-                size="lg"
-                data-testid="button-finish"
-              >
+              <Button type="button" size="lg" onClick={finish} disabled={submitting || !canFinish} data-testid="button-finish">
                 {submitting ? "Enregistrement…" : "Terminer"}
               </Button>
             )}
@@ -367,15 +293,24 @@ export default function Onboarding() {
         <div className="mt-6 text-center">
           <button
             type="button"
-            onClick={() => finish(true)}
+            onClick={leave}
             disabled={submitting}
-            className="text-sm text-muted-foreground hover:text-foreground underline"
+            className="text-sm font-semibold text-muted-foreground underline underline-offset-4 hover:text-foreground tactile:min-h-11"
             data-testid="button-skip-onboarding"
           >
-            Passer cette étape
+            Terminer plus tard
           </button>
         </div>
       </div>
-    </div>
+    </main>
   );
+}
+
+function parseList(raw: string | undefined): string[] {
+  try {
+    const list = JSON.parse(raw || "[]");
+    return Array.isArray(list) ? list.filter((s) => typeof s === "string") : [];
+  } catch {
+    return [];
+  }
 }

@@ -25,6 +25,8 @@ export const ANALYTICS_EVENTS = [
   "signup_referral",
   // Administration : connexion à la place d'un compte (attachée à l'administrateur)
   "impersonation",
+  // Écran payant affiché à un compte gratuit
+  "paid_screen_viewed",
 ] as const;
 
 export type AnalyticsEventName = (typeof ANALYTICS_EVENTS)[number];

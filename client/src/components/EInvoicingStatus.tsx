@@ -169,7 +169,7 @@ export function EInvoicingStatus() {
     <div className="card-naturo space-y-4" data-testid="card-einvoicing-status">
       <div className="flex items-center gap-2">
         <FileCheck2 className="h-5 w-5 text-heading" />
-        <h2>Facture électronique 2026</h2>
+        <h3 className="text-lg">Facture électronique 2026</h3>
       </div>
 
       <p className="text-sm flex gap-2">

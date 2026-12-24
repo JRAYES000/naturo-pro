@@ -7,7 +7,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasFullAccess, PAID_PATH_RE, sanitizeClientForPlan, stripClientHealthFields } from "./plan-access";
+import { hasFullAccess, PAID_PATH_RE, isPaidRequest, sanitizeClientForPlan, stripClientHealthFields } from "./plan-access";
 
 const NOW = 1_700_000_000_000;
 
@@ -44,6 +44,18 @@ test("PAID_PATH_RE — les 6 routes du critère de l'action 6 sont payantes, le 
     "/api/categories", "/api/availability", "/api/auth/me", "/api/auth/me/export",
     "/api/public/marie/availability", "/api/profile", "/api/billing/create-checkout-session",
   ]) assert.equal(PAID_PATH_RE.test(p), false, `gratuit attendu : ${p}`);
+});
+
+test("isPaidRequest — retirer un accès reste possible en gratuit, le reste demande l'abonnement", () => {
+  for (const [method, path] of [
+    ["GET", "/api/google/status"], ["POST", "/api/google/disconnect"], ["DELETE", "/api/integrations/brevo"],
+    ["DELETE", "/API/integrations/brevo/"], ["POST", "/api/einvoicing/superpdp/disconnect"], ["GET", "/api/clients/7"],
+    ["GET", "/api/medications/search"], ["GET", "/api/company-lookup"],
+  ]) assert.equal(isPaidRequest(method, path), false, `${method} ${path}`);
+  for (const [method, path] of [
+    ["POST", "/api/google/sync-import"], ["POST", "/api/integrations/brevo"], ["GET", "/api/naturobot/status"],
+    ["POST", "/api/clients/7/followups"], ["GET", "/api/clients/7.0/notes"], ["GET", "/api/clients/0x7/documents"],
+  ]) assert.equal(isPaidRequest(method, path), true, `${method} ${path}`);
 });
 
 test("sanitizeClientForPlan / stripClientHealthFields — champs santé neutralisés en gratuit, intacts en payant", () => {

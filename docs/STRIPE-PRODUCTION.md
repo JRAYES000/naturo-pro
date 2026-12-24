@@ -12,7 +12,7 @@
   `POST /api/billing/webhook`.
 - **Non couvert** : les acomptes encaissés par chaque praticien à la
   réservation. Chaque praticien garde SA clé Stripe personnelle en base
-  (`users.stripe_secret_key`, page Réglages) — rien à changer de ce côté.
+  (`users.stripe_secret_key`, page Paramètres) — rien à changer de ce côté.
 
 ## Les trois variables, dans l'ordre
 
@@ -20,7 +20,18 @@
 |---|---|---|
 | 1 | `STRIPE_SUBSCRIPTION_SECRET_KEY` | Dashboard Stripe (mode **Live**) → Developers → API keys → *Secret key* (`sk_live_…`) |
 | 2 | `STRIPE_PRICE_ID_19` | Dashboard Stripe (mode Live) → Product catalog → créer/ouvrir le produit « Abonnement Naturo Pro » → prix récurrent **19,00 € / mois** → copier l'identifiant (`price_…`) |
-| 3 | `STRIPE_WEBHOOK_SECRET` | Dashboard Stripe (mode Live) → Developers → Webhooks → *Add endpoint* → URL `https://app.ecole-naturo.fr/api/billing/webhook`, événements `checkout.session.completed` et `customer.subscription.deleted` → copier le *Signing secret* (`whsec_…`) |
+| 3 | `STRIPE_WEBHOOK_SECRET` | Dashboard Stripe (mode Live) → Developers → Webhooks → *Add endpoint* → URL `https://app.ecole-naturo.fr/api/billing/webhook`, les cinq événements listés dessous → copier le *Signing secret* (`whsec_…`) |
+
+Événements à cocher sur le webhook :
+
+- `checkout.session.completed` : l'abonnement vient d'être souscrit ;
+- `customer.subscription.updated` : résiliation programmée, reprise, impayé, retour à la normale ;
+- `customer.subscription.deleted` : l'abonnement est terminé, le compte repasse en gratuit ;
+- `invoice.paid` : premier prélèvement encaissé (déclenche le mois offert du parrainage) ;
+- `invoice.payment_failed` : prélèvement refusé (bandeau dans l'application, accès conservé pendant les relances de Stripe).
+
+À chaque événement, le serveur relit l'abonnement chez Stripe : un événement rejoué ou arrivé en
+retard ne change donc rien à tort.
 
 L'ordre compte : le Price (2) doit exister avant de tester un checkout, et le
 webhook (3) doit pointer vers l'URL de production avant la première vraie
@@ -37,7 +48,9 @@ souscription, sinon le compte payé ne serait pas débloqué automatiquement.
    - une souscription test réelle (carte réelle, puis remboursement) passe le
      compte en `plan = active` — les 6 routes payantes passent de 402 à 200 ;
    - une résiliation depuis le Dashboard Stripe repasse le compte en
-     `plan = free` (402 sur les routes payantes, socle gratuit conservé).
+     `plan = free` (402 sur les routes payantes, compte gratuit conservé) ;
+   - dans Paramètres → Abonnement, « Résilier » annonce la date de fin d'accès, « Reprendre » l'annule ;
+   - supprimer un compte abonné arrête son abonnement chez Stripe (si Stripe ne répond pas, rien n'est supprimé).
 4. Les événements `subscription_started` / `subscription_canceled`
    apparaissent dans Admin → Conversion (`/#/admin/analytics`).
 

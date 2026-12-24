@@ -10,14 +10,16 @@
  *                          (ex. champs santé de la fiche client).
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { Lock } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, subNavForRoute } from "@/components/SubNav";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient, SESSION_KEY } from "@/lib/queryClient";
+import { BILLING_KEY } from "@/lib/billing";
+import { useAuth } from "@/lib/auth";
 
 export const SUBSCRIBE_LABEL = "Passer à Naturo Pro (19 €/mois)";
 
@@ -37,6 +39,13 @@ export function useSubscribe(source: string) {
       const data = await res.json();
       if (data?.url) window.location.href = data.url;
     } catch (e: any) {
+      if (e?.code === "ALREADY_SUBSCRIBED") {
+        // Payée dans un autre onglet, ou confirmation arrivée entre-temps : l'écran se met à jour.
+        await queryClient.invalidateQueries({ queryKey: SESSION_KEY });
+        await queryClient.invalidateQueries({ queryKey: BILLING_KEY });
+        toast({ title: "Votre abonnement est déjà actif", description: "Toutes les fonctions sont ouvertes.", variant: "success" });
+        return;
+      }
       toast({
         title: e?.status === 501 ? "Abonnement bientôt disponible" : "Abonnement impossible pour l'instant",
         description: e?.message || "Le paiement en ligne n'est pas encore ouvert. Réessayez plus tard.",
@@ -54,6 +63,10 @@ export function FeatureGate({ feature, description }: { feature: string; descrip
   const source = feature.toLowerCase().replace(/\s+/g, "-").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const { subscribe, pending } = useSubscribe(source);
   const subNav = subNavForRoute(location);
+  const suspended = useAuth().user?.plan === "suspended";
+  useEffect(() => {
+    void apiRequest("POST", "/api/billing/track", { event: "paid_screen_viewed", source }).catch(() => {});
+  }, [source]);
   return (
     <AppLayout locked>
       {subNav && <SubNav {...subNav} />}
@@ -63,12 +76,16 @@ export function FeatureGate({ feature, description }: { feature: string; descrip
         </div>
         <h1 className="text-2xl">{feature}</h1>
         <p className="mx-auto mb-6 mt-2 max-w-[52ch] text-muted-foreground">
-          {description || "Cette fonctionnalité fait partie de l'abonnement Naturo Pro : 19 €/mois, sans engagement."}
+          {suspended
+            ? "Votre compte est suspendu. Écrivez à l'équipe Naturo Pro pour le rouvrir."
+            : description || "Cette fonctionnalité fait partie de l'abonnement Naturo Pro : 19 €/mois, sans engagement."}
         </p>
         <div className="flex flex-col items-stretch justify-center gap-2 sm:flex-row sm:items-center">
-          <Button onClick={subscribe} disabled={pending} size="lg" data-testid="button-subscribe">
-            {pending ? "Redirection…" : SUBSCRIBE_LABEL}
-          </Button>
+          {!suspended && (
+            <Button onClick={subscribe} disabled={pending} size="lg" data-testid="button-subscribe">
+              {pending ? "Redirection…" : SUBSCRIBE_LABEL}
+            </Button>
+          )}
           <Button asChild variant="outline" size="lg"><Link href="/app/agenda">Ouvrir mon agenda</Link></Button>
         </div>
         <p className="mx-auto mt-6 max-w-[52ch] text-sm text-muted-foreground">
@@ -81,6 +98,7 @@ export function FeatureGate({ feature, description }: { feature: string; descrip
 
 export function FeatureGateInline({ title, description, source }: { title: string; description: string; source: string }) {
   const { subscribe, pending } = useSubscribe(source);
+  const suspended = useAuth().user?.plan === "suspended";
   return (
     <div
       className="rounded-lg border border-dashed border-primary/40 bg-secondary/40 px-4 py-5 text-center"
@@ -91,9 +109,11 @@ export function FeatureGateInline({ title, description, source }: { title: strin
         {title}
       </p>
       <p className="mx-auto mb-3 max-w-[52ch] text-sm text-muted-foreground">{description}</p>
-      <Button size="sm" variant="outline" className="bg-card" onClick={subscribe} disabled={pending} data-testid="button-subscribe-inline">
-        {pending ? "Redirection…" : SUBSCRIBE_LABEL}
-      </Button>
+      {!suspended && (
+        <Button size="sm" variant="outline" className="bg-card" onClick={subscribe} disabled={pending} data-testid="button-subscribe-inline">
+          {pending ? "Redirection…" : SUBSCRIBE_LABEL}
+        </Button>
+      )}
     </div>
   );
 }

@@ -154,7 +154,7 @@ function Reminders() {
         icon={Bell}
         actions={
           <Button asChild variant="outline" size="sm">
-            <Link href="/app/settings" data-testid="button-configure-settings">
+            <Link href="/app/settings?section=rappels" data-testid="button-configure-settings">
               Configurer les rappels
             </Link>
           </Button>
@@ -175,7 +175,7 @@ function Reminders() {
             <span>
               <strong>Rappels inactifs</strong> — {inactiveReasonLabel}. Les rendez-vous ci-dessous ne recevront aucun rappel
               automatique tant que ce n'est pas résolu dans{" "}
-              <Link href="/app/settings" className="underline font-semibold" data-testid="link-banner-settings">Paramètres</Link>.
+              <Link href="/app/settings?section=rappels" className="underline font-semibold" data-testid="link-banner-settings">Paramètres</Link>.
             </span>
           </div>
         )
@@ -262,7 +262,7 @@ function Reminders() {
               testid="empty-reminders"
               action={
                 <Button asChild variant="outline" size="sm">
-                  <Link href="/app/settings" data-testid="button-configure-reminders">
+                  <Link href="/app/settings?section=rappels" data-testid="button-configure-reminders">
                     Configurer les rappels
                   </Link>
                 </Button>
@@ -323,11 +323,11 @@ function Reminders() {
       <p className="text-xs text-muted-foreground mt-4 text-center">
         Pour activer ou désactiver les rappels, rendez-vous dans{" "}
         <Link
-          href="/app/settings"
-          className="underline text-[#186749] hover:text-heading"
+          href="/app/settings?section=rappels"
+          className="underline text-primary hover:text-heading"
           data-testid="link-settings-reminders"
         >
-          Paramètres → Resend
+          Paramètres → E-mails et rappels
         </Link>
         .
       </p>

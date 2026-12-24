@@ -19,6 +19,10 @@ export type AuthUser = {
   plan?: string;
   trialEndsAt?: number | null;
   emailVerifiedAt?: number | null;
+  /** Nouvelle adresse demandée, en attente du clic sur le lien reçu. */
+  pendingEmail?: string | null;
+  /** Dernier état connu chez Stripe (« past_due » : prélèvement refusé, relances en cours). */
+  subscriptionStatus?: string | null;
   createdAt?: number;
   onboardingCompletedAt?: number | null;
   daysUntilTrialEnds?: number;

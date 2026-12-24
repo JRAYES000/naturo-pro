@@ -99,6 +99,8 @@ export const users = mysqlTable("users", {
   lastLoginAt: bigint("last_login_at", { mode: "number" }),
   stripeCustomerId: varchar("stripe_customer_id", { length: 255 }),
   stripeSubscriptionId: varchar("stripe_subscription_id", { length: 255 }),
+  subscriptionStatus: varchar("subscription_status", { length: 32 }),
+  pendingEmail: varchar("pending_email", { length: 255 }),
   // Lot 4 — Reply-To des emails clients + note libre du tableau de bord +
   // masquage de la checklist de démarrage.
   emailReplyTo: varchar("email_reply_to", { length: 255 }),
@@ -249,6 +251,16 @@ export const invoiceItems = mysqlTable("invoice_items", {
   kind: varchar("kind", { length: 16 }).notNull().default("service"), // service | goods
 }, (t) => ({
   idx_invoice_items_invoice: index("idx_invoice_items_invoice").on(t.invoiceId),
+}));
+
+// ─── Anciennes adresses de page ───────────────────────────────────────────────
+export const slugHistory = mysqlTable("slug_history", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("user_id").notNull(),
+  slug: varchar("slug", { length: 255 }).notNull().unique(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+}, (t) => ({
+  idx_slug_history_user: index("idx_slug_history_user").on(t.userId),
 }));
 
 // ─── Appointment categories ───────────────────────────────────────────────────

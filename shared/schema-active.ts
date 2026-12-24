@@ -55,6 +55,8 @@ export const blockedDates = activeSchema.blockedDates;
 export const einvoicingConnections = activeSchema.einvoicingConnections;
 // Lot 2b — journal de suivi et messages groupés aux clientes
 export const clientFollowups = activeSchema.clientFollowups;
+// Anciennes adresses de page publique
+export const slugHistory = activeSchema.slugHistory;
 export const clientBroadcasts = activeSchema.clientBroadcasts;
 // Lot 3a — espace cliente et observance des programmes
 export const clientPortalTokens = activeSchema.clientPortalTokens;

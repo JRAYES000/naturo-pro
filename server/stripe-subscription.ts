@@ -13,7 +13,7 @@
  * documenté dans docs/STRIPE-PRODUCTION.md.
  */
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 const STRIPE_API = "https://api.stripe.com/v1";
 
@@ -25,12 +25,54 @@ export function getSubscriptionConfig() {
   return { secretKey, webhookSecret, priceId, configured };
 }
 
+type StripeReply<T = any> = { data: T } | { error: string; code?: string };
+
+/** Appel à l'API Stripe de la plateforme. Ne lève jamais : une panne réseau revient en `error`. */
+async function stripeCall(
+  secretKey: string, method: "GET" | "POST" | "DELETE", path: string,
+  params?: URLSearchParams, idempotencyKey?: string,
+): Promise<StripeReply> {
+  const query = method === "GET" && params ? `?${params}` : "";
+  try {
+    const res = await fetch(`${STRIPE_API}${path}${query}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        ...(method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+      },
+      body: method === "POST" ? (params ?? new URLSearchParams()).toString() : undefined,
+      signal: AbortSignal.timeout(20_000),
+    });
+    const data: any = await res.json();
+    if (!res.ok) return { error: data?.error?.message || `Stripe HTTP ${res.status}`, code: data?.error?.code };
+    return { data };
+  } catch (e: any) {
+    return { error: e?.message || "Échec requête Stripe" };
+  }
+}
+
+/** Stripe refuse une fin d'essai à moins de 48 h : on garde une heure de marge pour le temps du paiement. */
+const MIN_TRIAL_LEFT_MS = 49 * 60 * 60 * 1000;
+
+/**
+ * Date du premier prélèvement si elle s'abonne maintenant (ms), ou null s'il est immédiat.
+ * L'écran et la session de paiement lisent la même règle.
+ */
+export function firstChargeAt(u: { plan: string | null; trialEndsAt: number | null }, now = Date.now()): number | null {
+  return u.plan === "trial" && u.trialEndsAt && u.trialEndsAt - now > MIN_TRIAL_LEFT_MS ? u.trialEndsAt : null;
+}
+
 /** Crée une Checkout Session en mode subscription (palier unique 19 €/mois). */
 export async function createSubscriptionCheckoutSession(opts: {
   secretKey: string;
   priceId: string;
   userId: number;
   customerEmail: string;
+  /** Client Stripe déjà connu : garde son avoir de parrainage et ses factures. */
+  customerId?: string | null;
+  /** Fin de l'essai en cours (ms) : aucun prélèvement avant. */
+  trialEndsAt?: number | null;
   successUrl: string;
   cancelUrl: string;
 }): Promise<{ id: string; url: string } | { error: string }> {
@@ -38,28 +80,118 @@ export async function createSubscriptionCheckoutSession(opts: {
   params.set("mode", "subscription");
   params.set("success_url", opts.successUrl);
   params.set("cancel_url", opts.cancelUrl);
-  params.set("customer_email", opts.customerEmail);
+  // Stripe refuse les deux ensemble.
+  if (opts.customerId) params.set("customer", opts.customerId);
+  else params.set("customer_email", opts.customerEmail);
   params.set("line_items[0][price]", opts.priceId);
   params.set("line_items[0][quantity]", "1");
   params.set("metadata[userId]", String(opts.userId));
   params.set("subscription_data[metadata][userId]", String(opts.userId));
-  try {
-    const res = await fetch(`${STRIPE_API}/checkout/sessions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${opts.secretKey}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: params.toString(),
-      signal: AbortSignal.timeout(20_000),
-    });
-    const data: any = await res.json();
-    if (!res.ok) return { error: data?.error?.message || `Stripe HTTP ${res.status}` };
-    if (!data?.url) return { error: "Réponse Stripe sans URL de paiement" };
-    return { id: data.id, url: data.url };
-  } catch (e: any) {
-    return { error: e?.message || "Échec requête Stripe" };
+  if (opts.trialEndsAt) params.set("subscription_data[trial_end]", String(Math.floor(opts.trialEndsAt / 1000)));
+
+  // Deux onglets, ou deux clics, reçoivent la même session : elle ne se paie qu'une fois.
+  const key = createHash("sha256").update(`${Math.floor(Date.now() / (30 * 60_000))}.${params}`).digest("hex");
+  const r = await stripeCall(opts.secretKey, "POST", "/checkout/sessions", params, `naturo-checkout-${key}`);
+  if ("error" in r) {
+    // Client inconnu de ce compte Stripe (passage du mode test au mode réel) : on repart de l'adresse.
+    if (r.code === "resource_missing" && opts.customerId) {
+      return createSubscriptionCheckoutSession({ ...opts, customerId: null });
+    }
+    return { error: r.error };
   }
+  if (!r.data?.url) return { error: "Réponse Stripe sans URL de paiement" };
+  return { id: r.data.id, url: r.data.url };
+}
+
+/** Abonnement Stripe réduit à ce que l'application lit. Dates en millisecondes. */
+export type StripeSubscription = {
+  id: string;
+  status: string;
+  customerId: string | null;
+  /** Compte Naturo Pro inscrit dans l'abonnement à sa création. */
+  userId: number | null;
+  /** Fin de la période payée ou de l'essai : prochain prélèvement, sauf arrêt programmé. */
+  periodEndsAt: number | null;
+  /** Date d'arrêt si la résiliation est programmée. */
+  endsAt: number | null;
+};
+
+const ms = (seconds: unknown): number | null => (Number(seconds) > 0 ? Number(seconds) * 1000 : null);
+
+export function readSubscription(s: any): StripeSubscription {
+  // Selon la version de l'API, la période est sur l'abonnement ou sur sa ligne.
+  const periodEndsAt = ms(s?.current_period_end ?? s?.items?.data?.[0]?.current_period_end);
+  return {
+    id: String(s?.id ?? ""),
+    status: String(s?.status ?? ""),
+    customerId: s?.customer ? String(s.customer?.id ?? s.customer) : null,
+    userId: Number(s?.metadata?.userId) || null,
+    periodEndsAt,
+    endsAt: ms(s?.cancel_at) ?? (s?.cancel_at_period_end ? periodEndsAt : null),
+  };
+}
+
+/** Payé, en essai, ou paiement en cours de nouvelle tentative : l'accès reste ouvert. */
+export const givesAccess = (status: string): boolean => ["active", "trialing", "past_due"].includes(status);
+/** Fini ou impayé après toutes les relances : l'accès se ferme. */
+export const endsAccess = (status: string): boolean => ["unpaid", "canceled", "incomplete_expired"].includes(status);
+
+export async function getSubscription(secretKey: string, id: string): Promise<StripeSubscription | { error: string; code?: string }> {
+  const r = await stripeCall(secretKey, "GET", `/subscriptions/${encodeURIComponent(id)}`);
+  return "error" in r ? r : readSubscription(r.data);
+}
+
+/**
+ * Abonnement en cours de cette praticienne, d'après Stripe : protège d'un second paiement quand la
+ * confirmation du premier s'est perdue. Celui d'un autre compte ne compte pas, même à la même adresse.
+ */
+export async function findOpenSubscription(opts: {
+  secretKey: string; userId: number; customerId: string | null; email: string;
+}): Promise<{ subscription: StripeSubscription | null } | { error: string }> {
+  let customers = opts.customerId ? [opts.customerId] : [];
+  if (!customers.length) {
+    const r = await stripeCall(opts.secretKey, "GET", "/customers", new URLSearchParams({ email: opts.email, limit: "10" }));
+    if ("error" in r) return r;
+    customers = (r.data?.data ?? []).map((c: any) => String(c.id));
+  }
+  for (const customer of customers) {
+    const r = await stripeCall(opts.secretKey, "GET", "/subscriptions", new URLSearchParams({ customer, status: "all", limit: "20" }));
+    if ("error" in r) {
+      if (r.code === "resource_missing") continue;
+      return r;
+    }
+    const open = (r.data?.data ?? []).map(readSubscription)
+      .find((s: StripeSubscription) => givesAccess(s.status) && s.userId === opts.userId);
+    if (open) return { subscription: open };
+  }
+  return { subscription: null };
+}
+
+/** Session de paiement au retour de Stripe : à qui, terminée ou non, pour quel abonnement. */
+export async function getCheckoutSession(secretKey: string, id: string): Promise<
+  { userId: number | null; complete: boolean; subscriptionId: string | null } | { error: string }
+> {
+  const r = await stripeCall(secretKey, "GET", `/checkout/sessions/${encodeURIComponent(id)}`);
+  if ("error" in r) return r;
+  const s = r.data;
+  return {
+    userId: Number(s?.metadata?.userId) || null,
+    complete: s?.mode === "subscription" && s?.status === "complete",
+    subscriptionId: s?.subscription ? String(s.subscription?.id ?? s.subscription) : null,
+  };
+}
+
+/** Résiliation à la fin de la période payée (`true`), ou reprise avant cette date (`false`). */
+export async function setCancelAtPeriodEnd(secretKey: string, id: string, cancel: boolean): Promise<StripeSubscription | { error: string }> {
+  const r = await stripeCall(secretKey, "POST", `/subscriptions/${encodeURIComponent(id)}`,
+    new URLSearchParams({ cancel_at_period_end: String(cancel) }));
+  return "error" in r ? r : readSubscription(r.data);
+}
+
+/** Arrêt immédiat. Un abonnement inconnu ou déjà arrêté est un succès : plus rien ne sera prélevé. */
+export async function cancelSubscription(secretKey: string, id: string): Promise<{ ok: true } | { error: string }> {
+  const r = await stripeCall(secretKey, "DELETE", `/subscriptions/${encodeURIComponent(id)}`);
+  return "error" in r && r.code !== "resource_missing" ? { error: r.error } : { ok: true };
 }
 
 /**
@@ -72,26 +204,9 @@ export async function createCustomerCredit(opts: {
   amountCents: number;
   description: string;
 }): Promise<{ id: string } | { error: string }> {
-  const params = new URLSearchParams();
-  params.set("amount", String(-Math.abs(opts.amountCents)));
-  params.set("currency", "eur");
-  params.set("description", opts.description);
-  try {
-    const res = await fetch(`${STRIPE_API}/customers/${encodeURIComponent(opts.customerId)}/balance_transactions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${opts.secretKey}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: params.toString(),
-      signal: AbortSignal.timeout(20_000),
-    });
-    const data: any = await res.json();
-    if (!res.ok) return { error: data?.error?.message || `Stripe HTTP ${res.status}` };
-    return { id: String(data.id) };
-  } catch (e: any) {
-    return { error: e?.message || "Échec requête Stripe" };
-  }
+  const r = await stripeCall(opts.secretKey, "POST", `/customers/${encodeURIComponent(opts.customerId)}/balance_transactions`,
+    new URLSearchParams({ amount: String(-Math.abs(opts.amountCents)), currency: "eur", description: opts.description }));
+  return "error" in r ? { error: r.error } : { id: String(r.data.id) };
 }
 
 /**
@@ -100,7 +215,7 @@ export async function createCustomerCredit(opts: {
  * secret whsec_…, comparaison à temps constant, tolérance de rejeu 5 minutes.
  *
  * Fonction pure (payload + header + secret + horloge injectable) : testée dans
- * billing.test.ts sans réseau ni Stripe réel.
+ * stripe-subscription.test.ts sans réseau ni Stripe réel.
  */
 export function verifyStripeSignature(
   payload: string,

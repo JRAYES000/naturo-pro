@@ -7,6 +7,8 @@ import {
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
 import { PageHeader } from "@/components/PageHeader";
+import { Link } from "wouter";
+import { ExampleNotice } from "@/components/ExampleNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -295,6 +297,7 @@ export default function PublicPageEditor() {
             </Button>
           )}
         />
+        <ExampleNotice />
 
         {/* Lot 5 (QC Page publique) — sans configuration email, les clientes qui
             réservent ne reçoivent AUCUNE confirmation, sans que rien ne le signale. */}
@@ -305,7 +308,7 @@ export default function PublicPageEditor() {
               <strong>Votre envoi d'e-mails n'est pas configuré.</strong> Les rappels de la veille à vos clientes sont{" "}
               <strong>inactifs</strong>, et les confirmations de réservation partent, au mieux, avec l'expéditeur
               générique Naturo Pro. Ajoutez votre clé Resend et votre adresse d'expéditeur dans{" "}
-              <a href="/#/app/settings?section=rappels" className="font-semibold underline">Paramètres, rappels</a>.
+              <Link href="/app/settings?section=rappels" className="font-semibold underline">Paramètres, E-mails et rappels</Link>.
             </span>
           </div>
         )}
@@ -567,7 +570,7 @@ export default function PublicPageEditor() {
                   label="Ville" error={errorOf("city")}
                   help={cityMissing && (
                     <span className="text-amber-700" data-testid="text-city-warning">
-                      Obligatoire pour publier. Sans ville, votre fiche n'apparaît pas sur « naturopathe [votre ville] ».
+                      {online ? "Recommandée." : "Obligatoire pour publier."} Sans ville, votre fiche n'apparaît pas sur « naturopathe [votre ville] ».
                     </span>
                   )}
                 >
