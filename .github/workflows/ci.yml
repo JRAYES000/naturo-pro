@@ -135,6 +135,40 @@ jobs:
       - name: Champs trop longs (refusés, jamais une erreur 500)
         run: npm run test:bornes
 
+      # La production lance le fichier compilé, pas le code source : il doit démarrer sur une
+      # base déjà migrée, répondre, puis s'arrêter proprement comme Docker le demande.
+      - name: Build de production
+        env:
+          NODE_ENV: production
+        run: npm run build
+
+      - name: Le serveur compilé démarre et s'arrête
+        env:
+          NODE_ENV: production
+          PORT: "3001"
+        run: |
+          export SESSION_SECRET="$(openssl rand -hex 32)"
+          # Une ligne du jour dans la base des médicaments : pas de téléchargement au démarrage.
+          node -e 'require("mysql2/promise").createConnection({ host: "127.0.0.1", user: "root", database: "naturo_ci" }).then(async (c) => { await c.query("REPLACE INTO medications (cis, name, search, updated_at) VALUES (?, ?, ?, ?)", ["00000001", "Essai", "essai", Date.now()]); await c.end(); })'
+          node dist/index.cjs > /tmp/serveur-compile.log 2>&1 &
+          pid=$!
+          api=000
+          for i in $(seq 1 60); do
+            api=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3001/api/auth/me || true)
+            if [ "$api" = 401 ] || ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          accueil=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3001/ || true)
+          kill -TERM "$pid" 2>/dev/null || true
+          arret=0
+          wait "$pid" || arret=$?
+          echo "API $api, accueil $accueil, code d'arrêt $arret"
+          if [ "$api" != 401 ] || [ "$accueil" != 200 ] || [ "$arret" != 0 ]; then
+            echo "::error::le serveur compilé ne démarre pas, ne répond pas ou s'arrête mal"
+            cat /tmp/serveur-compile.log
+            exit 1
+          fi
+
       - name: Journal du serveur en cas d'échec
         if: failure()
         run: cat /tmp/serveur.log || true
