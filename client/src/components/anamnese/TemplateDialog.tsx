@@ -356,13 +356,13 @@ function ScoringEditor({ scoring, onChange, errorOf }: {
               const error = errorOf("band", i) ?? errorOf("bandLimit", i);
               return (
                 <li key={i}>
-                  <div className="flex items-center gap-2 text-sm">
+                  <div className="flex flex-wrap items-center gap-2 text-sm sm:flex-nowrap">
                     <span className="shrink-0 text-muted-foreground" aria-hidden="true">Jusqu'à</span>
                     <NumberField id={fieldId({ field: "bandLimit", index: i })} value={b.upTo} onValueChange={(upTo) => setBand(i, { upTo })}
                       className="w-16 shrink-0" maxLength={3} aria-label={`Palier ${i + 1}, score maximal`} aria-invalid={!!errorOf("bandLimit", i)} />
                     <Input id={fieldId({ field: "band", index: i })} value={b.label} maxLength={120} onChange={(e) => setBand(i, { label: e.target.value })}
-                      placeholder="Ex. : Vitalité moyenne" aria-label={`Palier ${i + 1}, nom`} aria-invalid={!!errorOf("band", i)} data-testid={`input-band-label-${i}`} />
-                    <Button type="button" variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive"
+                      className="order-last basis-full sm:order-none sm:basis-auto" placeholder="Ex. : Vitalité moyenne" aria-label={`Palier ${i + 1}, nom`} aria-invalid={!!errorOf("band", i)} data-testid={`input-band-label-${i}`} />
+                    <Button type="button" variant="ghost" size="icon" className="ml-auto text-muted-foreground hover:text-destructive sm:ml-0"
                       onClick={() => onChange({ ...scoring, bands: scoring.bands.filter((_, j) => j !== i) })}
                       disabled={scoring.bands.length <= 1} aria-label={`Retirer le palier ${i + 1}`}>
                       <Trash2 />

@@ -4,7 +4,7 @@
  * Un acompte payé en ligne a longtemps été enregistré « paid » avec son seul montant : il ne vaut
  * paiement complet que s'il couvre le prix de la séance.
  */
-import { formatPrice } from "./format";
+import { formatTarif } from "./format";
 
 export type AppointmentPayment = {
   kind: "free" | "unpaid" | "deposit" | "partial" | "paid";
@@ -29,14 +29,14 @@ export function appointmentPayment(appt: PaidAppointment, priceCents: number | n
 
   if (settled && deposit > 0 && received <= deposit && !(priceCents && deposit >= priceCents)) {
     const dueCents = priceCents ? priceCents - deposit : null;
-    return { kind: "deposit", paidCents: deposit, dueCents, label: `Acompte de ${formatPrice(deposit)} payé` };
+    return { kind: "deposit", paidCents: deposit, dueCents, label: `Acompte de ${formatTarif(deposit)} payé` };
   }
   if (appt.paymentStatus === "paid") {
     return { kind: "paid", paidCents: received || priceCents || 0, dueCents: 0, label: "Payé" };
   }
   if (appt.paymentStatus === "partial") {
     const dueCents = priceCents ? Math.max(0, priceCents - received) : null;
-    return { kind: "partial", paidCents: received, dueCents, label: received ? `${formatPrice(received)} déjà réglés` : "Payé en partie" };
+    return { kind: "partial", paidCents: received, dueCents, label: received ? `${formatTarif(received)} déjà réglés` : "Payé en partie" };
   }
   if (priceCents === 0) return { kind: "free", paidCents: 0, dueCents: 0, label: "Gratuit" };
   return { kind: "unpaid", paidCents: 0, dueCents: priceCents ?? null, label: "Non payé" };

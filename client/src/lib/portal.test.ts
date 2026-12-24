@@ -24,6 +24,7 @@ test("devis et avoir", () => {
 test("une panne n'est pas une session expirée", () => {
   assert.equal(portalFailure({ status: 401 }), "expired");
   assert.equal(portalFailure({ status: 410 }), "expired");
+  assert.equal(portalFailure({ status: 400 }), "expired", "lien coupé : un nouveau lien, pas « Réessayer »");
   assert.equal(portalFailure({ status: 404 }), "missing");
   assert.equal(portalFailure(new Error("réseau")), "failed");
   assert.equal(portalFailure({ status: 503 }), "failed");

@@ -22,8 +22,9 @@ export function TrialBanner({ locked = false }: { locked?: boolean }) {
   const isTrial = user.plan === "trial";
   const days = typeof user.daysUntilTrialEnds === "number" ? user.daysUntilTrialEnds : null;
   const left = `${days} jour${(days ?? 0) > 1 ? "s" : ""}`;
-  const subscribeButton = (label: string, variant: "default" | "outline") => (
-    <Button size="sm" variant={variant} className={variant === "outline" ? "bg-card" : undefined} onClick={subscribe} disabled={pending} data-testid="button-activate-trial">
+  // En contour : le bouton plein de la page reste le geste du jour.
+  const subscribeButton = (label: string) => (
+    <Button size="sm" variant="outline" className="bg-card" onClick={subscribe} disabled={pending} data-testid="button-activate-trial">
       {pending ? "Redirection…" : label}
     </Button>
   );
@@ -54,19 +55,19 @@ export function TrialBanner({ locked = false }: { locked?: boolean }) {
   // gratuit, décision 5) ; la bannière l'explique et mène à l'abonnement 19 €.
   } else if ((isTrial && days === 0) || user.plan === "free") {
     trialBanner = locked ? null : (
-      <Notice className="mb-4" tone="warning" testid="trial-banner-expired" action={subscribeButton(SUBSCRIBE_LABEL, "default")}>
+      <Notice className="mb-4" tone="warning" testid="trial-banner-expired" action={subscribeButton(SUBSCRIBE_LABEL)}>
         {isTrial ? "Votre essai est terminé. " : ""}Compte gratuit : agenda, réservation en ligne et une prestation.
       </Notice>
     );
   } else if (isTrial && days !== null && days <= 3) {
     trialBanner = (
-      <Notice className="mb-4" tone="warning" testid="trial-banner-warning" action={subscribeButton("M'abonner", "default")}>
+      <Notice className="mb-4" tone="warning" testid="trial-banner-warning" action={subscribeButton("M'abonner")}>
         Plus que {left} d'essai. Abonnez-vous pour garder toutes les fonctionnalités.
       </Notice>
     );
   } else if (isTrial && days !== null) {
     trialBanner = (
-      <Notice className="mb-4" icon={Sparkles} testid="trial-banner-info" action={subscribeButton("M'abonner", "outline")}>
+      <Notice className="mb-4" icon={Sparkles} testid="trial-banner-info" action={subscribeButton("M'abonner")}>
         Essai gratuit : encore {left}.
       </Notice>
     );

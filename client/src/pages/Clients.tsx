@@ -174,8 +174,8 @@ export default function Clients() {
 
         {total > 0 && (
           <div className="card-naturo mb-6 space-y-3 p-4 sm:p-6">
-            <div className="flex flex-col sm:flex-row gap-3">
-              <div className="relative flex-1">
+            <div className="flex flex-wrap gap-3">
+              <div className="relative w-full lg:w-auto lg:flex-1">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
                   ref={searchRef}
@@ -205,7 +205,7 @@ export default function Clients() {
                 )}
               </div>
               <Select value={sortBy} onValueChange={(v) => setSortBy(v as ClientSort)}>
-                <SelectTrigger className="w-full sm:w-56" aria-label="Trier" data-testid="select-sort-clients">
+                <SelectTrigger className="min-w-0 flex-1 lg:w-56 lg:flex-none" aria-label="Trier" data-testid="select-sort-clients">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -332,7 +332,7 @@ export default function Clients() {
                     <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary font-bold text-primary" aria-hidden="true">{initials(c)}</div>
                     <div className="min-w-0 flex-1">
                       {/* Le lien couvre toute la carte (after:inset-0) sans englober les boutons d'action. */}
-                      <Link href={`/app/clients/${c.id}`} className="line-clamp-2 font-bold [overflow-wrap:anywhere] hover:text-primary sm:line-clamp-1 after:absolute after:inset-0 after:content-['']">
+                      <Link href={`/app/clients/${c.id}`} className="line-clamp-2 font-bold [overflow-wrap:anywhere] hover:text-primary lg:line-clamp-1 after:absolute after:inset-0 after:content-['']">
                         {c.firstName} {c.lastName}
                       </Link>
                       {c.companyName && (

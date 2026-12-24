@@ -265,7 +265,8 @@
   }
 
   /* Tableau de données unifié (factures, admin…) */
-  .table-naturo { @apply w-full text-sm tabular-nums; }
+  /* relative : un texte sr-only d'en-tête reste dans le cadre qui défile, au lieu d'élargir la page. */
+  .table-naturo { @apply relative w-full text-sm tabular-nums; }
   .table-naturo thead th { @apply px-4 py-3 text-left font-bold text-xs uppercase tracking-wide text-muted-foreground bg-secondary/40 border-b border-border; }
   .table-naturo thead th.text-right { text-align: right; }
   .table-naturo tbody td { @apply px-4 py-3 border-b border-border; }

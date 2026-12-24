@@ -15,6 +15,7 @@ import { PractitionerHeader } from "@/components/PractitionerHeader";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatDateCabinet, formatDateHeureCabinet, formatPrice, fuseauDifferentDuCabinet, telHref } from "@/lib/format";
+import { dayKey } from "@shared/cabinet-period";
 import { clientDocumentStatus } from "@/lib/portal";
 import { STATUS_PILL } from "@/lib/status";
 import { PortalFailure, type PortalPractitioner } from "./PortalFailure";
@@ -144,7 +145,7 @@ export default function PortalHome() {
                   <Link href={`/espace/programme/${p.id}`} className={ROW_LINK} data-testid={`link-portal-programme-${p.id}`}>
                     <span className={NAME}>
                       {p.title}
-                      {p.startDate && <span className="block font-normal text-muted-foreground">Depuis le {formatDateCabinet(`${p.startDate}T12:00:00Z`)}</span>}
+                      {p.startDate && <span className="block font-normal text-muted-foreground">{p.startDate > dayKey(Date.now()) ? "À partir du" : "Depuis le"} {formatDateCabinet(`${p.startDate}T12:00:00Z`)}</span>}
                     </span>
                     <ArrowRight className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                   </Link>

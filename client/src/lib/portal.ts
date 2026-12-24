@@ -49,6 +49,7 @@ export type PortalFailure = "expired" | "missing" | "failed";
 /** Pourquoi une page de l'espace ne s'affiche pas : la suite à proposer n'est pas la même. */
 export function portalFailure(error: unknown): PortalFailure {
   const status = (error as { status?: number } | null)?.status;
-  if (status === 401 || status === 410) return "expired";
+  // 400 : lien coupé par la messagerie. La suite est la même, demander un nouveau lien.
+  if (status === 400 || status === 401 || status === 410) return "expired";
   return status === 404 ? "missing" : "failed";
 }

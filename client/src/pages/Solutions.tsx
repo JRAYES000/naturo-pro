@@ -539,10 +539,10 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
             <p className="mb-3 text-sm text-muted-foreground">Servent au filtre « Cliente concernée » et aux alertes des programmes.</p>
             <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
               {SAFETY_CRITERIA.map(({ key, label }) => (
-                <div key={key} className="flex items-center justify-between gap-3">
+                <div key={key} className="flex flex-col gap-1 min-[360px]:flex-row min-[360px]:items-center min-[360px]:justify-between min-[360px]:gap-3">
                   <Label htmlFor={`solution-profil-${key}`} className="font-normal">{label}</Label>
                   <Select value={d.safety[key] ?? "none"} onValueChange={(v) => setLevel(key, v)}>
-                    <SelectTrigger id={`solution-profil-${key}`} className="w-40 shrink-0" data-testid={`select-safety-${key}`}><SelectValue /></SelectTrigger>
+                    <SelectTrigger id={`solution-profil-${key}`} className="min-[360px]:w-40 min-[360px]:shrink-0" data-testid={`select-safety-${key}`}><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">Rien de signalé</SelectItem>
                       <SelectItem value="prudence">Prudence</SelectItem>

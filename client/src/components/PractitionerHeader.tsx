@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "wouter";
+import { PractitionerPhoto } from "@/components/PractitionerPhoto";
 import { cn } from "@/lib/utils";
 
 interface PractitionerHeaderProps {
@@ -19,13 +20,7 @@ interface PractitionerHeaderProps {
 export function PractitionerHeader({ name, photoUrl, href, action, className = "max-w-3xl", stickyOnPhone = true }: PractitionerHeaderProps) {
   const identity = (
     <>
-      {photoUrl ? (
-        <img src={photoUrl} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
-      ) : (
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-secondary font-bold text-primary" aria-hidden="true">
-          {name.trim().charAt(0).toUpperCase()}
-        </span>
-      )}
+      <PractitionerPhoto name={name} photoUrl={photoUrl} alt="" className="h-10 w-10 bg-secondary text-primary" />
       <span className="min-w-0 truncate font-bold text-heading">{name}</span>
     </>
   );
