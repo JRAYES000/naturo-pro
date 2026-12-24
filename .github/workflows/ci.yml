@@ -132,6 +132,9 @@ jobs:
       - name: Parcours fonctionnels (HTTP)
         run: npm run test:e2e
 
+      - name: Champs trop longs (refusés, jamais une erreur 500)
+        run: npm run test:bornes
+
       - name: Journal du serveur en cas d'échec
         if: failure()
         run: cat /tmp/serveur.log || true

@@ -201,6 +201,10 @@ async function dbUpdateReturning<T extends { id: number }>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   patch: any,
 ): Promise<T | undefined> {
+  // Aucun champ connu dans l'envoi : rien à écrire, et Drizzle refuse une mise à jour vide.
+  if (Object.values(patch).every((v) => v === undefined)) {
+    return (await db.select().from(table).where(eq(table.id, id)))[0] as T | undefined;
+  }
   if (DB_DRIVER !== "mysql") {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rows = await (db as any).update(table).set(patch).where(eq(table.id, id)).returning();

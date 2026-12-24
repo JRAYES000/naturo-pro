@@ -58,8 +58,13 @@ export function errorResponse(e: unknown): { status: number; message: string } {
   if (err.type === "entity.too.large") return { status: 413, message: "Fichier trop volumineux." };
   if (err.type === "entity.parse.failed") return { status: 400, message: "Requête illisible." };
   if (e instanceof URIError) return { status: 400, message: "Adresse invalide." };
-  if (isDatabaseError(err) && driverError(err).code === "ER_DATA_TOO_LONG") {
+  const refusal = isDatabaseError(err) ? driverError(err).code : undefined;
+  // Second code : le texte dépasse la colonne et la coupe tombe au milieu d'une lettre accentuée.
+  if (refusal === "ER_DATA_TOO_LONG" || refusal === "ER_TRUNCATED_WRONG_VALUE_FOR_FIELD") {
     return { status: 400, message: "Un des textes saisis est trop long. Raccourcissez-le, puis réessayez." };
+  }
+  if (refusal === "ER_WARN_DATA_OUT_OF_RANGE") {
+    return { status: 400, message: "Un des nombres saisis est trop grand. Corrigez-le, puis réessayez." };
   }
   const declared = Number(err.status ?? err.statusCode);
   const status = declared >= 400 && declared <= 599 ? declared : 500;

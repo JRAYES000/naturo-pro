@@ -43,6 +43,15 @@ test("un texte trop long pour la base se dit, sans citer la colonne", () => {
   assert.equal(status, 400);
   assert.match(message, /trop long/);
   assert.doesNotMatch(message, /city/);
+  // Ce que MariaDB répond quand la coupe tombe au milieu d'un « é » (relevé sur 11.8).
+  const accents = drizzleError({ code: "ER_TRUNCATED_WRONG_VALUE_FOR_FIELD", sqlMessage: "Incorrect string value: '\\xC3' for column `users`.`bio` at row 1" });
+  assert.equal(errorResponse(accents).status, 400);
+});
+
+test("un nombre trop grand pour la base se dit aussi", () => {
+  const { status, message } = errorResponse(drizzleError({ code: "ER_WARN_DATA_OUT_OF_RANGE", sqlMessage: "Out of range value for column 'price_cents' at row 1" }));
+  assert.equal(status, 400);
+  assert.match(message, /trop grand/);
 });
 
 test("une erreur métier garde son message, une erreur imprévue garde sa pile au journal", () => {
