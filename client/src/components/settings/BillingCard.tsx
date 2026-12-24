@@ -33,6 +33,7 @@ export function BillingCard({ form, toggle, fullAccess }: { form: DraftProps; to
   return (
     <SettingsCard icon={Receipt} title="Vos factures" description="Vos coordonnées professionnelles apparaîtront sur les factures émises.">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <h4 className="sm:col-span-2">Votre entreprise</h4>
         <Field
           label="Forme juridique"
           className="sm:col-span-2"
@@ -62,8 +63,11 @@ export function BillingCard({ form, toggle, fullAccess }: { form: DraftProps; to
         <DraftInput form={form} name="billingAddress" label="Adresse" autoComplete="street-address" className="sm:col-span-2" testid="input-billing-address" />
         <DraftInput form={form} name="billingPostalCode" label="Code postal" autoComplete="postal-code" testid="input-billing-postal" />
         <DraftInput form={form} name="billingCity" label="Ville" autoComplete="address-level2" testid="input-billing-city" />
-        <DraftInput form={form} name="billingCountry" label="Pays" autoComplete="country-name" testid="input-billing-country" />
-        <span className="hidden sm:block" />
+        <DraftInput form={form} name="billingCountry" label="Pays" autoComplete="country-name" className="sm:col-span-2" testid="input-billing-country" />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 border-t pt-5 sm:grid-cols-2">
+        <h4 className="sm:col-span-2">Coordonnées bancaires</h4>
         <DraftInput form={form} name="billingIban" label="IBAN" placeholder="FR76 …" testid="input-billing-iban" />
         <DraftInput form={form} name="billingBic" label="BIC" testid="input-billing-bic" />
       </div>
@@ -71,6 +75,7 @@ export function BillingCard({ form, toggle, fullAccess }: { form: DraftProps; to
       <LogoField value={draft.billingLogoBase64} onChange={(v) => edit({ billingLogoBase64: v })} />
 
       <div className="space-y-4 border-t pt-5">
+        <h4>TVA</h4>
         <Field
           label="Régime de TVA"
           error={form.errorOf("billingVatRegime")}
@@ -92,7 +97,7 @@ export function BillingCard({ form, toggle, fullAccess }: { form: DraftProps; to
           )}
           <DraftInput
             form={form} name="billingVatNumber" testid="input-billing-vat-number" placeholder={vat ? "FR12 345678901" : undefined}
-            label={vat ? "N° de TVA intracommunautaire" : "N° de TVA intracommunautaire (si vous en avez un)"}
+            label="N° de TVA intracommunautaire" optional={!vat}
             className={vat ? "" : "sm:col-span-2"}
           />
         </div>
@@ -110,6 +115,7 @@ export function BillingCard({ form, toggle, fullAccess }: { form: DraftProps; to
       </div>
 
       <div className="grid grid-cols-1 gap-4 border-t pt-5 sm:grid-cols-2">
+        <h4 className="sm:col-span-2">Mentions sur la facture</h4>
         {SOCIETES.includes(draft.billingLegalForm) && (
           <>
             <DraftInput form={form} name="billingRcs" label="Immatriculation (RCS ou RM)" placeholder="RCS Lyon 123 456 789" testid="input-billing-rcs" />
@@ -179,8 +185,8 @@ function LogoField({ value, onChange }: { value: string; onChange: (dataUrl: str
     reader.readAsDataURL(file);
   };
   return (
-    <div className="space-y-2">
-      <p className="text-sm font-semibold">Logo</p>
+    <div className="space-y-3 border-t pt-5">
+      <h4>Logo</h4>
       {value && <img src={value} alt="Votre logo" className="h-16 w-auto max-w-full rounded-sm border bg-white object-contain" />}
       <input
         ref={input} type="file" accept="image/png,image/jpeg" className="sr-only" tabIndex={-1} aria-label="Logo"
@@ -188,10 +194,10 @@ function LogoField({ value, onChange }: { value: string; onChange: (dataUrl: str
         data-testid="input-billing-logo"
       />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => input.current?.click()} data-testid="button-import-logo">
+        <Button type="button" variant="outline" onClick={() => input.current?.click()} data-testid="button-import-logo">
           <ImagePlus /> {value ? "Changer de logo" : "Importer un logo"}
         </Button>
-        {value && <Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={() => onChange("")} data-testid="button-remove-logo">Retirer</Button>}
+        {value && <Button type="button" variant="ghost" className="text-destructive" onClick={() => onChange("")} data-testid="button-remove-logo">Retirer</Button>}
       </div>
       <p className="text-xs text-muted-foreground">PNG ou JPG, 200 Ko au maximum.</p>
     </div>

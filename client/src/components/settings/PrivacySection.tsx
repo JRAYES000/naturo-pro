@@ -37,7 +37,7 @@ export function PrivacySection({ isProtected, subscribed }: { isProtected: boole
     >
       <div className="space-y-3 border-t pt-5">
         <div>
-          <h4 className="font-semibold">Télécharger mes données</h4>
+          <h4>Télécharger mes données</h4>
           <p className="max-w-[75ch] text-sm text-muted-foreground">
             Un seul fichier au format JSON : profil, prestations, clientes et leurs documents, rendez-vous, notes,
             questionnaires, programmes, factures et messages. Vos clés et mots de passe n'y sont pas.
@@ -50,7 +50,7 @@ export function PrivacySection({ isProtected, subscribed }: { isProtected: boole
 
       <div className="space-y-3 border-t pt-5">
         <div>
-          <h4 className="font-semibold">Supprimer mon compte</h4>
+          <h4>Supprimer mon compte</h4>
           <p className="max-w-[75ch] text-sm text-muted-foreground">
             Cette action est <strong>irréversible</strong> : clientes, rendez-vous, notes et factures sont effacés.
             Téléchargez vos données avant si vous devez les garder.

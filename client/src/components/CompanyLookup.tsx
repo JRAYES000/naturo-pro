@@ -62,7 +62,6 @@ export function CompanyLookup({
       <Button
         type="button"
         variant="outline"
-        size="sm"
         className="shrink-0"
         onClick={() => {
           setQ(initialQuery);

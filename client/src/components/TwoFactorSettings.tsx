@@ -15,6 +15,8 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useCopy } from "@/hooks/use-copy";
 import { Field } from "@/components/Field";
+import { PasswordInput } from "@/components/PasswordInput";
+import type { ApiError } from "@/lib/api-error";
 import { LoadError } from "@/components/LoadError";
 import { formatDateCabinet } from "@/lib/format";
 
@@ -43,13 +45,13 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
         {codes.map((c) => <li key={c}>{c}</li>)}
       </ul>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => copy(text, "Codes copiés")}>
+        <Button variant="outline" onClick={() => copy(text, "Codes copiés")}>
           <Copy /> Copier
         </Button>
-        <Button variant="outline" size="sm" onClick={() => triggerDownload("naturo-pro-codes-de-secours.txt", text, "text/plain;charset=utf-8")}>
+        <Button variant="outline" onClick={() => triggerDownload("naturo-pro-codes-de-secours.txt", text, "text/plain;charset=utf-8")}>
           <Download /> Télécharger
         </Button>
-        <Button size="sm" onClick={onDone} data-testid="button-backup-codes-done">J'ai noté mes codes</Button>
+        <Button onClick={onDone} data-testid="button-backup-codes-done">J'ai noté mes codes</Button>
       </div>
     </div>
   );
@@ -69,35 +71,39 @@ export function TwoFactorSettings() {
     queryClient.invalidateQueries({ queryKey: ["/api/auth/2fa"] });
     queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
   };
-  const fail = (e: any) => toast({ title: "Demande refusée", description: e.message, variant: "destructive" });
-  const reset = () => { setMode("idle"); setFactor(""); setPassword(""); };
+  const reset = () => {
+    setMode("idle"); setFactor(""); setPassword("");
+    setupMut.reset(); regenMut.reset(); disableMut.reset();
+  };
 
-  const setupMut = useMutation({
+  const setupMut = useMutation<{ secret: string; otpauthUri: string }, ApiError>({
     mutationFn: async () => (await apiRequest("POST", "/api/auth/2fa/setup", { password })).json(),
     onSuccess: (d) => { reset(); setSetup(d); setCode(""); },
-    onError: fail,
   });
-  const enableMut = useMutation({
+  const enableMut = useMutation<{ backupCodes: string[] }, ApiError>({
     mutationFn: async () => (await apiRequest("POST", "/api/auth/2fa/enable", { code })).json(),
     onSuccess: (d) => {
       setSetup(null); setCode(""); setBackupCodes(d.backupCodes); refresh();
       toast({ title: "Double authentification activée", variant: "success" });
     },
-    onError: (e: any) => { setCode(""); fail(e); },
+    onError: () => setCode(""),
   });
-  const regenMut = useMutation({
+  const regenMut = useMutation<{ backupCodes: string[] }, ApiError>({
     mutationFn: async () => (await apiRequest("POST", "/api/auth/2fa/backup-codes", { code: factor })).json(),
     onSuccess: (d) => { reset(); setBackupCodes(d.backupCodes); refresh(); },
-    onError: fail,
   });
-  const disableMut = useMutation({
+  const disableMut = useMutation<unknown, ApiError>({
     mutationFn: async () => (await apiRequest("POST", "/api/auth/2fa/disable", { password, code: factor })).json(),
     onSuccess: () => {
       reset(); refresh();
       toast({ title: "Double authentification désactivée", variant: "success" });
     },
-    onError: fail,
   });
+
+  // Le serveur nomme le mot de passe ; tout le reste concerne le code.
+  const refusal = mode === "disable" ? disableMut.error : regenMut.error;
+  const wrongPassword = refusal?.body?.field === "password";
+  const confirming = disableMut.isPending || regenMut.isPending;
 
   if (loadError) return <LoadError what="la double authentification" error={loadError} onRetry={refetch} />;
   return (
@@ -119,32 +125,32 @@ export function TwoFactorSettings() {
           </p>
           {mode === "idle" ? (
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" onClick={() => setMode("regenerate")} data-testid="button-2fa-regenerate">
+              <Button variant="outline" onClick={() => setMode("regenerate")} data-testid="button-2fa-regenerate">
                 <KeyRound /> Nouveaux codes de secours
               </Button>
-              <Button variant="outline" size="sm" className="text-destructive border-destructive/30 hover:bg-destructive/10" onClick={() => setMode("disable")} data-testid="button-2fa-disable">
+              <Button variant="outline" className="text-destructive border-destructive/30 hover:bg-destructive/10" onClick={() => setMode("disable")} data-testid="button-2fa-disable">
                 <ShieldOff /> Désactiver
               </Button>
             </div>
           ) : (
             <div className="max-w-md space-y-3 border-t pt-4">
               {mode === "disable" && (
-                <Field label="Mot de passe">
-                  <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="input-2fa-password" />
+                <Field label="Mot de passe" error={wrongPassword && refusal?.message}>
+                  <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="input-2fa-password" />
                 </Field>
               )}
-              <Field label="Code de l'application (ou code de secours)">
+              <Field label="Code de l'application (ou code de secours)" error={!wrongPassword && refusal?.message}>
                 <Input value={factor} onChange={(e) => setFactor(e.target.value)} autoComplete="one-time-code" placeholder="123456" className="max-w-48" data-testid="input-2fa-factor" />
               </Field>
-              <div className="flex gap-2">
-                <Button size="sm"
+              <div className="flex flex-wrap gap-2">
+                <Button
                   variant={mode === "disable" ? "destructive" : "default"}
-                  disabled={factor.trim().length < 6 || (mode === "disable" && !password) || disableMut.isPending || regenMut.isPending}
+                  disabled={factor.trim().length < 6 || (mode === "disable" && !password) || confirming}
                   onClick={() => (mode === "disable" ? disableMut.mutate() : regenMut.mutate())}
                   data-testid="button-2fa-confirm">
-                  {mode === "disable" ? "Désactiver" : "Générer de nouveaux codes"}
+                  {confirming ? "Un instant…" : mode === "disable" ? "Désactiver" : "Générer de nouveaux codes"}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={reset}>Annuler</Button>
+                <Button variant="ghost" onClick={reset}>Annuler</Button>
               </div>
             </div>
           )}
@@ -164,11 +170,12 @@ export function TwoFactorSettings() {
                 <p className="font-mono text-sm break-all select-all" data-testid="text-2fa-secret">{setup.secret}</p>
               </div>
               <CodeInput value={code} onChange={setCode} testid="input-2fa-setup-code" />
-              <div className="flex gap-2">
-                <Button size="sm" disabled={code.length !== 6 || enableMut.isPending} onClick={() => enableMut.mutate()} data-testid="button-2fa-enable">
-                  Activer
+              {enableMut.error && <p role="alert" className="text-sm text-destructive">{enableMut.error.message}</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={code.length !== 6 || enableMut.isPending} onClick={() => enableMut.mutate()} data-testid="button-2fa-enable">
+                  {enableMut.isPending ? "Un instant…" : "Activer"}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setSetup(null)}>Annuler</Button>
+                <Button variant="ghost" onClick={() => { setSetup(null); enableMut.reset(); }}>Annuler</Button>
               </div>
             </div>
           </div>
@@ -181,16 +188,16 @@ export function TwoFactorSettings() {
           </p>
           {mode === "setup" ? (
             <form className="max-w-md space-y-3 border-t pt-4" onSubmit={(e) => { e.preventDefault(); setupMut.mutate(); }}>
-              <Field label="Votre mot de passe" help="Demandé pour que vous seule puissiez changer cette protection.">
-                <Input type="password" autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} data-testid="input-2fa-setup-password" />
+              <Field label="Votre mot de passe" help="Demandé pour que vous seule puissiez changer cette protection." error={setupMut.error?.message}>
+                <PasswordInput autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} data-testid="input-2fa-setup-password" />
               </Field>
-              <div className="flex gap-2">
-                <Button type="submit" size="sm" disabled={!password || setupMut.isPending} data-testid="button-2fa-setup-confirm">Continuer</Button>
-                <Button type="button" size="sm" variant="ghost" onClick={reset}>Annuler</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={!password || setupMut.isPending} data-testid="button-2fa-setup-confirm">{setupMut.isPending ? "Un instant…" : "Continuer"}</Button>
+                <Button type="button" variant="ghost" onClick={reset}>Annuler</Button>
               </div>
             </form>
           ) : (
-            <Button variant="outline" size="sm" onClick={() => setMode("setup")} disabled={!state} data-testid="button-2fa-setup">
+            <Button variant="outline" onClick={() => setMode("setup")} disabled={!state} data-testid="button-2fa-setup">
               <ShieldCheck /> Activer la double authentification
             </Button>
           )}

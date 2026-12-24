@@ -7,7 +7,8 @@ import {
   DialogTrigger,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { ExternalLink, CheckCircle2, KeyRound, Mail, Globe, AlertTriangle } from "lucide-react";
+import { ExternalLink } from "lucide-react";
+import { Notice } from "@/components/Notice";
 
 /**
  * Pop-up tutoriel Resend pour les praticiennes peu à l'aise avec l'informatique.
@@ -21,7 +22,7 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>
-            Comment créer votre compte Resend (5 minutes)
+            Obtenir votre clé Resend
           </DialogTitle>
           <DialogDescription>
             Resend est le service qui envoie les e-mails de rappel à vos clientes.
@@ -34,7 +35,6 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
           {/* Étape 1 */}
           <Step
             num={1}
-            icon={<Globe className="h-5 w-5" />}
             title="Créez votre compte Resend"
           >
             <p>
@@ -58,7 +58,6 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
           {/* Étape 2 */}
           <Step
             num={2}
-            icon={<Mail className="h-5 w-5" />}
             title="Ajoutez votre domaine d'envoi"
           >
             <p>
@@ -76,7 +75,6 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
           {/* Étape 3 */}
           <Step
             num={3}
-            icon={<CheckCircle2 className="h-5 w-5" />}
             title="Vérifiez votre domaine (DNS)"
           >
             <p>
@@ -99,7 +97,6 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
           {/* Étape 4 */}
           <Step
             num={4}
-            icon={<KeyRound className="h-5 w-5" />}
             title="Créez votre clé API"
           >
             <p>
@@ -125,25 +122,21 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
               Cliquez sur <strong>Add</strong>. Resend affiche une clé qui commence par{" "}
               <code className="bg-secondary px-1 rounded-sm text-xs">re_...</code>.
             </p>
-            <div
-              className="rounded-md bg-amber-100 p-3 text-xs text-amber-900 dark:bg-amber-500/15 dark:text-amber-200"
-            >
-              <AlertTriangle className="inline-block h-4 w-4 align-[-3px] mr-1.5" aria-hidden="true" /><strong>Important</strong> : copiez cette clé immédiatement et collez-la
-              dans Naturo Pro. Resend ne vous la remontrera jamais. Si vous la perdez,
-              il faudra en créer une nouvelle.
-            </div>
+            <Notice tone="warning">
+              Copiez cette clé immédiatement et collez-la dans Naturo Pro. Resend ne vous la remontrera
+              jamais. Si vous la perdez, il faudra en créer une nouvelle.
+            </Notice>
           </Step>
 
           {/* Étape 5 */}
           <Step
             num={5}
-            icon={<CheckCircle2 className="h-5 w-5" />}
             title="Collez la clé dans Naturo Pro"
           >
             <p>
-              Revenez sur cette page (Paramètres, partie Rappels) et collez la clé dans le
-              champ <strong>Clé API Resend</strong>. Renseignez aussi votre e-mail
-              expéditeur (ex.&nbsp;:{" "}
+              Revenez sur cette page (Paramètres, section E-mails et rappels) et collez la clé dans le
+              champ <strong>Clé Resend</strong>. Renseignez aussi votre adresse
+              d'expéditeur (ex.&nbsp;:{" "}
               <code className="bg-secondary px-1 rounded-sm text-xs">noreply@moncabinet.fr</code>),
               activez les interrupteurs, et cliquez sur <strong>Enregistrer</strong>. C'est tout&nbsp;!
             </p>
@@ -154,18 +147,11 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
           </Step>
 
           {/* Bloc aide */}
-          <div
-            className="rounded-md bg-secondary p-4 text-sm"
-          >
-            <p className="font-semibold mb-1 text-heading">
-              Besoin d'aide ?
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Si vous bloquez à une étape, écrivez au support de Resend (en anglais)
-              à <strong>support@resend.com</strong>. Vous pouvez aussi demander à votre
-              hébergeur web de configurer les DNS pour vous.
-            </p>
-          </div>
+          <Notice title="Besoin d'aide ?">
+            Si vous bloquez à une étape, écrivez au support de Resend (en anglais)
+            à <strong>support@resend.com</strong>. Vous pouvez aussi demander à votre
+            hébergeur web de configurer les DNS pour vous.
+          </Notice>
         </div>
       </DialogContent>
     </Dialog>
@@ -174,12 +160,10 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
 
 function Step({
   num,
-  icon,
   title,
   children,
 }: {
   num: number;
-  icon: ReactNode;
   title: string;
   children: ReactNode;
 }) {
@@ -191,12 +175,7 @@ function Step({
         {num}
       </div>
       <div className="flex-1 space-y-2">
-        <div className="flex items-center gap-2">
-          <span className="text-heading">{icon}</span>
-          <h3 className="font-semibold text-heading">
-            {title}
-          </h3>
-        </div>
+        <h3 className="pt-1.5 text-base">{title}</h3>
         <div className="space-y-2 text-sm leading-relaxed">{children}</div>
       </div>
     </div>
