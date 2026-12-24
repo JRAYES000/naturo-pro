@@ -345,7 +345,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
       storage.listClients(user.id),
       storage.listAllAppointments(user.id),
       storage.listNotesForUser(user.id),
-      storage.listInvoices(user.id),
+      storage.listInvoicesFull(user.id),
       storage.listUserFollowups(user.id),
       storage.listBroadcasts(user.id, 10_000),
     ]);

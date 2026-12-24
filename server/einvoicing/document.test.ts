@@ -113,6 +113,18 @@ test("avoir : type 381, montants positifs, référence à la facture d'origine",
   assert.match(facturxXmlFor(d), /<ram:InvoiceReferencedDocument><ram:IssuerAssignedID>FACT-2026-0007/);
 });
 
+test("acompte : payé et reste à payer ; facture réglée à l'émission : cadre S2, rien à payer", () => {
+  const partial = documentToFacturx(buildInvoiceDocument(invoice({ prepaidCents: 2000 }), items, snapshot));
+  assert.deepEqual([partial.prepaidCents, partial.duePayableCents, partial.billingFramework], [2000, 5000, "S1"]);
+  const paidAt = Date.UTC(2026, 9, 15, 11);
+  const settled = documentToFacturx(buildInvoiceDocument(invoice({ status: "paid", paidAt }), items, snapshot));
+  assert.deepEqual([settled.prepaidCents, settled.duePayableCents, settled.billingFramework], [7000, 0, "S2"]);
+  assert.equal(settled.dueDate?.getTime(), paidAt);
+  // Réglée après l'émission : le fichier de la facture ne change pas.
+  const later = documentToFacturx(buildInvoiceDocument(invoice({ status: "paid", paidAt: Date.UTC(2026, 10, 2) }), items, snapshot));
+  assert.deepEqual([later.prepaidCents, later.duePayableCents, later.billingFramework], [0, 7000, "S1"]);
+});
+
 test("conformité : manques signalés au bon niveau", () => {
   const bare: PractitionerSnapshot = { name: "X", vatEnabled: true, vatRate: 1900 };
   const d = buildInvoiceDocument(invoice({ clientType: "entreprise", clientCompanyName: "SAS", clientAddress: null }), items, bare);

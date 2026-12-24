@@ -7,7 +7,8 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { storage } from "../storage";
 import {
-  renderPublicDocumentPage, quoteState, quoteIsExpired, invoicePayable, publiclyVisible, renderUnsubscribePage,
+  renderPublicDocumentPage, quoteState, quoteIsExpired, quoteVersion, invoicePayable, publiclyVisible, renderUnsubscribePage,
+  pageNotice, practitionerDocumentUrl,
 } from "../public-documents";
 import { reglerFactureDepuisSession, isInvoiceSession } from "./helpers/stripe-invoice";
 import { expireQuotes } from "./cron";
@@ -58,6 +59,42 @@ test("page publique — devis accepté, expiré, facture payable ou non", () => 
   assert.match(sansStripe, /n'est pas proposé/);
   const payee = renderPublicDocumentPage({ doc: { ...facture, status: "paid", paidAt: Date.UTC(2026, 9, 5, 10) }, items, token: "d".repeat(32), practitionerName: "Marie", onlinePayment: true });
   assert.match(payee, /Facture réglée le 05\/10\/2026/);
+});
+
+test("page publique — comment régler : IBAN à copier, référence, échéance, acompte et avoir déduits", () => {
+  const facture = { ...base, docType: "invoice", number: "FACT-2026-0002", status: "sent", prepaidCents: 2000, dueDate: zonedTimeToUtc(2026, 10, 31, 12, 0) };
+  const page = (over: object = {}, now = zonedTimeToUtc(2026, 10, 31, 20, 0)) => renderPublicDocumentPage({
+    doc: facture, items, token: "f".repeat(32), practitionerName: "Marie", onlinePayment: false,
+    iban: "FR76 3000 6000 0112", practitionerEmail: "marie@exemple.fr", creditedCents: 1000, now, ...over,
+  });
+  assert.match(page(), /data-copy="FR76300060000112"/);
+  assert.match(page(), /mailto:marie@exemple\.fr\?subject=Facture%20FACT-2026-0002/);
+  assert.match(page(), /Reste à régler<\/span><span>90,00 €/);
+  assert.match(page(), /À régler avant le 31 octobre 2026/);
+  assert.match(page({}, zonedTimeToUtc(2026, 11, 1, 8, 0)), /En retard depuis le 31 octobre 2026/);
+  assert.match(page({ onlinePayment: true }), /Payer 90,00 € par carte/);
+  assert.match(page({ creditedCents: 10000 }), /soldée par un avoir/);
+  assert.doesNotMatch(page({ creditedCents: 10000 }), /IBAN/);
+});
+
+test("page publique — l'adresse ne dicte ni un succès, ni un texte", () => {
+  assert.equal(pageNotice("<b>Virez ici</b>"), null);
+  assert.equal(pageNotice("paid"), "paid");
+  const doc = { ...base, docType: "invoice", number: "FACT-2026-0003", status: "sent" };
+  const unpaid = renderPublicDocumentPage({ doc, items, token: "a".repeat(32), practitionerName: "Marie", onlinePayment: true, notice: "paid" });
+  assert.match(unpaid, /pas encore pu être vérifié/);
+});
+
+test("devis : l'accord porte sur la version affichée", () => {
+  const doc = { ...base, docType: "devis", status: "sent", updatedAt: 42 };
+  assert.equal(quoteVersion(doc), "12000-42");
+  assert.match(renderPublicDocumentPage({ doc, items, token: "a".repeat(32), practitionerName: "Marie", onlinePayment: false }), /name="version" value="12000-42"/);
+});
+
+test("lien de la praticienne : le document public quand ses factures sont fermées", () => {
+  const inv = { id: 7, publicToken: "a".repeat(32) };
+  assert.match(practitionerDocumentUrl({ plan: "active" } as any, inv, "https://app"), /#\/app\/invoices\/7$/);
+  assert.match(practitionerDocumentUrl({ plan: "free" } as any, inv, "https://app"), /\/api\/public\/doc\/a{32}$/);
 });
 
 test("états d'un devis et documents visibles", () => {
@@ -154,6 +191,17 @@ test("règlement en ligne — facture payée une seule fois, journal de suivi", 
   assert.equal(await reglerFactureDepuisSession(user, { ...session, id: `${session.id}_c`, payment_status: "unpaid" }), "invalide");
   const suivi = await storage.listClientFollowups(client.id);
   assert.ok(suivi.some((f) => f.content.includes(`Facture ${inv.number} réglée en ligne`)));
+});
+
+test("règlement en ligne — enregistrement coupé en route : repris ; règlement annulé à la main : pas rejoué", async () => {
+  const inv = await facture();
+  const session = { id: `cs_reprise_${inv.id}_${Date.now()}`, payment_status: "paid", amount_total: 12000, metadata: { kind: "invoice", invoiceId: String(inv.id) } };
+  await storage.markStripeSessionProcessed(user.id, session.id, null);
+  assert.equal(await reglerFactureDepuisSession(user, session), "reglee");
+  assert.equal((await storage.getInvoice(inv.id))?.status, "paid");
+  await storage.updateInvoice(inv.id, { status: "issued", paidAt: null } as any);
+  assert.equal(await reglerFactureDepuisSession(user, session), "deja_traitee");
+  assert.equal((await storage.getInvoice(inv.id))?.status, "issued");
 });
 
 test("expiration des devis envoyés, pas des devis acceptés", async () => {

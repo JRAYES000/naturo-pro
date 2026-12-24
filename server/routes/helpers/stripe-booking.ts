@@ -78,6 +78,7 @@ export async function creerRdvDepuisSessionPayee(
   }
 
   const depositCents = Number(m.depositCents) || Number(session.amount_total) || 0;
+  // Rien n'est encore enregistré si la création échoue : on rend la session au rattrapage.
   let appt = await storage.createAppointment({
     userId: user.id, clientId: null, categoryId,
     startAt, endAt, status: "confirmed",
@@ -87,7 +88,10 @@ export async function creerRdvDepuisSessionPayee(
     location: cat.location, googleEventId: null, reminderSent: false,
     paymentStatus: "paid", paymentAmountCents: depositCents,
     stripeSessionId: sessionId, depositAmountCents: depositCents,
-  } as any);
+  } as any).catch(async (e) => {
+    await storage.unmarkStripeSession(sessionId).catch(() => undefined);
+    throw e;
+  });
 
   const eventId = await syncApptToGoogle("create", user.id, appt);
   if (eventId) {

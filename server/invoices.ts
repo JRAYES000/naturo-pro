@@ -9,6 +9,8 @@ import {
   type PractitionerSnapshot, type VatRegime,
 } from "./einvoicing/document";
 import { renderInvoicePdf } from "./einvoicing/pdf";
+import { emailShell } from "./email-templates/defaults";
+import { escapeHtml } from "./html-shell";
 
 export type { PractitionerSnapshot } from "./einvoicing/document";
 
@@ -175,6 +177,7 @@ export function paymentMethodLabel(m: string | null | undefined): string {
 export function invoiceStatusLabel(s: string | null | undefined): string {
   switch (s) {
     case "draft": return "Brouillon";
+    case "issued": return "Émise";
     case "sent": return "Envoyée";
     case "paid": return "Payée";
     case "cancelled": return "Annulée";
@@ -212,14 +215,18 @@ export function generateFacturxXml(
   return facturxXmlFor(buildInvoiceDocument(invoice, items, snapshot, credited));
 }
 
-/** Génère le HTML d'un email d'envoi de facture. */
+/** E-mail qui accompagne un devis, une facture ou un avoir. */
 export function renderInvoiceEmail(opts: {
   invoiceNumber: string;
   totalCents: number;
+  /** Déjà reçu (acompte, avoirs) : affiché avec le reste à régler. */
+  paidCents?: number;
+  /** Facture déjà réglée : l'e-mail le dit au lieu d'annoncer un montant à payer. */
+  settled?: boolean;
+  dueDate?: number | null;
   practitionerName: string;
   clientFirstName?: string | null;
   notes?: string | null;
-  fromEmail?: string | null;
   isDevis?: boolean;
   isAvoir?: boolean;
   /** Lot 2b — lien public : accepter le devis ou régler la facture en ligne. */
@@ -229,49 +236,35 @@ export function renderInvoiceEmail(opts: {
   const docLabel = opts.isDevis ? "Devis" : opts.isAvoir ? "Avoir" : "Facture";
   const article = opts.isDevis ? "le devis" : opts.isAvoir ? "l'avoir" : "la facture";
   const subject = `${docLabel} ${opts.invoiceNumber} — ${opts.practitionerName}`;
-  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(subject)}</title>
-<style>
-  body { margin:0; padding:0; background:#f7faf9; font-family: -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif; color:#1a1a1a; }
-  .wrap { max-width:560px; margin:0 auto; padding:24px 16px; }
-  .card { background:#fff; border-radius:12px; padding:32px 28px; box-shadow:0 1px 3px rgba(0,0,0,0.05); }
-  h1 { color:#1b4332; font-size:20px; margin:0 0 16px; }
-  p { font-size:15px; line-height:1.55; margin:0 0 12px; }
-  .info { background:#f7faf9; border-left:3px solid #1b4332; padding:14px 16px; border-radius:6px; margin:16px 0; font-size:14px; }
-  .footer { font-size:12px; color:#6b7a76; text-align:center; margin-top:24px; }
-  .btn { display:inline-block; background:#186749; color:#fff !important; text-decoration:none; font-weight:700; padding:12px 20px; border-radius:10px; }
-</style></head><body>
-<div class="wrap"><div class="card">
-  <h1>Bonjour ${escapeHtml(opts.clientFirstName || "")},</h1>
-  <p>Veuillez trouver ci-joint ${article} <strong>${escapeHtml(opts.invoiceNumber)}</strong>.</p>
-  <div class="info">
-    <p><strong>Montant total :</strong> ${formatPriceCents(Math.abs(opts.totalCents))}</p>
-  </div>
-  ${opts.actionUrl ? `<p style="margin:20px 0"><a class="btn" href="${escapeHtml(opts.actionUrl)}">${escapeHtml(opts.actionLabel || "Voir le document")}</a></p>` : ""}
-  ${opts.notes ? `<p>${escapeHtml(opts.notes)}</p>` : ""}
-  <p>Bien cordialement,<br>${escapeHtml(opts.practitionerName)}</p>
-</div>
-<div class="footer">Email automatique — Naturo Pro</div>
-</div></body></html>`;
+  const paidCents = opts.paidCents || 0;
+  const amounts: Array<[string, string]> = [["Montant total", formatPriceCents(Math.abs(opts.totalCents))]];
+  if (!opts.isDevis && !opts.isAvoir) {
+    if (opts.settled) amounts.push(["Reste à régler", "rien, cette facture est réglée"]);
+    else {
+      if (paidCents) {
+        amounts.push(["Déjà réglé", formatPriceCents(paidCents)], ["Reste à régler", formatPriceCents(Math.max(0, opts.totalCents - paidCents))]);
+      }
+      if (opts.dueDate) amounts.push(["À régler avant le", formatDateFR(opts.dueDate)]);
+    }
+  }
+  const hello = `Bonjour${opts.clientFirstName ? ` ${opts.clientFirstName}` : ""},`;
+  const action = opts.actionUrl ? { url: opts.actionUrl, label: opts.actionLabel || "Voir le document" } : null;
+  const html = emailShell(escapeHtml(subject), `<h1>${escapeHtml(hello)}</h1>
+<p>Vous trouverez ci-joint ${article} <strong>${escapeHtml(opts.invoiceNumber)}</strong>.</p>
+<p>${amounts.map(([k, v]) => `${k} : <strong>${v}</strong>`).join("<br>")}</p>
+${action ? `<div class="btn-row"><a class="btn btn-primary" href="${escapeHtml(action.url)}">${escapeHtml(action.label)}</a></div>` : ""}
+${opts.notes ? `<p>${escapeHtml(opts.notes).replace(/\n/g, "<br>")}</p>` : ""}
+<p>Bien cordialement,<br>${escapeHtml(opts.practitionerName)}</p>`);
   const text = [
-    `Bonjour ${opts.clientFirstName || ""},`,
-    ``,
-    `Veuillez trouver ci-joint ${article} ${opts.invoiceNumber}.`,
-    `Montant total : ${formatPriceCents(Math.abs(opts.totalCents))}`,
-    opts.actionUrl ? `\n${opts.actionLabel || "Voir le document"} : ${opts.actionUrl}` : "",
-    opts.notes ? `\n${opts.notes}` : "",
-    ``,
-    `Bien cordialement,`,
+    hello,
+    "",
+    `Vous trouverez ci-joint ${article} ${opts.invoiceNumber}.`,
+    ...amounts.map(([k, v]) => `${k} : ${v}`),
+    ...(action ? ["", `${action.label} : ${action.url}`] : []),
+    ...(opts.notes ? ["", opts.notes] : []),
+    "",
+    "Bien cordialement,",
     opts.practitionerName,
-  ].filter(Boolean).join("\n");
+  ].join("\n");
   return { subject, html, text };
-}
-
-function escapeHtml(s: string | null | undefined): string {
-  if (!s) return "";
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }

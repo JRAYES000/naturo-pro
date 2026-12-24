@@ -157,6 +157,8 @@ export const invoices = mysqlTable("invoices", {
   totalCents: int("total_cents").notNull().default(0), // TTC
   vatRate: int("vat_rate").notNull().default(0), // *100, ex 2000 = 20%
   vatEnabled: boolean("vat_enabled").notNull().default(false),
+  // Déjà reçu avant la facture (acompte du rendez-vous), à déduire du total à régler.
+  prepaidCents: int("prepaid_cents"),
   // Paiement
   paymentMethod: varchar("payment_method", { length: 20 }), // cash | check | transfer | card
   paidAt: bigint("paid_at", { mode: "number" }),
@@ -200,7 +202,7 @@ export const invoices = mysqlTable("invoices", {
   // Unicité du numéro de facture par praticien : la numérotation séquentielle
   // sans doublon est une obligation légale (art. 242 nonies A du CGI). C'est cette
   // contrainte — et non le compteur — qui garantit l'unicité en cas de création
-  // concurrente ; storage.createInvoiceNumbered retente sur rejet.
+  // concurrente ; storage.issueInvoice retente sur rejet.
   idx_invoices_user: index("idx_invoices_user").on(t.userId),
   idx_invoices_status: index("idx_invoices_status").on(t.status),
   idx_invoices_issue_date: index("idx_invoices_issue_date").on(t.issueDate),

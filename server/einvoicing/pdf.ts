@@ -135,9 +135,14 @@ export function renderInvoicePdf(d: InvoiceDocument, opts: RenderOptions = {}): 
       }
       doc.fillColor("#ffffff").font("B").fontSize(26).text(title, left, 22, { width, align: "right" });
       doc.font("R").fontSize(11).text(d.draft ? "Brouillon — sans valeur" : `N° ${d.number}`, left, 60, { width, align: "right" });
+      if (d.cancelled) {
+        doc.rect(0, 90, doc.page.width, 22).fill("#fdeceb");
+        doc.fillColor("#b42318").font("B").fontSize(10.5)
+          .text(d.kind === "invoice" ? "ANNULÉE : cette facture ne doit pas être réglée" : "ANNULÉ", left, 96, { width, align: "center" });
+      }
 
       // ── Émettrice / client
-      let y = 110;
+      let y = d.cancelled ? 126 : 110;
       const colW = width / 2 - 12;
       const rightX = left + width / 2 + 12;
       const block = (x: number, heading: string, rows: Array<[string, boolean?]>) => {
@@ -248,6 +253,10 @@ export function renderInvoicePdf(d: InvoiceDocument, opts: RenderOptions = {}): 
       } else {
         row(d.kind === "credit_note" ? "Total de l'avoir" : "Total", euroText(d.totalCents), true);
       }
+      if (d.prepaidCents > 0 && !d.paid?.atIssue) {
+        row("Déjà réglé", euroText(-d.prepaidCents));
+        row("Reste à régler", euroText(d.totalCents - d.prepaidCents), true);
+      }
 
       // ── Règlement et notes
       y += 6;
@@ -272,8 +281,11 @@ export function renderInvoicePdf(d: InvoiceDocument, opts: RenderOptions = {}): 
       if (!pro && s.mediatorName && d.kind !== "credit_note") {
         legal.push(`Médiateur de la consommation : ${s.mediatorName}${s.mediatorUrl ? ` (${s.mediatorUrl})` : ""}.`);
       }
-      if (d.legalMention) legal.push(d.legalMention);
-      else if (!withVat) legal.push(`${FRANCHISE_MENTION}.`);
+      // Obligatoire en franchise : un texte personnel s'y ajoute, il ne la remplace pas.
+      const is293B = (s: string) => /293\s*-?\s*B/i.test(s);
+      const own = (d.legalMention || "").split("\n").filter((line) => !(withVat && is293B(line))).join("\n").trim();
+      if (!withVat && !is293B(own)) legal.push(`${FRANCHISE_MENTION}.`);
+      if (own) legal.push(own);
       const footer = legal.filter(Boolean).join("\n");
       doc.font("R").fontSize(7.8);
       const fh = doc.heightOfString(footer, { width });

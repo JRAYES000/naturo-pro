@@ -226,7 +226,7 @@ export function registerAppointmentRoutes(app: Express): void {
       try {
         const user = await storage.getUserById(req.userId!);
         if (user?.autoInvoiceOnCompleted) {
-          const existing = await storage.getInvoiceByAppointment(id);
+          const existing = await storage.getInvoiceByAppointment(req.userId!, id);
           if (!existing) {
             await createInvoiceFromAppointment(req.userId!, updated, user);
           }

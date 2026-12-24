@@ -158,6 +158,8 @@ export const invoices = sqliteTable("invoices", {
   totalCents: integer("total_cents").notNull().default(0),
   vatRate: integer("vat_rate").notNull().default(0),
   vatEnabled: integer("vat_enabled", { mode: "boolean" }).notNull().default(false),
+  // Déjà reçu avant la facture (acompte du rendez-vous), à déduire du total à régler.
+  prepaidCents: integer("prepaid_cents"),
   paymentMethod: text("payment_method"),
   paidAt: integer("paid_at"),
   sentAt: integer("sent_at"),
@@ -199,7 +201,7 @@ export const invoices = sqliteTable("invoices", {
   // Unicité du numéro de facture par praticien : la numérotation séquentielle
   // sans doublon est une obligation légale (art. 242 nonies A du CGI). C'est cette
   // contrainte — et non le compteur — qui garantit l'unicité en cas de création
-  // concurrente ; storage.createInvoiceNumbered retente sur rejet.
+  // concurrente ; storage.issueInvoice retente sur rejet.
   idx_invoices_user: index("idx_invoices_user").on(t.userId),
   idx_invoices_status: index("idx_invoices_status").on(t.status),
   idx_invoices_issue_date: index("idx_invoices_issue_date").on(t.issueDate),
