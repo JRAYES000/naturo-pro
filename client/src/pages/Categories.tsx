@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { AlertTriangle, Pencil, Plus, Tag, Trash2, Video } from "lucide-react";
+import { Pencil, Plus, Tag, Trash2, Video } from "lucide-react";
 import { appointmentPlace } from "@shared/appointment-place";
 import { FREE_CATEGORY_LIMIT } from "@shared/plan-access";
 import type { AppointmentCategory, AvailabilitySlot } from "@shared/schema";
@@ -14,6 +14,7 @@ import { GoogleStatusBanner, useGoogleStatus } from "@/components/GoogleStatusBa
 import { HelpNote, HelpTip } from "@/components/HelpNote";
 import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
+import { Notice } from "@/components/Notice";
 import { NumberField, PriceField } from "@/components/NumberField";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -26,6 +27,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useDialogGuard } from "@/hooks/use-dialog-guard";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
 import { durationLabel, publicPrice } from "@/lib/format";
@@ -125,10 +127,10 @@ export default function CategoriesPage() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <h2 className="flex items-start gap-2 text-base [overflow-wrap:anywhere]">
-                    <span className="mt-1.5 h-3 w-3 shrink-0 rounded-full" style={{ background: c.color || "#186749" }} aria-hidden="true" />
+                    <span className="mt-1.5 h-3 w-3 shrink-0 rounded-full ring-1 ring-foreground/25" style={{ background: c.color || "#186749" }} aria-hidden="true" />
                     {c.name}
                   </h2>
-                  <StatusBadge domain="availability" status={c.isActive ? "active" : "inactive"} label={c.isActive ? "Active" : "Inactive"} className="mt-2" />
+                  {!c.isActive && <StatusBadge domain="availability" status="inactive" label="Inactive" className="mt-2" />}
                 </div>
                 <div className="-mr-2 -mt-1.5 flex shrink-0">
                   <Button variant="ghost" size="icon" aria-label={`Modifier ${c.name}`} onClick={() => setEditing(c)} data-testid={`button-edit-${c.id}`}>
@@ -139,11 +141,9 @@ export default function CategoriesPage() {
                   </Button>
                 </div>
               </div>
-              {c.description && <p className="mt-2 text-sm text-muted-foreground">{c.description}</p>}
-              <p className="mt-3 text-sm">
-                <strong>{publicPrice(c.priceCents)}</strong>, {durationLabel(c.durationMinutes)}
-                <span className="block text-muted-foreground">{appointmentPlace(c.location, {}, "praticienne").label}</span>
-              </p>
+              <p className="mt-1.5 text-sm font-semibold">{durationLabel(c.durationMinutes)} · {publicPrice(c.priceCents)}</p>
+              <p className="text-sm text-muted-foreground">{appointmentPlace(c.location, {}, "praticienne").label}</p>
+              {c.description && <p className="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{c.description}</p>}
               {c.location === "visio" && googleMissing && (
                 <Link href="/app/settings?section=connexions" className="mt-2 inline-flex items-center text-sm font-semibold text-primary underline underline-offset-2 tactile:min-h-11" data-testid={`link-connect-google-${c.id}`}>
                   Connecter Google Agenda
@@ -193,11 +193,13 @@ type Draft = Pick<AppointmentCategory, "name" | "description" | "color" | "isAct
 
 function CategoryDialog({ editing, googleMissing, onClose }: { editing: AppointmentCategory | "new"; googleMissing: boolean; onClose: () => void }) {
   const { toast } = useToast();
-  const [draft, setDraft] = useState<Draft>(() => {
+  const [initial] = useState<Draft>(() => {
     if (editing === "new") return { name: "", durationMinutes: 60, priceCents: 5000, location: "cabinet", color: "#186749", description: "", isActive: true };
     const { name, description, durationMinutes, priceCents, color, isActive, location } = editing;
     return { name, description, durationMinutes, priceCents, color, isActive, location };
   });
+  const [draft, setDraft] = useState(initial);
+  const { requestClose, dialogProps } = useDialogGuard(JSON.stringify(draft) !== JSON.stringify(initial), "cette prestation", onClose);
   const [submitted, setSubmitted] = useState(false);
   const [refused, setRefused] = useState<{ field?: string; message: string } | null>(null);
   const set = (patch: Partial<Draft>) => { setDraft((d) => ({ ...d, ...patch })); setRefused(null); };
@@ -238,8 +240,8 @@ function CategoryDialog({ editing, googleMissing, onClose }: { editing: Appointm
   }
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent>
+    <Dialog open onOpenChange={(open) => { if (!open) void requestClose(); }}>
+      <DialogContent {...dialogProps}>
         <DialogHeader>
           <DialogTitle>{editing === "new" ? "Nouvelle prestation" : "Modifier la prestation"}</DialogTitle>
           <DialogDescription>Ces informations s'affichent sur votre page de réservation.</DialogDescription>
@@ -257,9 +259,9 @@ function CategoryDialog({ editing, googleMissing, onClose }: { editing: Appointm
             </Field>
           </div>
           {tooLong && (
-            <p className="text-sm text-amber-700 dark:text-amber-300" data-testid="warning-duration">
+            <Notice tone="warning" testid="warning-duration">
               Votre plus longue plage d'ouverture fait {durationLabel(longest!)} : aucun créneau ne sera proposé pour cette durée.
-            </p>
+            </Notice>
           )}
           <div className="grid grid-cols-2 items-start gap-3">
             <div className="space-y-1.5">
@@ -273,15 +275,14 @@ function CategoryDialog({ editing, googleMissing, onClose }: { editing: Appointm
                 </SelectContent>
               </Select>
             </div>
-            <Field label="Couleur dans l'agenda">
+            <Field label="Couleur" help="Dans votre agenda.">
               <Input type="color" value={draft.color ?? "#186749"} onChange={(e) => set({ color: e.target.value })} className="p-1" data-testid="input-color" />
             </Field>
           </div>
           {draft.location === "visio" && googleMissing && (
-            <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" data-testid="warning-visio-google">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Google Agenda n'est pas connecté : aucun lien de visio ne sera créé. Enregistrez la prestation, puis connectez-le dans Paramètres.</span>
-            </p>
+            <Notice tone="warning" testid="warning-visio-google">
+              Google Agenda n'est pas connecté : aucun lien de visio ne sera créé. Enregistrez la prestation, puis connectez-le dans Paramètres.
+            </Notice>
           )}
           <Field label="Description" optional>
             <Textarea rows={2} value={draft.description ?? ""} onChange={(e) => set({ description: e.target.value })} data-testid="input-description" />
@@ -293,9 +294,13 @@ function CategoryDialog({ editing, googleMissing, onClose }: { editing: Appointm
             </div>
             <Switch id="cat-active" aria-describedby="cat-active-help" checked={!!draft.isActive} onCheckedChange={(isActive) => set({ isActive })} data-testid="switch-active" />
           </div>
-          <Button type="submit" disabled={mut.isPending} size="lg" className="w-full" data-testid="button-save-category">
-            {mut.isPending ? "Enregistrement…" : "Enregistrer"}
-          </Button>
+          {/* Collé au bas de la fenêtre : le décalage compense sa marge intérieure. */}
+          <DialogFooter className="sticky -bottom-5 -mx-5 !-mb-5 flex-row border-t border-border bg-popover px-5 py-4 sm:-bottom-6 sm:-mx-6 sm:!-mb-6 sm:px-6">
+            <Button type="button" variant="outline" onClick={() => void requestClose()}>Annuler</Button>
+            <Button type="submit" disabled={mut.isPending} className="flex-1 sm:flex-none" data-testid="button-save-category">
+              {mut.isPending ? "Enregistrement…" : editing === "new" ? "Créer la prestation" : "Enregistrer"}
+            </Button>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
