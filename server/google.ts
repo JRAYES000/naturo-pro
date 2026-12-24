@@ -6,8 +6,9 @@ import { createRequire } from "node:module";
 // où import.meta vaut {} → fallback sur __filename (natif CJS).
 const require = createRequire(import.meta.url || __filename);
 
+// Le paquet entier charge toutes les API de Google : 100 Mo et plusieurs secondes au démarrage.
 let google: any = null;
-try { google = require("googleapis").google; } catch {}
+try { google = require("googleapis/build/src/apis/calendar"); } catch {}
 import { APP_TZ } from "./timezone";
 
 /**

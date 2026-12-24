@@ -150,7 +150,7 @@ export function BookingConfirmation({ confirmed, naturo, email, backHref, emailC
 
       {/* Back button — pleine largeur sur mobile pour rester le CTA dominant, largeur naturelle dès sm */}
       <Button asChild variant="outline"
-          size="lg" className="w-full sm:w-auto gap-2 border-primary/30 hover:bg-primary/5 min-h-[44px] active:motion-safe:scale-[0.98] motion-safe:transition"><Link href={backHref} data-testid="button-back-public" className="block max-w-sm mx-auto sm:max-w-none sm:inline-block sm:mx-0">
+          size="lg" className="w-full max-w-sm sm:w-auto sm:max-w-none"><Link href={backHref} data-testid="button-back-public">
           <ArrowLeft />
           Retour à la page de la praticienne
         </Link></Button>

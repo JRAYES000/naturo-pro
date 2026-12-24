@@ -289,7 +289,7 @@ export default function BookingFlow() {
               incorrect, ou la praticienne a désactivé sa prise de rendez-vous en ligne.
             </p>
             <div className="flex flex-col gap-3">
-              <Button asChild variant="outline" size="lg" className="w-full min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-error"><Link href="/">
+              <Button asChild variant="outline" size="lg" className="w-full sm:w-auto" data-testid="button-back-error"><Link href="/">
                   <ArrowLeft /> Retour à l'accueil
                 </Link></Button>
             </div>
@@ -317,7 +317,7 @@ export default function BookingFlow() {
             >
               Réessayer
             </Button>
-            <Button asChild variant="outline" size="lg" className="w-full min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-error"><Link href={onSub ? "/" : `/p/${slug}`}>
+            <Button asChild variant="outline" size="lg" className="w-full sm:w-auto" data-testid="button-back-error"><Link href={onSub ? "/" : `/p/${slug}`}>
                 <ArrowLeft /> Retour
               </Link></Button>
           </div>

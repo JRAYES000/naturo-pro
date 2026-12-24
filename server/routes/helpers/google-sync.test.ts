@@ -100,7 +100,7 @@ test("invalid_grant : le jeton est marqué, Google n'est plus interrogé, une re
 });
 
 test("l'événement envoyé à Google ne porte aucune note : la cliente y est invitée", async () => {
-  const { google } = createRequire(import.meta.url)("googleapis");
+  const google = createRequire(import.meta.url)("googleapis/build/src/apis/calendar");
   const envois: any[] = [];
   const espion = mock.method(google, "calendar", () => ({
     events: { insert: async (args: any) => { envois.push(args.requestBody); return { data: { id: "evt-notes" } }; } },
