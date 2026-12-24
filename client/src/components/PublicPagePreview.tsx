@@ -20,7 +20,7 @@ export function PublicPagePreview({
   const location = practiceAddress({ address, city: city ? titleCase(city) : null });
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-background" style={brandThemeVars(primaryColor, accentColor)} data-testid="public-page-preview">
+    <div className="theme-clair overflow-hidden rounded-lg border border-border bg-background text-foreground" style={brandThemeVars(primaryColor, accentColor)} data-testid="public-page-preview">
       {offline && (
         <p className="flex items-center gap-1.5 bg-muted px-4 py-1.5 text-xs font-bold text-muted-foreground" data-testid="text-preview-offline">
           <EyeOff className="h-3 w-3" aria-hidden="true" /> Hors ligne : visible par vous seule

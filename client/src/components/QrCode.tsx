@@ -44,7 +44,7 @@ export function QrCodeCard({ url, fileName, compact = false }: { url: string; fi
       <div className={`flex flex-col gap-4 ${compact ? "items-center text-center" : "sm:flex-row sm:items-center"}`}>
         <QrCodeImage value={url} size={152} alt="QR code de votre page de réservation" />
         <div className="space-y-2">
-          <p className={`font-bold flex items-center gap-2 ${compact ? "justify-center" : ""}`}><QrIcon className="h-4 w-4 text-primary" /> QR code de votre page</p>
+          <h2 className={`flex items-center gap-2 text-lg ${compact ? "justify-center" : ""}`}><QrIcon className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /> QR code de votre page</h2>
           <p className="text-sm text-muted-foreground">
             Imprimez-le sur vos cartes de visite, flyers ou en salle d'attente : vos clientes le scannent avec leur
             téléphone et arrivent directement sur votre page de réservation.
