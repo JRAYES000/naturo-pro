@@ -138,7 +138,7 @@ export function templateProblem(tpl: { name?: string; questions?: Question[]; sc
   const { name, questions, scoring } = tpl;
   if (name !== undefined && !name.trim()) return { field: "name", message: "Donnez un nom au modèle." };
   if (questions && !questions.length) return { field: "questions", message: "Ajoutez au moins une question." };
-  for (const [index, q] of (questions ?? []).entries()) {
+  for (const [index, q] of Array.from((questions ?? []).entries())) {
     if (!q.label.trim()) return { field: "label", index, message: `La question ${index + 1} n'a pas d'intitulé.` };
     if (q.type === "choice" && (q.options?.length ?? 0) < 2) {
       return { field: "options", index, message: `La question ${index + 1} est à choix unique : ajoutez au moins deux réponses possibles.` };
@@ -149,7 +149,7 @@ export function templateProblem(tpl: { name?: string; questions?: Question[]; sc
   }
   if (!scoring) return null;
   if (!scoring.bands.length) return { field: "scoring", message: "Ajoutez au moins un palier au bilan noté." };
-  for (const [index, b] of scoring.bands.entries()) {
+  for (const [index, b] of Array.from(scoring.bands.entries())) {
     if (!b.label.trim()) return { field: "band", index, message: `Donnez un nom au palier ${index + 1}.` };
     if (scoring.bands.findIndex((x) => x.upTo === b.upTo) < index) {
       return { field: "band", index, message: `Deux paliers s'arrêtent à ${b.upTo} : changez l'un des deux.` };

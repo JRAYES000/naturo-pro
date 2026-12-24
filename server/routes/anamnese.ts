@@ -5,23 +5,35 @@
  * endpoints publics par token pour que les clientes remplissent le questionnaire.
  */
 
-import type { Express } from "express";
+import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { storage } from "../storage";
+import { storage, serialiserParUser } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
-import { parseScoring, scoreAnswers } from "../portal";
+import { scoreAnswers } from "../portal";
 import { genToken } from "./helpers/tokens";
 import { SYSTEM_PROMPT, completeText, AI_DAILY_LIMIT } from "../mistral";
 import { programmeFromMarkdown } from "./helpers/programme-bridge";
 import { recordEvent } from "../analytics";
 import { sendEmail, getSystemEmailConfig } from "../email";
+import { emailShell } from "../email-templates/defaults";
 import { getEmailConfigForUser } from "./helpers/email-sending";
+import { escapeHtml } from "../html-shell";
+import { appUrl } from "../app-url";
+import { errorSummary } from "../errors";
+import { APP_TZ, zonedDateKey } from "../timezone";
+import { formatHeureCabinet } from "@shared/format";
+import { ageFromBirthDate } from "@shared/solutions";
+import {
+  answerRows, answerText, cleanQuestions, findMissingRequiredAnswers, parseAnswers, parseQuestions, parseScoring,
+  questionsOfResponse, templateProblem, DELETED_QUESTION_LABEL, type AnswerRow, type Answers, type Question,
+} from "@shared/questionnaire";
+import type { AnamnesisResponse, AnamnesisTemplate, Client, User } from "@shared/schema";
 
 // ── Schémas de validation ─────────────────────────────────────────────────────
 
 const questionSchema = z.object({
   id: z.string().min(1),
-  label: z.string().min(1),
+  label: z.string(),
   type: z.enum(["text", "textarea", "choice", "multi", "scale"]),
   options: z.array(z.string()).optional(),
   required: z.boolean().optional(),
@@ -30,26 +42,21 @@ const questionSchema = z.object({
 });
 
 // Lot 3a — bilan noté : sens du score et paliers d'interprétation (score 0-100).
+// Noms vides et paliers manquants passent ici : `templateProblem` les refuse avec un message clair.
 const scoringSchema = z.object({
   higherIsBetter: z.boolean(),
-  bands: z.array(z.object({ upTo: z.number().int().min(0).max(100), label: z.string().trim().min(1).max(120) })).min(1).max(6),
+  bands: z.array(z.object({ upTo: z.number().int().min(0).max(100), label: z.string().trim().max(120) })).max(6),
 });
 
 const createTemplateSchema = z.object({
-  name: z.string().min(1).max(255),
+  name: z.string().trim().max(255),
   description: z.string().nullable().optional(),
-  questions: z.array(questionSchema).default([]),
+  questions: z.array(questionSchema),
   isActive: z.boolean().optional(),
   scoring: scoringSchema.nullable().optional(),
 });
 
-const patchTemplateSchema = z.object({
-  name: z.string().min(1).max(255).optional(),
-  description: z.string().nullable().optional(),
-  questions: z.array(questionSchema).optional(),
-  isActive: z.boolean().optional(),
-  scoring: scoringSchema.nullable().optional(),
-}).strict();
+const patchTemplateSchema = createTemplateSchema.partial().strict();
 
 const createResponseSchema = z.object({
   templateId: z.number().int().positive(),
@@ -57,24 +64,36 @@ const createResponseSchema = z.object({
   appointmentId: z.number().int().positive().optional(),
 });
 
+const attachSchema = z.object({ clientId: z.number().int().positive() }).strict();
+
 const submitAnswersSchema = z.object({
   answers: z.record(z.union([z.string(), z.array(z.string()), z.number()])),
+  respondentName: z.string().trim().max(160).optional(),
 });
 
-// Miroir de isAnswerEmpty côté client (AnamnesePublic.tsx) : le serveur ne peut
-// pas faire confiance à la validation du navigateur, un POST direct pouvait
-// jusqu'ici soumettre des réponses vides malgré des questions "required".
-function isAnswerEmpty(ans: string | string[] | number | undefined): boolean {
-  return ans === undefined || ans === "" || (Array.isArray(ans) && ans.length === 0);
+/** Une colonne `text` de MariaDB s'arrête à 65 535 octets, accents comptés double. */
+const MAX_JSON_BYTES = 60_000;
+const tooLong = (json: string) => Buffer.byteLength(json) > MAX_JSON_BYTES;
+
+/** Contrôle commun à la création et à la modification d'un modèle. */
+function checkTemplate(data: { name?: string; questions?: Question[]; scoring?: z.infer<typeof scoringSchema> | null }): string | null {
+  const problem = templateProblem(data);
+  if (problem) return problem.message;
+  if (data.questions && tooLong(JSON.stringify(data.questions))) {
+    return "Ce questionnaire est trop long pour être enregistré : raccourcissez des questions ou répartissez-les sur deux modèles.";
+  }
+  return null;
 }
 
-export function findMissingRequiredAnswers(
-  questions: { id: string; required?: boolean }[],
-  answers: Record<string, string | string[] | number>,
-): string[] {
-  return questions
-    .filter(q => q.required && isAnswerEmpty(answers[q.id]))
-    .map(q => q.id);
+/** Santé et âge tels que la fiche les donne. Le pense-bête reste privé : il ne part pas à l'IA. */
+export function clientHealthLines(c: Pick<Client, "dateOfBirth" | "allergies" | "antecedents" | "currentTreatments">): string[] {
+  const age = ageFromBirthDate(c.dateOfBirth);
+  return [
+    ...(age !== null ? [`- Âge : ${age} ans`] : []),
+    `- Allergies : ${c.allergies?.trim() || "non renseignées dans la fiche"}`,
+    `- Antécédents : ${c.antecedents?.trim() || "non renseignés dans la fiche"}`,
+    `- Traitements en cours : ${c.currentTreatments?.trim() || "non renseignés dans la fiche"}`,
+  ];
 }
 
 /**
@@ -86,22 +105,27 @@ export function findMissingRequiredAnswers(
 export function buildProgrammePrompt(opts: {
   templateName: string;
   questions: Array<{ id: string; label: string }>;
-  answers: Record<string, string | string[] | number>;
+  answers: Answers;
   clientFirstName?: string | null;
+  /** Lignes de la fiche cliente, voir `clientHealthLines`. */
+  clientHealth?: string[];
 }): string {
-  const labelById = new Map(opts.questions.map((q) => [q.id, q.label]));
-  const lines: string[] = [];
-  for (const [id, ans] of Object.entries(opts.answers)) {
-    const val = Array.isArray(ans) ? ans.join(", ") : String(ans);
-    if (!val.trim()) continue;
-    lines.push(`- ${labelById.get(id) || id} : ${val}`);
-  }
+  const lines = answerRows(opts.questions, opts.answers)
+    .filter((r) => r.answer !== undefined)
+    .map((r) => `- ${r.label} : ${answerText(r.answer!)}`);
   const pour = opts.clientFirstName ? ` pour ${opts.clientFirstName}` : "";
   return [
     `Voici les réponses au questionnaire d'anamnèse « ${opts.templateName} »${pour} :`,
     "",
     ...lines,
     "",
+    ...(opts.clientHealth?.length ? [
+      "Ce que contient déjà sa fiche (confidentiel) :",
+      ...opts.clientHealth,
+      "",
+      "Écarte toute plante et tout complément incompatible avec ces allergies, antécédents et traitements. En cas de doute, dis-le au lieu de le proposer.",
+      "",
+    ] : []),
     "À partir de cette anamnèse, rédige un PROGRAMME D'HYGIÈNE DE VIE personnalisé, directement exploitable par la praticienne.",
     "Format STRICT : 4 à 6 sections markdown (## Titre de section), chacune avec 3 à 6 puces courtes, concrètes et actionnables.",
     "Sections attendues (adapte selon l'anamnèse) : alimentation, hygiène de vie/sommeil, activité physique, gestion du stress, plantes et compléments (avec prudence), suivi.",
@@ -110,37 +134,77 @@ export function buildProgrammePrompt(opts: {
   ].join("\n");
 }
 
+type HealthField = "allergies" | "antecedents" | "currentTreatments" | "lifestyleNotes";
+
+/** Première règle qui reconnaît le libellé. Les antécédents passent avant les traitements : la question fournie d'office demande les deux. */
+const FIELD_RULES: Array<{ field: HealthField; re: RegExp }> = [
+  { field: "allergies", re: /allergi|intol[ée]ran/i },
+  { field: "antecedents", re: /ant[ée]c[ée]dent|grossesse|m[ée]nopause/i },
+  { field: "currentTreatments", re: /m[ée]dicament|traitement|pilule|contracepti/i },
+  { field: "antecedents", re: /m[ée]dical|pathologie|maladie|hormon|thyro/i },
+  { field: "lifestyleNotes", re: /alimenta|digest|sommeil|stress|activit[ée]|sport|tabac|alcool|hygi[èe]ne|[ée]nergie|transit|cycle|[ée]monctoire|compl[ée]ment/i },
+];
+
 /**
- * Lot 5 (action P19) — mapping heuristique des réponses d'anamnèse vers les
- * champs santé de la fiche client. Fonction PURE (testée) : à chaque champ cible,
- * les blocs « Question / Réponse » dont le libellé matche les mots-clés du champ.
- * ponytail: heuristique par mots-clés sur le libellé, pas de NLP — suffisant pour
- * les modèles fournis et transparent pour la praticienne (elle relit avant d'accepter).
+ * Lot 5 (action P19) — réponses d'anamnèse vers les champs santé de la fiche. Fonction PURE
+ * (testée) : à chaque champ cible, les blocs « Question / → Réponse » dont le libellé contient ses mots.
+ * ponytail: heuristique par mots-clés sur le libellé, pas de NLP — suffisant pour les modèles
+ * fournis et transparent pour la praticienne, à qui `skipped` signale ce qui reste à reprendre.
  */
 export function mapAnswersToClientFields(
   questions: Array<{ id: string; label: string }>,
-  answers: Record<string, string | string[] | number>,
-): { allergies: string | null; antecedents: string | null; lifestyleNotes: string | null } {
-  const RULES: Array<{ field: "allergies" | "antecedents" | "lifestyleNotes"; re: RegExp }> = [
-    { field: "allergies", re: /allergi|intol[ée]ran/i },
-    { field: "antecedents", re: /ant[ée]c[ée]dent|m[ée]dical|traitement|pathologie|maladie|hormon|thyro/i },
-    { field: "lifestyleNotes", re: /alimenta|digest|sommeil|stress|activit[ée]|sport|tabac|alcool|hygi[èe]ne|[ée]nergie|transit|cycle|[ée]monctoire/i },
-  ];
-  const out: Record<string, string[]> = { allergies: [], antecedents: [], lifestyleNotes: [] };
-  for (const q of questions) {
-    const ans = answers[q.id];
-    const val = Array.isArray(ans) ? ans.join(", ") : ans == null ? "" : String(ans);
-    if (!val.trim()) continue;
-    const rule = RULES.find((r) => r.re.test(q.label));
-    if (!rule) continue;
-    out[rule.field].push(`${q.label}\n→ ${val.trim()}`);
+  answers: Answers,
+): Record<HealthField, string | null> & { skipped: Pick<AnswerRow, "id" | "label">[] } {
+  const out: Record<HealthField, string[]> = { allergies: [], antecedents: [], currentTreatments: [], lifestyleNotes: [] };
+  const skipped: Pick<AnswerRow, "id" | "label">[] = [];
+  for (const row of answerRows(questions, answers)) {
+    if (row.answer === undefined) continue;
+    const rule = row.label !== DELETED_QUESTION_LABEL && FIELD_RULES.find((r) => r.re.test(row.label));
+    // Libellé sur une seule ligne : la lecture des risques reconnaît la question à la ligne qui précède « → ».
+    if (rule) out[rule.field].push(`${row.label.replace(/\s+/g, " ").trim()}\n→ ${answerText(row.answer)}`);
+    else skipped.push({ id: row.id, label: row.label });
   }
+  const text = (field: HealthField) => (out[field].length ? out[field].join("\n\n") : null);
   return {
-    allergies: out.allergies.length ? out.allergies.join("\n\n") : null,
-    antecedents: out.antecedents.length ? out.antecedents.join("\n\n") : null,
-    lifestyleNotes: out.lifestyleNotes.length ? out.lifestyleNotes.join("\n\n") : null,
+    allergies: text("allergies"), antecedents: text("antecedents"),
+    currentTreatments: text("currentTreatments"), lifestyleNotes: text("lifestyleNotes"), skipped,
   };
 }
+
+/** Taille acceptée ensuite par le formulaire de la fiche (routes/clients.ts). */
+const MAX_FIELD_LENGTH: Partial<Record<HealthField, number>> = { currentTreatments: 5000 };
+
+// ── Aides des routes ─────────────────────────────────────────────────────────
+
+const questionnaireLink = (token: string) => `${appUrl()}/#/anamnese/${token}`;
+
+/**
+ * Réponse telle que la praticienne la reçoit : le brouillon de la cliente n'en sort jamais, et le
+ * lien n'accompagne qu'un questionnaire encore à remplir.
+ */
+function forPractitioner({ draftAnswers: _draft, ...resp }: AnamnesisResponse) {
+  return { ...resp, link: resp.submittedAt ? null : questionnaireLink(resp.token) };
+}
+
+/** Ce que la cliente voit de sa praticienne : de quoi la reconnaître et retrouver sa page. */
+const practitionerCard = (user: User | undefined) => ({
+  name: user?.name || "Votre naturopathe",
+  photoUrl: user?.photoUrl ?? null,
+  slug: user?.publicPageEnabled ? user.slug : null,
+});
+
+async function ownResponse(req: AuthedRequest): Promise<AnamnesisResponse | null> {
+  const resp = await storage.getAnamnesisResponse(Number(req.params.id));
+  return resp && resp.userId === req.userId ? resp : null;
+}
+
+async function ownClient(userId: number, clientId: number | null): Promise<Client | null> {
+  const c = clientId ? await storage.getClient(clientId) : undefined;
+  return c && c.userId === userId ? c : null;
+}
+
+const templateOf = async (resp: AnamnesisResponse): Promise<AnamnesisTemplate | undefined> =>
+  resp.templateId ? storage.getAnamnesisTemplate(resp.templateId) : undefined;
 
 // ── Enregistrement des routes ─────────────────────────────────────────────────
 
@@ -162,10 +226,13 @@ export function registerAnamneseRoutes(app: Express): void {
   app.post("/api/anamnesis-templates", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = createTemplateSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    const questions = cleanQuestions(parsed.data.questions);
+    const refus = checkTemplate({ ...parsed.data, questions });
+    if (refus) return res.status(400).json({ message: refus });
     const tpl = await storage.createAnamnesisTemplate({
       ...parsed.data,
       userId: req.userId!,
-      questions: JSON.stringify(parsed.data.questions),
+      questions: JSON.stringify(questions),
       description: parsed.data.description ?? null,
       isActive: parsed.data.isActive ?? true,
       scoring: parsed.data.scoring ? JSON.stringify(parsed.data.scoring) : null,
@@ -179,10 +246,11 @@ export function registerAnamneseRoutes(app: Express): void {
     if (!tpl || tpl.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = patchTemplateSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    const questions = parsed.data.questions && cleanQuestions(parsed.data.questions);
+    const refus = checkTemplate({ ...parsed.data, questions });
+    if (refus) return res.status(400).json({ message: refus });
     const patch: Record<string, unknown> = { ...parsed.data };
-    if (parsed.data.questions !== undefined) {
-      patch.questions = JSON.stringify(parsed.data.questions);
-    }
+    if (questions) patch.questions = JSON.stringify(questions);
     if (parsed.data.scoring !== undefined) {
       patch.scoring = parsed.data.scoring ? JSON.stringify(parsed.data.scoring) : null;
     }
@@ -194,17 +262,27 @@ export function registerAnamneseRoutes(app: Express): void {
     const id = Number(req.params.id);
     const tpl = await storage.getAnamnesisTemplate(id);
     if (!tpl || tpl.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
-    // Lot 5 (QC Anamnèse) — supprimer un modèle dont des réponses ont été soumises
-    // rendait ces réponses illisibles (plus de questions à afficher en face).
-    // On propose la désactivation à la place.
-    const responses = await storage.listAnamnesisResponses(req.userId!);
-    const soumises = responses.filter((r) => r.templateId === id && r.submittedAt).length;
-    if (soumises > 0) {
+    // Lot 5 (QC Anamnèse) — un modèle dont des réponses ont été reçues ne se supprime pas : les
+    // plus anciennes n'ont pas leur propre copie des questions. On propose la mise de côté.
+    const responses = (await storage.listAnamnesisResponses(req.userId!)).filter((r) => r.templateId === id);
+    const recues = responses.filter((r) => r.submittedAt).length;
+    if (recues > 0) {
       return res.status(409).json({
-        message: `${soumises} réponse${soumises > 1 ? "s" : ""} reçue${soumises > 1 ? "s" : ""} utilise${soumises > 1 ? "nt" : ""} ce modèle : `
-          + `supprimez-le et elles deviendraient illisibles. Passez plutôt le modèle en « Inactif » pour l'archiver.`,
+        message: `${recues} réponse${recues > 1 ? "s" : ""} reçue${recues > 1 ? "s" : ""} utilise${recues > 1 ? "nt" : ""} ce modèle. `
+          + "Désactivez-le plutôt : il ne sera plus proposé, et les réponses restent lisibles.",
       });
     }
+    if (responses.length && req.query.force !== "1") {
+      const n = responses.length;
+      return res.status(409).json({
+        code: "PENDING_LINKS",
+        pending: n,
+        message: n > 1
+          ? `${n} liens de ce questionnaire attendent une réponse : ils ne fonctionneront plus.`
+          : "Un lien de ce questionnaire attend une réponse : il ne fonctionnera plus.",
+      });
+    }
+    for (const r of responses) await storage.deleteAnamnesisResponse(r.id);
     await storage.deleteAnamnesisTemplate(id);
     res.json({ ok: true });
   });
@@ -214,58 +292,64 @@ export function registerAnamneseRoutes(app: Express): void {
   app.post("/api/anamnesis-responses", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = createResponseSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
-    // Vérifier ownership du template
-    const tpl = await storage.getAnamnesisTemplate(parsed.data.templateId);
-    if (!tpl || tpl.userId !== req.userId) return res.status(404).json({ message: "Template introuvable" });
-    const token = genToken();
-    const resp = await storage.createAnamnesisResponse({
-      userId: req.userId!,
-      templateId: parsed.data.templateId,
-      clientId: parsed.data.clientId ?? null,
-      appointmentId: parsed.data.appointmentId ?? null,
-      token,
-      answers: null,
-      submittedAt: null,
+    const { templateId, clientId = null, appointmentId = null } = parsed.data;
+    const userId = req.userId!;
+    const tpl = await storage.getAnamnesisTemplate(templateId);
+    if (!tpl || tpl.userId !== userId) return res.status(404).json({ message: "Questionnaire introuvable" });
+    if (tpl.isActive === false) return res.status(400).json({ message: "Ce modèle est désactivé : réactivez-le pour l'envoyer." });
+    if (clientId && !(await ownClient(userId, clientId))) return res.status(400).json({ message: "Cette fiche cliente n'existe pas." });
+    if (appointmentId && (await storage.getAppointment(appointmentId))?.userId !== userId) {
+      return res.status(400).json({ message: "Ce rendez-vous n'existe pas." });
+    }
+    const resp = await serialiserParUser(userId, async () => {
+      // Même questionnaire, même cliente, pas encore rempli : son lien reste le bon. Un lien sans
+      // fiche peut viser une autre personne, on n'en reprend jamais un.
+      const waiting = clientId
+        ? (await storage.listAnamnesisResponses(userId, clientId)).find((r) => r.templateId === templateId && !r.submittedAt)
+        : undefined;
+      return waiting ?? storage.createAnamnesisResponse({
+        userId, templateId, clientId, appointmentId, token: genToken(), answers: null, submittedAt: null,
+      });
     });
-    const APP_URL = process.env.PUBLIC_URL || "http://localhost:5000";
-    res.json({ ...resp, link: `${APP_URL}/#/anamnese/${token}` });
+    res.json(forPractitioner(resp));
   });
 
   // ── Envoi direct du lien par email (Lot 4, action P7) ─────────────────────
   // Le lien existait déjà (copier-coller manuel) : on automatise juste l'envoi,
   // vers l'email de la fiche cliente rattachée ou un email saisi à la volée.
   app.post("/api/anamnesis-responses/:id/send-email", requireAuth, async (req: AuthedRequest, res) => {
-    const resp = await storage.getAnamnesisResponse(Number(req.params.id));
-    if (!resp || resp.userId !== req.userId) return res.status(404).json({ message: "Lien introuvable" });
+    const resp = await ownResponse(req);
+    if (!resp) return res.status(404).json({ message: "Lien introuvable" });
     if (resp.submittedAt) return res.status(400).json({ message: "Ce questionnaire a déjà été rempli." });
 
     const bodySchema = z.object({ email: z.string().email().optional() });
     const parsed = bodySchema.safeParse(req.body ?? {});
-    if (!parsed.success) return res.status(400).json({ message: "Email invalide" });
+    if (!parsed.success) return res.status(400).json({ message: "Cette adresse e-mail n'est pas valide." });
 
     let to = parsed.data.email || null;
     let clientFirstName = "";
-    if (!to && resp.clientId) {
-      const c = await storage.getClient(resp.clientId);
-      if (c && c.userId === req.userId) { to = c.email || null; clientFirstName = c.firstName || ""; }
+    if (!to) {
+      const c = await ownClient(req.userId!, resp.clientId);
+      to = c?.email || null;
+      clientFirstName = c?.firstName || "";
     }
-    if (!to) return res.status(400).json({ message: "Aucune adresse email : renseignez l'email de la cliente ou saisissez-en un." });
+    if (!to) return res.status(400).json({ message: "Cette cliente n'a pas d'adresse e-mail dans sa fiche : ajoutez-la, ou copiez le lien." });
 
     const user = await storage.getUserById(req.userId!);
     const cfg = getEmailConfigForUser(user) || getSystemEmailConfig();
-    if (!cfg) return res.status(400).json({ message: "Configuration email manquante (clé Resend + adresse expéditeur)" });
+    if (!cfg) return res.status(400).json({ message: "L'envoi d'e-mails n'est pas configuré : copiez le lien et envoyez-le vous-même." });
 
-    const tpl = resp.templateId ? await storage.getAnamnesisTemplate(resp.templateId) : null;
-    const APP_URL = process.env.PUBLIC_URL || "http://localhost:5000";
-    const link = `${APP_URL}/#/anamnese/${resp.token}`;
-    const praticienne = user?.name || "votre praticienne";
-    const subject = `Questionnaire à remplir avant votre consultation — ${praticienne}`;
-    const html = `<p>Bonjour${clientFirstName ? ` ${clientFirstName}` : ""},</p>
-<p>${praticienne} vous invite à remplir le questionnaire « <strong>${tpl?.name || "Anamnèse"}</strong> » avant votre consultation.</p>
-<p><a href="${link}" style="display:inline-block;padding:12px 24px;background:#186749;color:#fff;border-radius:8px;text-decoration:none;font-weight:600;">Remplir le questionnaire</a></p>
-<p style="font-size:13px;color:#666;">Ou copiez ce lien : ${link}</p>`;
+    const tpl = await templateOf(resp);
+    const link = questionnaireLink(resp.token);
+    const praticienne = user?.name || "votre naturopathe";
+    const subject = `Questionnaire à remplir avant votre consultation avec ${praticienne}`;
+    const html = emailShell("Questionnaire à remplir", `
+  <h1>Bonjour${clientFirstName ? ` ${escapeHtml(clientFirstName)}` : ""},</h1>
+  <p>${escapeHtml(praticienne)} vous invite à remplir le questionnaire « <strong>${escapeHtml(tpl?.name || "Anamnèse")}</strong> » avant votre consultation.</p>
+  <div class="btn-row"><a class="btn btn-primary" href="${escapeHtml(link)}">Remplir le questionnaire</a></div>
+  <p>Si le bouton ne s'ouvre pas, copiez cette adresse : ${escapeHtml(link)}</p>`);
     const r = await sendEmail(cfg, to, subject, html, `Bonjour, merci de remplir ce questionnaire avant votre consultation : ${link}`);
-    if (!r.ok) return res.status(502).json({ message: r.error || "Erreur envoi" });
+    if (!r.ok) return res.status(502).json({ message: r.error || "L'e-mail n'est pas parti, réessayez dans un instant." });
     res.json({ ok: true, to });
   });
 
@@ -274,44 +358,78 @@ export function registerAnamneseRoutes(app: Express): void {
   app.get("/api/anamnesis-responses", requireAuth, async (req: AuthedRequest, res) => {
     const clientId = req.query.clientId ? Number(req.query.clientId) : undefined;
     const list = await storage.listAnamnesisResponses(req.userId!, clientId);
-    res.json(list);
+    res.json(list.map(forPractitioner));
+  });
+
+  // Rattachement après coup : réponse arrivée par un lien sans fiche, ou rangée dans la mauvaise.
+  app.patch("/api/anamnesis-responses/:id", requireAuth, async (req: AuthedRequest, res) => {
+    const parsed = attachSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Choisissez la fiche d'une cliente.", errors: parsed.error.errors });
+    const resp = await ownResponse(req);
+    if (!resp) return res.status(404).json({ message: "Réponse introuvable" });
+    const client = await ownClient(req.userId!, parsed.data.clientId);
+    if (!client) return res.status(404).json({ message: "Fiche cliente introuvable" });
+    if (!resp.submittedAt) return res.status(400).json({ message: "Ce questionnaire n'a pas encore été rempli." });
+    const updated = await storage.updateAnamnesisResponse(resp.id, { clientId: client.id });
+    res.json(forPractitioner(updated!));
+  });
+
+  // Suppression d'une réponse, ou annulation d'un envoi (`?pending=1`) : une réponse arrivée entre
+  // l'affichage de la liste et le clic n'est alors pas effacée.
+  app.delete("/api/anamnesis-responses/:id", requireAuth, async (req: AuthedRequest, res) => {
+    const deleted = await serialiserParUser(req.userId!, async () => {
+      const resp = await ownResponse(req);
+      if (!resp) return null;
+      if (req.query.pending === "1" && resp.submittedAt) return false;
+      await storage.deleteAnamnesisResponse(resp.id);
+      return true;
+    });
+    if (deleted === null) return res.status(404).json({ message: "Réponse introuvable" });
+    if (!deleted) return res.status(409).json({ message: "Ce questionnaire vient d'être rempli : ses réponses sont gardées." });
+    res.json({ ok: true });
   });
 
   // ── Lot 5 (action P19) — report des réponses vers la fiche client ─────────
-  // Ajoute (sans écraser) les réponses pertinentes dans Allergies / Antécédents /
-  // Hygiène de vie de la fiche liée. Déclenché par la praticienne après relecture.
+  // Ajoute (sans écraser) les réponses pertinentes dans les champs santé de la
+  // fiche liée. Déclenché par la praticienne après relecture.
   app.post("/api/anamnesis-responses/:id/apply-to-client", requireAuth, async (req: AuthedRequest, res) => {
-    const resp = await storage.getAnamnesisResponse(Number(req.params.id));
-    if (!resp || resp.userId !== req.userId) return res.status(404).json({ message: "Réponse introuvable" });
+    const resp = await ownResponse(req);
+    if (!resp) return res.status(404).json({ message: "Réponse introuvable" });
     if (!resp.submittedAt || !resp.answers) return res.status(400).json({ message: "Ce questionnaire n'a pas encore été rempli." });
     if (!resp.clientId) return res.status(400).json({ message: "Cette réponse n'est rattachée à aucune fiche cliente." });
-    const client = await storage.getClient(resp.clientId);
-    if (!client || client.userId !== req.userId) return res.status(404).json({ message: "Fiche cliente introuvable" });
+    const client = await ownClient(req.userId!, resp.clientId);
+    if (!client) return res.status(404).json({ message: "Fiche cliente introuvable" });
 
-    const tpl = resp.templateId ? await storage.getAnamnesisTemplate(resp.templateId) : null;
-    let questions: Array<{ id: string; label: string }> = [];
-    try { questions = JSON.parse(tpl?.questions || "[]"); } catch { questions = []; }
-    let answers: Record<string, string | string[] | number> = {};
-    try { answers = JSON.parse(resp.answers); } catch { answers = {}; }
+    const tpl = await templateOf(resp);
+    const { skipped, ...mapped } = mapAnswersToClientFields(questionsOfResponse(resp, tpl), parseAnswers(resp.answers));
 
-    const mapped = mapAnswersToClientFields(questions, answers);
-    if (!mapped.allergies && !mapped.antecedents && !mapped.lifestyleNotes) {
-      return res.status(400).json({ message: "Aucune réponse ne correspond aux champs Allergies, Antécédents ou Hygiène de vie." });
+    const jour = new Date(resp.submittedAt).toLocaleDateString("fr-FR", { timeZone: APP_TZ });
+    const entete = `— Questionnaire « ${(tpl?.name || "Anamnèse").replace(/\s+/g, " ")} » du ${jour} à ${formatHeureCabinet(resp.submittedAt)} —`;
+    const patch: Partial<Client> = {};
+    const applied: Partial<Record<HealthField, boolean>> = {};
+    const full: HealthField[] = [];
+    for (const [field, ajout] of Object.entries(mapped) as [HealthField, string | null][]) {
+      const existant = client[field]?.trim() || "";
+      // Déjà reporté : même en-tête, ou même texte pour un report d'avant cet en-tête.
+      if (!ajout || existant.includes(entete) || existant.includes(ajout)) continue;
+      const texte = [existant, `${entete}\n${ajout}`].filter(Boolean).join("\n\n");
+      if (texte.length > (MAX_FIELD_LENGTH[field] ?? Infinity)) { full.push(field); continue; }
+      patch[field] = texte;
+      applied[field] = true;
     }
-
-    const dateStr = new Date(resp.submittedAt).toLocaleDateString("fr-FR");
-    const entete = `— Importé de l'anamnèse du ${dateStr} —`;
-    const append = (existant: string | null | undefined, ajout: string | null) =>
-      ajout ? [existant?.trim(), `${entete}\n${ajout}`].filter(Boolean).join("\n\n") : existant ?? null;
-
-    const updated = await storage.updateClient(client.id, {
-      allergies: append(client.allergies, mapped.allergies),
-      antecedents: append(client.antecedents, mapped.antecedents),
-      lifestyleNotes: append(client.lifestyleNotes, mapped.lifestyleNotes),
-    } as any);
-    res.json({ ok: true, client: updated, applied: {
-      allergies: !!mapped.allergies, antecedents: !!mapped.antecedents, lifestyleNotes: !!mapped.lifestyleNotes,
-    } });
+    if (full.length) {
+      return res.status(400).json({ message: "Le champ « Traitements en cours » de la fiche est trop rempli pour recevoir ces réponses : raccourcissez-le, puis recommencez." });
+    }
+    if (!Object.keys(applied).length) {
+      const rien = Object.values(mapped).every((v) => !v);
+      return res.status(400).json({
+        message: rien
+          ? "Aucune réponse ne correspond aux champs de la fiche : reprenez à la main ce qui compte."
+          : "Ces réponses sont déjà reportées dans la fiche.",
+      });
+    }
+    const updated = await storage.updateClient(client.id, patch as any);
+    res.json({ ok: true, client: updated, applied, skipped });
   });
 
   // ── Génération IA d'un programme depuis une anamnèse soumise (action 15) ──
@@ -319,51 +437,37 @@ export function registerAnamneseRoutes(app: Express): void {
   // tout envoi (même logique de validation humaine que le pont Naturobot).
   app.post("/api/anamnesis-responses/:id/generate-programme", requireAuth, async (req: AuthedRequest, res) => {
     try {
-      const resp = await storage.getAnamnesisResponse(Number(req.params.id));
-      if (!resp || resp.userId !== req.userId) return res.status(404).json({ message: "Réponse introuvable" });
+      const resp = await ownResponse(req);
+      if (!resp) return res.status(404).json({ message: "Réponse introuvable" });
       if (!resp.submittedAt || !resp.answers) {
         return res.status(400).json({ message: "Ce questionnaire n'a pas encore été rempli par la cliente." });
       }
 
-      const day = new Date().toISOString().slice(0, 10);
-      if ((await storage.incrementAiChatUsage(req.userId!, day)) > AI_DAILY_LIMIT) {
-        return res.status(429).json({ message: `Limite quotidienne atteinte (${AI_DAILY_LIMIT} générations/jour). Réessaie demain.` });
+      if ((await storage.incrementAiChatUsage(req.userId!, zonedDateKey(Date.now()))) > AI_DAILY_LIMIT) {
+        return res.status(429).json({ message: `Limite quotidienne atteinte (${AI_DAILY_LIMIT} générations/jour). Réessayez demain.` });
       }
 
-      const tpl = resp.templateId ? await storage.getAnamnesisTemplate(resp.templateId) : null;
-      let questions: Array<{ id: string; label: string }> = [];
-      try { questions = JSON.parse(tpl?.questions || "[]"); } catch { questions = []; }
-      let answers: Record<string, string | string[] | number> = {};
-      try { answers = JSON.parse(resp.answers); } catch { answers = {}; }
-
-      let clientFirstName: string | null = null;
-      let clientName: string | null = null;
-      if (resp.clientId) {
-        const c = await storage.getClient(resp.clientId);
-        if (c && c.userId === req.userId) {
-          clientFirstName = c.firstName;
-          clientName = `${c.firstName} ${c.lastName}`.trim();
-        }
-      }
-
+      const tpl = await templateOf(resp);
+      const client = await ownClient(req.userId!, resp.clientId);
       const prompt = buildProgrammePrompt({
         templateName: tpl?.name || "Anamnèse",
-        questions,
-        answers,
-        clientFirstName,
+        questions: questionsOfResponse(resp, tpl),
+        answers: parseAnswers(resp.answers),
+        clientFirstName: client?.firstName,
+        clientHealth: client ? clientHealthLines(client) : undefined,
       });
       const markdown = await completeText([
         { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: prompt },
       ]);
       const sections = programmeFromMarkdown(markdown);
-      if (!sections.length) return res.status(502).json({ message: "La génération n'a rien produit d'exploitable, réessaie." });
+      if (!sections.length) return res.status(502).json({ message: "La génération n'a rien produit d'exploitable, réessayez." });
 
       const prog = await storage.createProgram({
         userId: req.userId!,
-        clientId: resp.clientId ?? null,
+        clientId: client?.id ?? null,
         appointmentId: resp.appointmentId ?? null,
-        title: `Programme proposé — ${clientName || tpl?.name || "anamnèse"}`,
+        title: `Programme proposé — ${client ? `${client.firstName} ${client.lastName}`.trim() : tpl?.name || "anamnèse"}`,
         content: JSON.stringify(sections),
         status: "draft",
       });
@@ -371,56 +475,92 @@ export function registerAnamneseRoutes(app: Express): void {
       res.json(prog);
     } catch (e: any) {
       if (e?.status === 503) return res.status(503).json({ message: "La génération IA n'est pas disponible (clé API absente)." });
-      console.error("[anamnese generate-programme]", e?.message || e);
-      res.status(502).json({ message: "La génération a échoué, réessaie dans un instant." });
+      console.error("[anamnese generate-programme]", errorSummary(e));
+      res.status(502).json({ message: "La génération a échoué, réessayez dans un instant." });
     }
   });
 
   // ── Endpoints publics par token (sans auth) ───────────────────────────────
 
-  // GET /api/public/anamnese/:token — retourne le template (nom + questions) si non soumis
+  // GET /api/public/anamnese/:token — questionnaire à remplir, avec le brouillon d'un lien personnel
   app.get("/api/public/anamnese/:token", async (req, res) => {
     const resp = await storage.getAnamnesisResponseByToken(req.params.token);
     if (!resp) return res.status(404).json({ message: "Questionnaire introuvable" });
-    if (resp.submittedAt) return res.status(410).json({ message: "Ce questionnaire a déjà été soumis." });
-    if (!resp.templateId) return res.status(404).json({ message: "Questionnaire sans modèle" });
-    const tpl = await storage.getAnamnesisTemplate(resp.templateId);
-    if (!tpl) return res.status(404).json({ message: "Modèle introuvable" });
-    let questions: unknown[] = [];
-    try { questions = JSON.parse(tpl.questions || "[]"); } catch { questions = []; }
-    res.json({ name: tpl.name, description: tpl.description ?? null, questions });
+    const practitioner = practitionerCard(await storage.getUserById(resp.userId));
+    if (resp.submittedAt) return res.status(410).json({ message: "Ce questionnaire a déjà été soumis.", practitioner });
+    const tpl = await templateOf(resp);
+    if (!tpl) return res.status(404).json({ message: "Questionnaire introuvable" });
+    res.json({
+      name: tpl.name,
+      description: tpl.description ?? null,
+      questions: parseQuestions(tpl.questions),
+      practitioner,
+      // Sans fiche, le lien peut changer de mains : on demande qui répond et on ne garde aucun brouillon.
+      personal: !!resp.clientId,
+      draft: resp.clientId ? parseAnswers(resp.draftAnswers) : {},
+    });
+  });
+
+  /** Lit et contrôle un envoi public. Répond elle-même en cas de refus. */
+  async function readPublicAnswers(req: Request<{ token: string }>, res: Response) {
+    const resp = await storage.getAnamnesisResponseByToken(req.params.token);
+    if (!resp) { res.status(404).json({ message: "Questionnaire introuvable" }); return null; }
+    const parsed = submitAnswersSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ message: "Données invalides", errors: parsed.error.errors }); return null; }
+    const answers = JSON.stringify(parsed.data.answers);
+    if (tooLong(answers)) {
+      res.status(400).json({ message: "Vos réponses sont trop longues pour être envoyées : raccourcissez les plus détaillées." });
+      return null;
+    }
+    return { resp, answers, data: parsed.data };
+  }
+
+  const ALREADY_SUBMITTED = { message: "Ce questionnaire a déjà été soumis." };
+
+  // PUT /api/public/anamnese/:token/draft — réponses en cours, gardées pour un lien personnel
+  app.put("/api/public/anamnese/:token/draft", async (req, res) => {
+    const input = await readPublicAnswers(req, res);
+    if (!input) return;
+    if (!input.resp.clientId) return res.status(409).json({ message: "Ce lien ne garde pas les réponses en cours." });
+    // Relu dans la file : un brouillon parti juste avant l'envoi ne doit pas se poser sur la réponse.
+    const saved = await serialiserParUser(input.resp.userId, async () => {
+      const current = await storage.getAnamnesisResponse(input.resp.id);
+      if (!current || current.submittedAt) return false;
+      await storage.updateAnamnesisResponse(current.id, { draftAnswers: input.answers });
+      return true;
+    });
+    if (!saved) return res.status(410).json(ALREADY_SUBMITTED);
+    res.json({ ok: true });
   });
 
   // POST /api/public/anamnese/:token — enregistre les réponses
   app.post("/api/public/anamnese/:token", async (req, res) => {
-    const resp = await storage.getAnamnesisResponseByToken(req.params.token);
-    if (!resp) return res.status(404).json({ message: "Questionnaire introuvable" });
-    if (resp.submittedAt) return res.status(410).json({ message: "Ce questionnaire a déjà été soumis." });
-    const parsed = submitAnswersSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
-
-    let scored: { score: number; label: string | null } | null = null;
-    if (resp.templateId) {
-      const tpl = await storage.getAnamnesisTemplate(resp.templateId);
-      let questions: { id: string; type: string; required?: boolean; reverse?: boolean }[] = [];
-      try { questions = JSON.parse(tpl?.questions || "[]"); } catch { questions = []; }
-      const missingIds = findMissingRequiredAnswers(questions, parsed.data.answers);
+    const input = await readPublicAnswers(req, res);
+    if (!input) return;
+    const { answers, data } = input;
+    const outcome = await serialiserParUser(input.resp.userId, async () => {
+      const resp = await storage.getAnamnesisResponse(input.resp.id);
+      if (!resp || resp.submittedAt) return { status: 410, body: ALREADY_SUBMITTED };
+      const tpl = await templateOf(resp);
+      const questions = parseQuestions(tpl?.questions);
+      const missingIds = findMissingRequiredAnswers(questions, data.answers);
       if (missingIds.length > 0) {
-        return res.status(400).json({
-          message: "Certaines réponses obligatoires sont manquantes",
-          missingQuestionIds: missingIds,
-        });
+        return { status: 400, body: { message: "Certaines réponses obligatoires sont manquantes", missingQuestionIds: missingIds } };
       }
-      // Lot 3a — bilan noté : score figé à la soumission (le modèle peut changer ensuite).
-      const scoring = parseScoring((tpl as any)?.scoring);
-      if (scoring) scored = scoreAnswers(questions, parsed.data.answers, scoring);
-    }
-
-    const updated = await storage.updateAnamnesisResponse(resp.id, {
-      answers: JSON.stringify(parsed.data.answers),
-      submittedAt: Date.now(),
-      ...(scored ? { score: scored.score, scoreLabel: scored.label } : {}),
-    } as any);
-    res.json({ ok: true, submittedAt: updated?.submittedAt });
+      // Lot 3a — bilan noté : score figé à la soumission (le modèle peut changer ensuite), comme les questions.
+      const scoring = parseScoring(tpl?.scoring);
+      const scored = scoring && scoreAnswers(questions, data.answers, scoring);
+      const updated = await storage.updateAnamnesisResponse(resp.id, {
+        answers,
+        questionsSnapshot: JSON.stringify(questions),
+        draftAnswers: null,
+        // Le formulaire l'exige ; une page ouverte avant sa mise en place ne l'envoie pas et ne doit pas rester bloquée.
+        respondentName: resp.clientId ? null : data.respondentName || null,
+        submittedAt: Date.now(),
+        ...(scored ? { score: scored.score, scoreLabel: scored.label } : {}),
+      });
+      return { status: 200, body: { ok: true, submittedAt: updated?.submittedAt } };
+    });
+    res.status(outcome.status).json(outcome.body);
   });
 }
