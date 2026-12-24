@@ -46,7 +46,25 @@ export type GoogleTokens = {
   token_type?: string | null;
   expiry_date?: number | null;
   id_token?: string | null;
+  // Posé quand Google refuse le jeton (invalid_grant) : seule une reconnexion le remplace.
+  revoked_at?: number | null;
 };
+
+/** Google a révoqué ou laissé expirer l'accès : réessayer ne sert à rien. */
+export function estAccesRefuse(e: any): boolean {
+  return /invalid_grant/.test(`${e?.message || ""} ${e?.response?.data?.error || ""}`);
+}
+
+/** Jeton stocké utilisable, ou `null` (absent, illisible, refusé par Google). */
+export function jetonGoogleActif(brut: string | null | undefined): GoogleTokens | null {
+  if (!brut) return null;
+  try {
+    const t = JSON.parse(brut) as GoogleTokens;
+    return t.revoked_at ? null : t;
+  } catch {
+    return null;
+  }
+}
 
 export function isGoogleConfigured() {
   return !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && google);
@@ -392,6 +410,7 @@ export async function listEventsFromCalendar(
       pageToken = res.data?.nextPageToken;
     } while (pageToken && out.length < maxResults);
   } catch (e: any) {
+    if (estAccesRefuse(e)) throw e; // l'appelant marque le jeton
     console.error("[google] list events failed:", e?.message || e);
     return null;
   }

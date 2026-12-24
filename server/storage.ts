@@ -1255,7 +1255,11 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(appointments.startAt));
   }
 
-  /** RDV terminés (status='completed' ou endAt passé) depuis ≥ beforeMs, sans demande d'avis déjà envoyée. */
+  /**
+   * RDV terminés (status='completed' ou endAt passé) depuis ≥ beforeMs, sans demande d'avis déjà envoyée.
+   * Un RDV Google importé plus de 2 jours après sa fin est écarté : relier son agenda (90 jours
+   * d'historique) ou rattraper une panne de synchro enverrait sinon une demande d'avis à chaque invité passé.
+   */
   async listAppointmentsForReviewRequest(userId: number, beforeMs: number): Promise<Appointment[]> {
     const rows = await db
       .select()
@@ -1269,6 +1273,7 @@ export class DatabaseStorage implements IStorage {
     return rows.filter((a: any) =>
       (a.status === "completed" || (a.status !== "cancelled" && a.status !== "blocked")) &&
       !a.reviewEmailSentAt &&
+      !(a.source === "google" && a.createdAt - a.endAt > 2 * 86400000) &&
       (a.clientEmail || a.clientId),
     ) as Appointment[];
   }

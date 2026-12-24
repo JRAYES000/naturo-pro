@@ -31,7 +31,7 @@ const patchAppointmentSchema = z.object({
   clientEmail: z.string().nullable().optional(),
   clientPhone: z.string().nullable().optional(),
   notesBefore: z.string().nullable().optional(),
-  location: z.string().nullable().optional(),
+  location: z.string().max(512).nullable().optional(),
   reminderSent: z.boolean().optional(),
   paymentStatus: z.enum(["unpaid", "paid", "partial"]).optional(),
   paymentAmountCents: z.number().int().min(0).optional(),

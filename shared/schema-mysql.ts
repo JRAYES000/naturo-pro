@@ -57,7 +57,7 @@ export const users = mysqlTable("users", {
   billingCountry: varchar("billing_country", { length: 100 }).default("France"),
   billingIban: varchar("billing_iban", { length: 64 }),
   billingBic: varchar("billing_bic", { length: 32 }),
-  billingLogoBase64: text("billing_logo_base64"), // image stockée en base64 (data URL)
+  billingLogoBase64: longtext("billing_logo_base64"), // image en base64 : 200 Ko acceptés par l'interface, text s'arrête à 64 Ko
   billingVatEnabled: boolean("billing_vat_enabled").notNull().default(false),
   billingVatRate: int("billing_vat_rate").notNull().default(2000), // 2000 = 20.00%, stocké *100
   billingLegalMention: text("billing_legal_mention"), // mention légale custom (sinon défaut)
@@ -163,7 +163,7 @@ export const invoices = mysqlTable("invoices", {
   sentAt: bigint("sent_at", { mode: "number" }),
   notes: text("notes"),
   // Snapshot praticienne (au moment de l'émission, figé même si Settings change ensuite)
-  practitionerSnapshot: text("practitioner_snapshot"), // JSON: nom, SIRET, adresse, IBAN, etc.
+  practitionerSnapshot: longtext("practitioner_snapshot"), // JSON: nom, SIRET, adresse, IBAN, logo en base64
   // Réforme facturation 2026 — mentions et données structurées (Factur-X).
   serviceDate: bigint("service_date", { mode: "number" }),             // date de la prestation (BT-72)
   operationCategory: varchar("operation_category", { length: 16 }),    // services | goods | mixed (figée à l'émission)
@@ -418,7 +418,7 @@ export const appointments = mysqlTable("appointments", {
   clientEmail: varchar("client_email", { length: 255 }),
   clientPhone: varchar("client_phone", { length: 50 }),
   notesBefore: text("notes_before"),
-  location: varchar("location", { length: 50 }),
+  location: varchar("location", { length: 512 }), // adresse ou lien visio venu de Google Agenda
   googleEventId: varchar("google_event_id", { length: 255 }),
   googleMeetLink: varchar("google_meet_link", { length: 512 }),
   stripeSessionId: varchar("stripe_session_id", { length: 255 }),

@@ -18,7 +18,7 @@ import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import {
   isGoogleConfigured, getAuthUrl, getTokensFromCode, decodeIdTokenEmail,
-  signState, verifyState,
+  signState, verifyState, jetonGoogleActif,
 } from "../google";
 import { importFromGoogleForUser } from "./helpers/google-sync";
 
@@ -83,7 +83,7 @@ export function registerGoogleRoutes(app: Express): void {
     let email: string | null = null;
     if (req.userId) {
       const u = await storage.getUserById(req.userId);
-      connected = !!(u?.googleCalendarToken);
+      connected = !!jetonGoogleActif(u?.googleCalendarToken);
       email = u?.googleCalendarEmail || null;
     }
     res.json({ configured, connected, email });
@@ -102,7 +102,7 @@ export function registerGoogleRoutes(app: Express): void {
   app.post("/api/google/sync-import", requireAuth, async (req: AuthedRequest, res) => {
     if (!isGoogleConfigured()) return res.status(400).json({ message: "Google non configuré" });
     const u = await storage.getUserById(req.userId!);
-    if (!u?.googleCalendarToken) return res.status(400).json({ message: "Compte Google non connecté" });
+    if (!jetonGoogleActif(u?.googleCalendarToken)) return res.status(400).json({ message: "Compte Google non connecté" });
     const stats = await importFromGoogleForUser(req.userId!);
     res.json({ ok: true, ...stats });
   });
