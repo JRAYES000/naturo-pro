@@ -38,7 +38,7 @@ import type {
   ClientPortalToken, ProgramCheckin, Medication,
 } from "@shared/schema-active";
 import type { AiDiscussion } from "@shared/schema";
-import { eq, and, gte, lte, desc, like, or, sql, isNull, inArray } from "drizzle-orm";
+import { eq, ne, and, gte, lte, desc, like, or, sql, isNull, inArray, getTableColumns } from "drizzle-orm";
 import { db, DB_DRIVER } from "./db";
 import { isDuplicateKeyError } from "./errors";
 import type { SeoProfile } from "./seo-pages";
@@ -46,6 +46,13 @@ import { rankThemes } from "./social-content";
 // Fonction pure (formatage du numéro) — pas de cycle : invoices.ts n'importe pas storage.
 import { buildInvoiceNumber, invoiceNumberPrefix, getYearFromMs } from "./invoices";
 import { isProvisionalNumber } from "./einvoicing/document";
+
+/**
+ * Facture sans l'identité figée de la praticienne : son logo en base64 pèse jusqu'à 270 Ko par
+ * document, et aucune liste ne l'affiche.
+ */
+export type InvoiceSummary = Omit<Invoice, "practitionerSnapshot">;
+const { practitionerSnapshot: _snapshot, ...INVOICE_SUMMARY } = getTableColumns(invoices);
 
 // Re-export db so that routes.ts can import it directly (backwards-compat)
 export { db };
@@ -341,6 +348,7 @@ export interface IStorage {
   // depositAmountCents, reviewEmailSentAt, createdAt.
   listAppointments(userId: number, from?: number, to?: number): Promise<AppointmentListRow[]>;
   listAllAppointments(userId: number): Promise<Appointment[]>;
+  listAppointmentCategories(userId: number, ids: number[]): Promise<Array<{ id: number; categoryId: number | null }>>;
   getAppointment(id: number): Promise<Appointment | undefined>;
   // Consommateur unique : server/routes/helpers/google-sync.ts (import Google Calendar).
   // N'utilise que id/source/location/notesBefore/status sur le RDV existant.
@@ -379,18 +387,21 @@ export interface IStorage {
   listAppointmentsForReviewRequest(userId: number, beforeMs: number): Promise<Appointment[]>;
 
   // Invoices
-  listInvoices(userId: number, opts?: { status?: string; from?: number; to?: number; clientId?: number }): Promise<Invoice[]>;
+  listInvoices(userId: number, opts?: { status?: string; from?: number; to?: number; clientId?: number }): Promise<InvoiceSummary[]>;
+  listInvoicesFull(userId: number): Promise<Invoice[]>;
+  listInvoiceNumbers(userId: number, prefix: string): Promise<string[]>;
   getInvoice(id: number): Promise<Invoice | undefined>;
   getInvoiceItems(invoiceId: number): Promise<InvoiceItem[]>;
   createInvoice(data: InsertInvoice & { createdAt: number; updatedAt: number }): Promise<Invoice>;
   updateInvoice(id: number, patch: Partial<Invoice>): Promise<Invoice | undefined>;
   deleteInvoice(id: number): Promise<void>;
   replaceInvoiceItems(invoiceId: number, items: InsertInvoiceItem[]): Promise<InvoiceItem[]>;
-  getInvoiceByAppointment(appointmentId: number): Promise<Invoice | undefined>;
+  getInvoiceByAppointment(userId: number, appointmentId: number): Promise<Invoice | undefined>;
+  listCreditNotes(invoiceId: number): Promise<InvoiceSummary[]>;
   isStripeSessionProcessed(sessionId: string): Promise<boolean>;
   markStripeSessionProcessed(userId: number, sessionId: string, appointmentId: number | null): Promise<boolean>;
+  unmarkStripeSession(sessionId: string): Promise<void>;
   nextInvoiceCounter(userId: number, year: number): Promise<number>;
-  createInvoiceNumbered(year: number, data: Omit<InsertInvoice, "number"> & { createdAt: number; updatedAt: number }): Promise<Invoice>;
   issueInvoice(id: number, userId: number, now: number, patch: Partial<Invoice>): Promise<Invoice | undefined>;
 
   // PHASE 3.5-C — Email templates
@@ -437,6 +448,7 @@ export interface IStorage {
   createPackage(data: InsertPackage & { userId: number }): Promise<Package>;
   updatePackage(id: number, patch: Partial<Package>): Promise<Package | undefined>;
   usePackageSession(id: number, userId: number): Promise<Package | null>;
+  restorePackageSession(id: number, userId: number): Promise<Package | null>;
   deletePackage(id: number): Promise<void>;
 
   // Assistant IA — discussions
@@ -1020,6 +1032,13 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(appointments).where(eq(appointments.userId, userId));
   }
 
+  /** Prestation de chaque rendez-vous cité, quelle que soit sa date. */
+  async listAppointmentCategories(userId: number, ids: number[]): Promise<Array<{ id: number; categoryId: number | null }>> {
+    if (!ids.length) return [];
+    return db.select({ id: appointments.id, categoryId: appointments.categoryId }).from(appointments)
+      .where(and(eq(appointments.userId, userId), inArray(appointments.id, ids)));
+  }
+
   async getAppointment(id: number): Promise<Appointment | undefined> {
     return first(db.select().from(appointments).where(eq(appointments.id, id)));
   }
@@ -1186,13 +1205,26 @@ export class DatabaseStorage implements IStorage {
   async listInvoices(
     userId: number,
     opts?: { status?: string; from?: number; to?: number; clientId?: number },
-  ): Promise<Invoice[]> {
+  ): Promise<InvoiceSummary[]> {
     const conds = [eq(invoices.userId, userId)];
     if (opts?.status) conds.push(eq(invoices.status, opts.status));
     if (opts?.from) conds.push(gte(invoices.issueDate, opts.from));
     if (opts?.to) conds.push(lte(invoices.issueDate, opts.to));
     if (opts?.clientId) conds.push(eq(invoices.clientId, opts.clientId));
-    return db.select().from(invoices).where(and(...conds)).orderBy(desc(invoices.issueDate), desc(invoices.id));
+    return db.select(INVOICE_SUMMARY).from(invoices).where(and(...conds)).orderBy(desc(invoices.issueDate), desc(invoices.id));
+  }
+
+  /** Avec l'identité figée de chaque document : export RGPD seulement. */
+  async listInvoicesFull(userId: number): Promise<Invoice[]> {
+    return db.select().from(invoices).where(eq(invoices.userId, userId)).orderBy(desc(invoices.issueDate), desc(invoices.id));
+  }
+
+  async listInvoiceNumbers(userId: number, prefix: string): Promise<string[]> {
+    const rows: Array<{ number: string }> = await db
+      .select({ number: invoices.number })
+      .from(invoices)
+      .where(and(eq(invoices.userId, userId), like(invoices.number, `${prefix}%`)));
+    return rows.map((r) => r.number);
   }
 
   async getInvoice(id: number): Promise<Invoice | undefined> {
@@ -1232,8 +1264,18 @@ export class DatabaseStorage implements IStorage {
     return this.getInvoiceItems(invoiceId);
   }
 
-  async getInvoiceByAppointment(appointmentId: number): Promise<Invoice | undefined> {
-    return first(db.select().from(invoices).where(eq(invoices.appointmentId, appointmentId)));
+  /** Facture de la séance. Un devis lié au rendez-vous ou une facture annulée n'en tiennent pas lieu. */
+  async getInvoiceByAppointment(userId: number, appointmentId: number): Promise<Invoice | undefined> {
+    return first(db.select().from(invoices).where(and(
+      eq(invoices.userId, userId), eq(invoices.appointmentId, appointmentId),
+      ne(invoices.docType, "devis"), ne(invoices.status, "cancelled"),
+    )));
+  }
+
+  /** Avoirs, brouillons compris, qui corrigent cette facture. */
+  async listCreditNotes(invoiceId: number): Promise<InvoiceSummary[]> {
+    return db.select(INVOICE_SUMMARY).from(invoices)
+      .where(and(eq(invoices.creditedInvoiceId, invoiceId), eq(invoices.docType, "avoir")));
   }
 
   // ── Reminders log ─────────────────────────────────────────────────────────
@@ -1302,6 +1344,11 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
+  /** À n'appeler que si rien n'a été enregistré pour cette session : le rattrapage la reprendra. */
+  async unmarkStripeSession(sessionId: string): Promise<void> {
+    await db.delete(stripeProcessedSessions).where(eq(stripeProcessedSessions.sessionId, sessionId));
+  }
+
   async nextInvoiceCounter(userId: number, year: number): Promise<number> {
     // Le prochain numéro est DÉDUIT des factures déjà émises pour cette année-là,
     // et non d'un compteur stocké sur users.
@@ -1315,80 +1362,14 @@ export class DatabaseStorage implements IStorage {
     //
     // Cette fonction est en LECTURE SEULE : la concurrence est traitée en amont par
     // serialiserParUser et, en dernier ressort, par l'index UNIQUE(user_id, number)
-    // avec retry — cf. createInvoiceNumbered.
+    // avec retry — cf. issueInvoice.
     const prefixe = invoiceNumberPrefix(year);
-    const rows: Array<{ number: string }> = await db
-      .select({ number: invoices.number })
-      .from(invoices)
-      .where(and(eq(invoices.userId, userId), like(invoices.number, `${prefixe}%`)));
-
     let max = 0;
-    for (const r of rows) {
-      const n = Number(String(r.number).slice(prefixe.length));
+    for (const number of await this.listInvoiceNumbers(userId, prefixe)) {
+      const n = Number(number.slice(prefixe.length));
       if (Number.isInteger(n) && n > max) max = n;
     }
     return max + 1;
-  }
-
-  /**
-   * Crée une facture en lui attribuant son numéro.
-   *
-   * Trois protections empilées, parce qu'aucune ne suffit seule :
-   *
-   *  1. `nextInvoiceCounter` incrémente atomiquement (plus de read-modify-write).
-   *  2. Les créations d'un MÊME praticien sont sérialisées en mémoire. Sans ça,
-   *     l'incrément et la relecture du compteur ne forment pas un tout : sous
-   *     N appels concurrents, les N incréments s'exécutent d'abord et les N
-   *     lectures renvoient toutes la même valeur finale. Mesuré : 8 créations
-   *     simultanées produisaient 8 fois le même numéro.
-   *  3. L'index UNIQUE(user_id, number) est le filet de sécurité — il couvre le
-   *     cas multi-process (plusieurs workers Passenger), que le verrou mémoire ne
-   *     voit pas. Le perdant est rejeté par la base et retenté avec un numéro frais.
-   *
-   * ponytail: verrou en mémoire, donc efficace dans un seul process. Si l'app passe
-   * à plusieurs workers, c'est (3) qui tient — au prix de quelques retries. Passer à
-   * un verrou en base (SELECT … FOR UPDATE) seulement si ces retries deviennent visibles.
-   */
-  async createInvoiceNumbered(
-    year: number,
-    data: Omit<InsertInvoice, "number"> & { createdAt: number; updatedAt: number },
-  ): Promise<Invoice> {
-    const userId = (data as any).userId as number;
-    return serialiserParUser(userId, async () => {
-      let derniere: unknown;
-      for (let tentative = 1; tentative <= 8; tentative++) {
-        const number = buildInvoiceNumber(year, await this.nextInvoiceCounter(userId, year));
-        try {
-          return await this.createInvoice({ ...data, number } as any);
-        } catch (e: any) {
-          if (!isDuplicateKeyError(e)) throw e;
-          derniere = e;
-          console.warn(`[facture] numéro ${number} déjà pris, nouvel essai (${tentative}/8)`);
-        }
-      }
-      throw derniere;
-    });
-  }
-
-  /**
-   * Lot 4 — conversion d'un devis en facture : le même enregistrement reçoit un
-   * numéro de la séquence légale FACT- et bascule docType. Mêmes protections que
-   * createInvoiceNumbered (sérialisation par user + retry sur l'index unique).
-   */
-  async convertDevisToInvoice(id: number, userId: number, year: number): Promise<Invoice | undefined> {
-    return serialiserParUser(userId, async () => {
-      let derniere: unknown;
-      for (let tentative = 1; tentative <= 8; tentative++) {
-        const number = buildInvoiceNumber(year, await this.nextInvoiceCounter(userId, year));
-        try {
-          return await this.updateInvoice(id, { number, docType: "invoice", issueDate: Date.now() } as any);
-        } catch (e: any) {
-          if (!isDuplicateKeyError(e)) throw e;
-          derniere = e;
-        }
-      }
-      throw derniere;
-    });
   }
 
   /**
@@ -1398,7 +1379,12 @@ export class DatabaseStorage implements IStorage {
    * Le numéro n'est plus pris à la création du brouillon : supprimer un brouillon ne
    * laisse donc plus de trou dans la séquence, et l'ordre des numéros suit celui des
    * dates d'émission (art. 242 nonies A de l'annexe II du CGI : séquence chronologique
-   * et continue). Mêmes protections que createInvoiceNumbered.
+   * et continue).
+   *
+   * Lire le dernier numéro puis écrire le suivant doivent former un tout : les émissions d'une même
+   * praticienne passent une par une (8 créations simultanées donnaient 8 fois le même numéro).
+   * L'index UNIQUE(user_id, number) reste le filet si l'application tourne un jour en plusieurs
+   * processus : la perdante est refusée par la base et réessaie avec un numéro frais.
    *
    * Un brouillon créé avant cette règle porte déjà un numéro FACT- : il le garde.
    */
@@ -1751,6 +1737,18 @@ export class DatabaseStorage implements IStorage {
         updatedAt: Date.now(),
       } as any);
       return updated ?? null;
+    });
+  }
+
+  /** Rend une séance décomptée par erreur, sans descendre sous zéro. */
+  async restorePackageSession(id: number, userId: number): Promise<Package | null> {
+    return serialiserParUser(userId, async () => {
+      const pkg = await this.getPackage(id);
+      if (!pkg || pkg.userId !== userId || pkg.usedSessions <= 0) return null;
+      return (await dbUpdateReturning<Package>(packages, id, {
+        usedSessions: pkg.usedSessions - 1,
+        updatedAt: Date.now(),
+      } as any)) ?? null;
     });
   }
 

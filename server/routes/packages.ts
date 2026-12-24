@@ -8,13 +8,21 @@ import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { insertPackageSchema } from "@shared/schema-active";
 
-const patchPackageSchema = z.object({
+export const patchPackageSchema = z.object({
   name: z.string().min(1).max(255).optional(),
   totalSessions: z.number().int().positive().optional(),
   usedSessions: z.number().int().min(0).optional(),
   priceCents: z.number().int().min(0).optional(),
   notes: z.string().nullable().optional(),
 }).strict();
+
+/** Total trop petit pour les séances déjà faites : message, ou null si les deux nombres s'accordent. */
+export function sessionsConflict(total: number, used: number): string | null {
+  if (used <= total) return null;
+  return used > 1
+    ? `${used} séances sont déjà utilisées : le total ne peut pas être inférieur.`
+    : "Une séance est déjà utilisée : le total ne peut pas être inférieur.";
+}
 
 export function registerPackageRoutes(app: Express): void {
   // Liste tous les forfaits (optionnellement filtrée par clientId)
@@ -55,7 +63,17 @@ export function registerPackageRoutes(app: Express): void {
     const pkg = await storage.getPackage(id);
     if (!pkg || pkg.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const updated = await storage.usePackageSession(id, req.userId!);
-    if (!updated) return res.status(409).json({ message: "Ce forfait est déjà épuisé." });
+    if (!updated) return res.status(409).json({ message: "Toutes les séances de ce forfait sont déjà utilisées." });
+    res.json(updated);
+  });
+
+  // Rend une séance décomptée par erreur.
+  app.post("/api/packages/:id/restore-session", requireAuth, async (req: AuthedRequest, res) => {
+    const id = Number(req.params.id);
+    const pkg = await storage.getPackage(id);
+    if (!pkg || pkg.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
+    const updated = await storage.restorePackageSession(id, req.userId!);
+    if (!updated) return res.status(409).json({ message: "Aucune séance n'a été utilisée sur ce forfait." });
     res.json(updated);
   });
 
@@ -66,12 +84,9 @@ export function registerPackageRoutes(app: Express): void {
     if (!pkg || pkg.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = patchPackageSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
-    // Borner usedSessions au total
-    const patch = { ...parsed.data };
-    if (patch.usedSessions !== undefined) {
-      const total = patch.totalSessions ?? pkg.totalSessions;
-      patch.usedSessions = Math.min(patch.usedSessions, total);
-    }
+    const patch = parsed.data;
+    const conflict = sessionsConflict(patch.totalSessions ?? pkg.totalSessions, patch.usedSessions ?? pkg.usedSessions);
+    if (conflict) return res.status(400).json({ message: conflict });
     const updated = await storage.updatePackage(id, patch);
     res.json(updated);
   });

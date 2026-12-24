@@ -14,19 +14,22 @@
  */
 import type { Express, Response } from "express";
 import { storage } from "../storage";
+import { errorSummary } from "../errors";
 import { sendEmail } from "../email";
 import { generateInvoicePdf, buildPractitionerSnapshot, type PractitionerSnapshot } from "../invoices";
 import { createCheckoutSession, retrieveCheckoutSession } from "../stripe";
 import {
   renderPublicDocumentPage, renderUnavailablePage, renderUnsubscribePage, renderPractitionerNotice,
-  quoteState, invoicePayable, publiclyVisible, type PageNotice,
+  quoteState, quoteVersion, invoicePayable, publiclyVisible, pageNotice, practitionerDocumentUrl, type PageNotice,
 } from "../public-documents";
+import { dueCents } from "@shared/invoice-amounts";
+import { hasFullAccess } from "@shared/plan-access";
+import { creditedCentsOf } from "./helpers/invoices";
 import { reglerFactureDepuisSession } from "./helpers/stripe-invoice";
 import { getEmailConfigOrSystem } from "./helpers/email-sending";
 import type { Invoice } from "@shared/schema-active";
 
 const TOKEN_RE = /^[a-f0-9]{32}$/;
-const NOTICES: PageNotice[] = ["accepted", "refused", "paid", "cancelled_payment", "error"];
 
 function appUrl(): string {
   return process.env.APP_URL || "https://app.ecole-naturo.fr";
@@ -60,10 +63,11 @@ async function load(token: string) {
 
 const practitionerName = (snap: PractitionerSnapshot, user: any) => snap.companyName || snap.name || user?.name || "Votre praticienne";
 
-async function notifyPractitioner(user: any, subject: string, lines: string[], invoiceId: number) {
+async function notifyPractitioner(user: any, subject: string, lines: string[], inv: Invoice) {
   const cfg = getEmailConfigOrSystem(user);
   if (!cfg || !user?.email) return;
-  const mail = renderPractitionerNotice({ subject, lines, linkUrl: `${appUrl()}/#/app/invoices/${invoiceId}`, linkLabel: "Voir le document" });
+  const invoiceId = inv.id;
+  const mail = renderPractitionerNotice({ subject, lines, linkUrl: practitionerDocumentUrl(user, inv, appUrl()), linkLabel: "Voir le document" });
   const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
   if (!r.ok) console.error(`[public-doc] notification document=${invoiceId} : ${r.error}`);
 }
@@ -74,14 +78,16 @@ export function registerPublicDocumentRoutes(app: Express): void {
     if (!ctx) return sendHtml(res, 404, renderUnavailablePage());
     const { inv, user, snapshot } = ctx;
     const items = await storage.getInvoiceItems(inv.id);
-    const ok = String(req.query.ok || "");
     sendHtml(res, 200, renderPublicDocumentPage({
       doc: inv, items, token: inv.publicToken!,
       practitionerName: practitionerName(snapshot, user),
-      practitionerContact: snapshot.email || snapshot.phone || null,
+      practitionerEmail: snapshot.email || null,
+      practitionerPhone: snapshot.phone || null,
+      iban: snapshot.iban || null,
+      bic: snapshot.bic || null,
       onlinePayment: !!(user as any).stripeSecretKey,
-      notice: NOTICES.includes(ok as PageNotice) ? (ok as PageNotice) : null,
-      errorMessage: ok === "error" ? String(req.query.msg || "").slice(0, 200) || null : null,
+      creditedCents: await creditedCentsOf(inv),
+      notice: pageNotice(req.query.ok),
     }));
   });
 
@@ -109,12 +115,13 @@ export function registerPublicDocumentRoutes(app: Express): void {
     const ctx = await load(token);
     if (!ctx || ctx.inv.docType !== "devis") return sendHtml(res, 404, renderUnavailablePage());
     const { inv, user } = ctx;
-    const back = (q: string) => res.redirect(303, `/api/public/doc/${token}?${q}`);
-    if (quoteState(inv) !== "open") return back("ok=error&msg=" + encodeURIComponent("Ce devis n'attend plus de réponse."));
+    const back = (code: PageNotice) => res.redirect(303, `/api/public/doc/${token}?ok=${code}`);
+    if (quoteState(inv) !== "open") return back("closed");
     const signer = String(req.body?.signerName || "").replace(/\s+/g, " ").trim().slice(0, 120);
     if (signer.length < 2 || !req.body?.consent) {
-      return back("ok=error&msg=" + encodeURIComponent("Indiquez votre nom et cochez « bon pour accord » pour accepter."));
+      return back("consent");
     }
+    if (req.body?.version && req.body.version !== quoteVersion(inv)) return back("changed");
     const now = Date.now();
     await storage.updateInvoice(inv.id, { status: "accepted", quoteDecidedAt: now, quoteSignerName: signer, quoteDecisionNote: null } as any);
     if (inv.clientId) {
@@ -122,9 +129,9 @@ export function registerPublicDocumentRoutes(app: Express): void {
     }
     void notifyPractitioner(user, `Devis ${inv.number} accepté`, [
       `${signer} vient d'accepter le devis ${inv.number} en ligne (bon pour accord).`,
-      "Vous pouvez le convertir en facture depuis Naturo Pro.",
-    ], inv.id).catch(() => undefined);
-    back("ok=accepted");
+      ...(hasFullAccess(user) ? ["Vous pouvez le convertir en facture depuis Naturo Pro."] : []),
+    ], inv).catch(() => undefined);
+    back("accepted");
   });
 
   app.post("/api/public/doc/:token/refuse", async (req, res) => {
@@ -132,8 +139,8 @@ export function registerPublicDocumentRoutes(app: Express): void {
     const ctx = await load(token);
     if (!ctx || ctx.inv.docType !== "devis") return sendHtml(res, 404, renderUnavailablePage());
     const { inv, user } = ctx;
-    const back = (q: string) => res.redirect(303, `/api/public/doc/${token}?${q}`);
-    if (quoteState(inv) !== "open") return back("ok=error&msg=" + encodeURIComponent("Ce devis n'attend plus de réponse."));
+    const back = (code: PageNotice) => res.redirect(303, `/api/public/doc/${token}?ok=${code}`);
+    if (quoteState(inv) !== "open") return back("closed");
     const reason = String(req.body?.reason || "").trim().slice(0, 1000) || null;
     const now = Date.now();
     await storage.updateInvoice(inv.id, { status: "refused", quoteDecidedAt: now, quoteSignerName: null, quoteDecisionNote: reason } as any);
@@ -144,8 +151,8 @@ export function registerPublicDocumentRoutes(app: Express): void {
     void notifyPractitioner(user, `Devis ${inv.number} refusé`, [
       `${client} a refusé le devis ${inv.number}.`,
       ...(reason ? [`Motif : « ${reason} »`] : []),
-    ], inv.id).catch(() => undefined);
-    back("ok=refused");
+    ], inv).catch(() => undefined);
+    back("refused");
   });
 
   // ── Facture : paiement en ligne ─────────────────────────────────────────────
@@ -154,11 +161,12 @@ export function registerPublicDocumentRoutes(app: Express): void {
     const ctx = await load(token);
     if (!ctx) return sendHtml(res, 404, renderUnavailablePage());
     const { inv, user, snapshot } = ctx;
-    const back = (q: string) => res.redirect(303, `/api/public/doc/${token}?${q}`);
+    const back = (code: PageNotice) => res.redirect(303, `/api/public/doc/${token}?ok=${code}`);
     const key = (user as any).stripeSecretKey || "";
-    if (!invoicePayable(inv) || !key) return back("ok=error&msg=" + encodeURIComponent("Cette facture ne peut pas être réglée en ligne."));
+    const credited = await creditedCentsOf(inv);
+    if (!invoicePayable(inv, credited) || !key) return back("not_payable");
     const session = await createCheckoutSession(key, {
-      amountCents: inv.totalCents,
+      amountCents: dueCents(inv, credited),
       productName: `Facture ${inv.number} — ${practitionerName(snapshot, user)}`,
       customerEmail: inv.clientEmail || null,
       successUrl: `${appUrl()}/api/public/doc/${token}/paid?session_id={CHECKOUT_SESSION_ID}`,
@@ -167,7 +175,7 @@ export function registerPublicDocumentRoutes(app: Express): void {
     });
     if ("url" in session) return res.redirect(303, session.url);
     console.error("[public-doc pay] session Stripe :", session.error);
-    back("ok=error&msg=" + encodeURIComponent("Le paiement en ligne est momentanément indisponible. Réessayez plus tard."));
+    back("pay_unavailable");
   });
 
   app.get("/api/public/doc/:token/paid", async (req, res) => {
@@ -175,17 +183,18 @@ export function registerPublicDocumentRoutes(app: Express): void {
     const ctx = await load(token);
     if (!ctx) return sendHtml(res, 404, renderUnavailablePage());
     const { inv, user } = ctx;
-    const back = (q: string) => res.redirect(303, `/api/public/doc/${token}?${q}`);
+    const back = (code: PageNotice) => res.redirect(303, `/api/public/doc/${token}?ok=${code}`);
     const sessionId = String(req.query.session_id || "");
     const key = (user as any).stripeSecretKey || "";
-    if (!sessionId || !key) return back("ok=error&msg=" + encodeURIComponent("Lien de retour invalide."));
+    if (!sessionId || !key) return back("bad_return");
     const session = await retrieveCheckoutSession(key, sessionId);
     if (!session || String(session.metadata?.invoiceId) !== String(inv.id)) {
-      return back("ok=error&msg=" + encodeURIComponent("Impossible de vérifier le paiement auprès de Stripe."));
+      return back("unverified");
     }
-    if (session.payment_status !== "paid") return back("ok=cancelled_payment");
-    await reglerFactureDepuisSession(user, session);
-    back("ok=paid");
+    if (session.payment_status !== "paid") return back("cancelled_payment");
+    // L'argent est déjà encaissé : si l'enregistrement échoue, le rattrapage le reprendra.
+    await reglerFactureDepuisSession(user, session).catch((e) => console.error("[public-doc paid]", errorSummary(e)));
+    back("paid");
   });
 
   // ── Désinscription des messages groupés ───────────────────────────────────

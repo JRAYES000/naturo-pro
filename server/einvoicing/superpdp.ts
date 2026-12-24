@@ -251,8 +251,9 @@ export class SuperPdpClient {
 export function invoicePatchFromEvent(ev: SpdpEvent): Record<string, unknown> {
   const reason = ev.details?.map((d) => [d.reason, ...(d.notes || []).map((n) => n.content)].filter(Boolean).join(" — ")).filter(Boolean).join(" ; ");
   return {
-    einvoiceStatus: ev.status_code,
-    einvoiceStatusLabel: EINVOICE_STATUS_LABELS[ev.status_code] || ev.status_text || ev.status_code,
+    // Coupés à la taille des colonnes : un libellé trop long bloquerait tous les statuts suivants.
+    einvoiceStatus: ev.status_code.slice(0, 32),
+    einvoiceStatusLabel: (EINVOICE_STATUS_LABELS[ev.status_code] || ev.status_text || ev.status_code).slice(0, 255),
     einvoiceStatusAt: Date.parse(ev.created_at) || Date.now(),
     einvoiceError: EINVOICE_FAILURE_CODES.has(ev.status_code) ? (reason || ev.status_text || "Échec signalé par la plateforme") : null,
   };

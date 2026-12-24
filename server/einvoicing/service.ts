@@ -56,17 +56,29 @@ export function processingRuleFor(inv: Pick<Invoice, "clientType" | "clientCount
   return countryCode(inv.clientCountry) === "FR" ? "B2B" : "B2BInt";
 }
 
-/** Dépose le Factur-X d'une facture ou d'un avoir émis. */
+const sending = new Set<number>();
+
+/** Dépose le Factur-X d'une facture ou d'un avoir émis. Un second clic pendant l'envoi est refusé. */
 export async function transmitInvoice(userId: number, invoiceId: number): Promise<Invoice> {
+  if (sending.has(invoiceId)) throw new EInvoicingError("Transmission déjà en cours.", 409);
+  sending.add(invoiceId);
+  try {
+    return await deposit(userId, invoiceId);
+  } finally {
+    sending.delete(invoiceId);
+  }
+}
+
+async function deposit(userId: number, invoiceId: number): Promise<Invoice> {
   const conn = await storage.getEInvoicingConnection(userId);
-  if (!conn) throw new EInvoicingError("Connectez d'abord votre compte à la plateforme agréée (Réglages).", 409);
+  if (!conn) throw new EInvoicingError("Connectez d'abord votre compte à la plateforme agréée (Paramètres).", 409);
   const inv = await storage.getInvoice(invoiceId);
   if (!inv || inv.userId !== userId) throw new EInvoicingError("Facture introuvable.", 404);
   if (inv.docType === "devis") throw new EInvoicingError("Un devis ne se transmet pas.");
   if (inv.status === "draft" || isProvisionalNumber(inv.number)) throw new EInvoicingError("Émettez la facture avant de la transmettre.");
-  if (inv.einvoiceExternalId && inv.einvoiceStatus && inv.einvoiceStatus !== "api:invalid") {
-    throw new EInvoicingError("Cette facture a déjà été transmise.", 409);
-  }
+  if (inv.status === "cancelled") throw new EInvoicingError("Une facture annulée ne se transmet pas.", 409);
+  // Même refusée par la plateforme, elle y porte déjà ce numéro : la corriger passe par un avoir.
+  if (inv.einvoiceExternalId) throw new EInvoicingError("Cette facture a déjà été transmise.", 409);
   const rule = processingRuleFor(inv);
   const items = await storage.getInvoiceItems(inv.id);
   const credited = inv.creditedInvoiceId ? await storage.getInvoice(inv.creditedInvoiceId) : null;

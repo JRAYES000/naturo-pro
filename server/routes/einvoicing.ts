@@ -12,9 +12,12 @@ import type { Express } from "express";
 import crypto from "node:crypto";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { storage } from "../storage";
+import { messageForUser } from "../errors";
 import { buildPractitionerSnapshot } from "../invoices";
 import { checkSeller, type ComplianceIssue } from "../einvoicing/compliance";
-import { effectiveVatRegime, signedTotalCents } from "../einvoicing/document";
+import { effectiveVatRegime } from "../einvoicing/document";
+import { receivedCents } from "@shared/invoice-amounts";
+import { yearOf, yearRange } from "@shared/cabinet-period";
 import { digitsOnly, sirenFrom } from "../einvoicing/identifiers";
 import { signState, verifyState } from "../google";
 import { sealToken, openToken } from "../einvoicing/token-crypto";
@@ -118,12 +121,8 @@ export function registerEInvoicingRoutes(app: Express): void {
 
     let franchise: null | { year: number; revenueCents: number; thresholdCents: number; majoredCents: number } = null;
     if (regime === "franchise") {
-      const year = new Date().getFullYear();
-      const start = new Date(year, 0, 1).getTime();
-      const paid = await storage.listInvoices(req.userId!, { status: "paid" });
-      const revenueCents = paid
-        .filter((i) => (i as any).docType !== "devis" && i.paidAt && i.paidAt >= start)
-        .reduce((s, i) => s + signedTotalCents(i), 0);
+      const year = yearOf(Date.now());
+      const revenueCents = receivedCents(await storage.listInvoices(req.userId!, { status: "paid" }), yearRange(year));
       franchise = {
         year,
         revenueCents,
@@ -225,7 +224,7 @@ export function registerEInvoicingRoutes(app: Express): void {
     try {
       res.json(await syncStatuses(conn));
     } catch (e: any) {
-      res.status(e instanceof EInvoicingError ? e.status : 502).json({ message: e?.message || "Synchronisation impossible" });
+      res.status(e instanceof EInvoicingError ? e.status : 502).json({ message: messageForUser(e, "Synchronisation impossible") });
     }
   });
 
@@ -249,7 +248,7 @@ export function registerEInvoicingRoutes(app: Express): void {
         })),
       });
     } catch (e: any) {
-      res.status(e instanceof EInvoicingError ? e.status : 502).json({ message: e?.message || "Plateforme injoignable" });
+      res.status(e instanceof EInvoicingError ? e.status : 502).json({ message: messageForUser(e, "Plateforme injoignable") });
     }
   });
 
@@ -263,7 +262,7 @@ export function registerEInvoicingRoutes(app: Express): void {
       res.setHeader("Content-Disposition", `attachment; filename="facture-recue-${Number(req.params.id)}.${ext}"`);
       res.send(buffer);
     } catch (e: any) {
-      res.status(e instanceof EInvoicingError ? e.status : 502).json({ message: e?.message || "Téléchargement impossible" });
+      res.status(e instanceof EInvoicingError ? e.status : 502).json({ message: messageForUser(e, "Téléchargement impossible") });
     }
   });
 
@@ -273,7 +272,7 @@ export function registerEInvoicingRoutes(app: Express): void {
       const inv = await transmitInvoice(req.userId!, Number(req.params.id));
       res.json(inv);
     } catch (e: any) {
-      res.status(e instanceof EInvoicingError ? e.status : 502).json({ message: e?.message || "Transmission impossible" });
+      res.status(e instanceof EInvoicingError ? e.status : 502).json({ message: messageForUser(e, "Transmission impossible") });
     }
   });
 
@@ -291,6 +290,7 @@ export function registerEInvoicingRoutes(app: Express): void {
       if (!r.ok) return res.status(502).json({ message: "Annuaire des entreprises indisponible, réessayez plus tard." });
       const body: any = await r.json();
       const results = (body.results || []).map((x: any) => mapCompanyResult(x, digits.length === 14 ? digits : null));
+      if (cache.size >= 500) cache.delete(cache.keys().next().value!);
       cache.set(q, { at: Date.now(), data: results });
       res.json({ results });
     } catch (e: any) {

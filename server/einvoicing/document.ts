@@ -6,6 +6,9 @@
 import type { Invoice, InvoiceItem } from "@shared/schema-active";
 import { sirenFrom, siretFrom, normalizeVatNumber, countryCode } from "./identifiers";
 import { buildFacturxXml, type FacturxInvoice, type VatCategory } from "./facturx-xml";
+import { paidAtIssue } from "@shared/invoice-amounts";
+
+export { signedTotalCents } from "@shared/invoice-amounts";
 
 export type DocKind = "invoice" | "credit_note" | "quote";
 export type VatRegime = "franchise" | "simplifie" | "normal_mensuel" | "normal_trimestriel";
@@ -119,7 +122,9 @@ export interface InvoiceDocument {
   subtotalCents: number;  // montants toujours positifs, y compris pour un avoir
   vatCents: number;
   totalCents: number;
-  paid: { at: number; method: string | null } | null;
+  prepaidCents: number;   // déjà reçu quand la facture est émise
+  paid: { at: number; method: string | null; atIssue: boolean } | null;
+  cancelled: boolean;
   credited: { number: string; issueDate: number } | null;
   paymentTerms: string | null;
   legalMention: string | null;
@@ -158,12 +163,6 @@ export function categoryFromKinds(kinds: Array<string | null | undefined>): Oper
   const services = kinds.some((k) => k !== "goods");
   if (goods && services) return "mixed";
   return goods ? "goods" : "services";
-}
-
-/** Montant signé pour la comptabilité : un avoir vient en déduction du chiffre d'affaires. */
-export function signedTotalCents(inv: Pick<Invoice, "docType" | "totalCents">): number {
-  const t = inv.totalCents || 0;
-  return inv.docType === "avoir" ? -Math.abs(t) : t;
 }
 
 export function clientKind(v: string | null | undefined): ClientKind {
@@ -256,7 +255,11 @@ export function buildInvoiceDocument(
     subtotalCents: Math.abs(inv.subtotalCents || 0),
     vatCents: Math.abs(inv.vatCents || 0),
     totalCents: Math.abs(inv.totalCents || 0),
-    paid: inv.status === "paid" && inv.paidAt ? { at: inv.paidAt, method: inv.paymentMethod || null } : null,
+    prepaidCents: kind === "invoice" ? Math.min(inv.prepaidCents || 0, Math.abs(inv.totalCents || 0)) : 0,
+    paid: inv.status === "paid" && inv.paidAt
+      ? { at: inv.paidAt, method: inv.paymentMethod || null, atIssue: kind === "invoice" && paidAtIssue(inv) }
+      : null,
+    cancelled: inv.status === "cancelled",
     credited: credited ? { number: credited.number, issueDate: credited.issueDate } : null,
     paymentTerms: snap.paymentTerms || null,
     legalMention: snap.legalMention || null,
@@ -265,6 +268,7 @@ export function buildInvoiceDocument(
 }
 
 const PAYMENT_MEANS: Record<string, string> = { cash: "10", check: "20", card: "48" };
+const FRAMEWORK_LETTER: Record<OperationCategory, "B" | "S" | "M"> = { goods: "B", services: "S", mixed: "M" };
 
 /** Traduction du document en Factur-X (profil EN 16931 + règles françaises). */
 export function documentToFacturx(d: InvoiceDocument): FacturxInvoice {
@@ -286,16 +290,21 @@ export function documentToFacturx(d: InvoiceDocument): FacturxInvoice {
     notes.push({ subjectCode: "AAB", content: B2B_NOTES.AAB });
   }
   if (d.notes) notes.push({ content: d.notes });
+  // Réglée avant ou pendant l'émission : cadre « déjà payée » (B2, S2, M2), rien à payer, échéance au
+  // jour du paiement. Un règlement ultérieur ne change pas le fichier d'une facture déjà émise.
+  const settledAtIssue = !!d.paid?.atIssue;
+  const prepaidCents = settledAtIssue ? d.totalCents : d.prepaidCents;
+  const dueDate = settledAtIssue ? d.paid!.at : d.dueDate;
   const paymentMeansCode = d.seller.iban ? "58" : (d.paid?.method && PAYMENT_MEANS[d.paid.method]) || null;
   return {
     number: d.number,
     typeCode: d.kind === "credit_note" ? "381" : "380",
     issueDate: new Date(d.issueDate),
-    dueDate: d.dueDate ? new Date(d.dueDate) : null,
+    dueDate: dueDate ? new Date(dueDate) : null,
     // Date de la prestation, ou à défaut la date d'émission — comme sur le PDF
     // (et sans laisser vide le bloc de livraison, signalé par la règle PEPPOL-R008).
     deliveryDate: new Date(d.serviceDate || d.issueDate),
-    billingFramework: d.category === "goods" ? "B1" : d.category === "mixed" ? "M1" : "S1",
+    billingFramework: `${FRAMEWORK_LETTER[d.category]}${settledAtIssue ? 2 : 1}`,
     businessType,
     notes,
     seller: {
@@ -349,12 +358,12 @@ export function documentToFacturx(d: InvoiceDocument): FacturxInvoice {
     taxBasisTotalCents: d.subtotalCents,
     taxTotalCents: franchise ? 0 : d.vatCents,
     grandTotalCents: d.totalCents,
-    prepaidCents: 0,
-    duePayableCents: d.totalCents,
+    prepaidCents,
+    duePayableCents: d.totalCents - prepaidCents,
     paymentMeansCode,
     iban: d.seller.iban,
     bic: d.seller.bic,
-    paymentTermsText: d.paymentTerms || (d.dueDate ? null : "Paiement à réception"),
+    paymentTermsText: d.paymentTerms || (dueDate ? null : "Paiement à réception"),
     precedingInvoice: d.credited ? { number: d.credited.number, issueDate: new Date(d.credited.issueDate) } : null,
   };
 }

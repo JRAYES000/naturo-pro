@@ -15,26 +15,33 @@
 
 import type { Express } from "express";
 import { z } from "zod";
-import { isDuplicateKeyError } from "../errors";
-import { storage } from "../storage";
+import { isDuplicateKeyError, errorSummary, messageForUser } from "../errors";
+import { storage, serialiserParUser } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { sendEmail } from "../email";
 import {
   computeInvoiceTotals, computeItemTotal, buildPractitionerSnapshot,
   getYearFromMs, generateInvoicePdf, generateFacturxXml, renderInvoiceEmail,
-  buildDevisNumber, nextDevisSeq,
+  buildDevisNumber, devisNumberPrefix, nextDevisSeq, formatPriceCents,
   type PractitionerSnapshot,
 } from "../invoices";
 import {
-  buildInvoiceDocument, categoryFromKinds, provisionalNumber, CLIENT_KINDS,
+  buildInvoiceDocument, categoryFromKinds, isProvisionalNumber, provisionalNumber, CLIENT_KINDS,
 } from "../einvoicing/document";
 import { checkInvoice } from "../einvoicing/compliance";
 import { sirenFrom, siretFrom, normalizeVatNumber } from "../einvoicing/identifiers";
-import { createInvoiceFromAppointment, clientBillingFields } from "./helpers/invoices";
+import {
+  createInvoiceFromAppointment, clientBillingFields, creditedCentsOf, documentEmailConfig, settleCreditNotes, unsettleCreditNotes,
+} from "./helpers/invoices";
 import { reportPaymentIfTransmitted } from "../einvoicing/service";
-import { getEmailConfigForUser } from "./helpers/email-sending";
 import { publicDocumentUrl, invoicePayable } from "../public-documents";
-import type { Invoice } from "@shared/schema-active";
+import { dueCents } from "@shared/invoice-amounts";
+import type { Invoice, User } from "@shared/schema-active";
+
+/** Erreur à montrer telle quelle : le gestionnaire commun en reprend le statut et le message. */
+function refuse(status: number, message: string): Error {
+  return Object.assign(new Error(message), { status });
+}
 
 function parseSnapshot(inv: Invoice): PractitionerSnapshot {
   try {
@@ -55,6 +62,30 @@ async function creditedOf(inv: Invoice): Promise<Invoice | null> {
 function companyIds(raw: string | null | undefined): { clientSiren: string | null; clientSiret: string | null } {
   return { clientSiren: sirenFrom(raw), clientSiret: siretFrom(raw) };
 }
+
+/** Régime de TVA du moment : celui que recevra un brouillon à son émission. */
+const vatOf = (user: User) => ({ vatEnabled: !!user.billingVatEnabled, vatRate: user.billingVatRate ?? 2000 });
+
+/** Une fiche cliente ou un rendez-vous d'un autre compte ne s'attache pas à une facture. */
+async function assertOwnReferences(userId: number, clientId?: number | null, appointmentId?: number | null) {
+  if (clientId) {
+    const c = await storage.getClient(clientId);
+    if (!c || c.userId !== userId) throw refuse(400, "Fiche cliente introuvable.");
+  }
+  if (appointmentId) {
+    const a = await storage.getAppointment(appointmentId);
+    if (!a || a.userId !== userId) throw refuse(400, "Rendez-vous introuvable.");
+  }
+}
+
+const tooLong = (what: string, max: number) => `${what} : ${max} caractères au maximum.`;
+const text = (what: string, max: number) => z.string().max(max, tooLong(what, max));
+
+/** Premier message de zod : il est écrit pour la praticienne, le détail reste dans `errors`. */
+const invalid = (error: z.ZodError) => ({
+  message: error.issues.find((i) => i.code === "custom" || i.code === "too_big" || i.code === "too_small")?.message ?? "Données invalides",
+  errors: error.flatten(),
+});
 
 export function registerInvoiceRoutes(app: Express): void {
   // GET /api/invoices?status=&from=&to=&clientId=
@@ -84,10 +115,13 @@ export function registerInvoiceRoutes(app: Express): void {
     }
     const doc = buildInvoiceDocument(inv, items, seller, credited);
     const converted = inv.convertedInvoiceId ? await storage.getInvoice(inv.convertedInvoiceId) : null;
+    const creditNotes = inv.docType === "invoice" ? await storage.listCreditNotes(id) : [];
     res.json({
       ...inv,
       items,
       credited: credited ? { id: credited.id, number: credited.number, issueDate: credited.issueDate } : null,
+      creditedCents: await creditedCentsOf(inv),
+      creditNotes: creditNotes.map((c) => ({ id: c.id, number: c.number, status: c.status, totalCents: c.totalCents })),
       compliance: checkInvoice(doc, seller),
       // Lot 2b — lien public (devis à accepter, facture à régler) et facture issue du devis.
       publicUrl: inv.publicToken ? publicDocumentUrl(inv.publicToken) : null,
@@ -96,27 +130,28 @@ export function registerInvoiceRoutes(app: Express): void {
   });
 
   const invoiceItemSchema = z.object({
-    description: z.string().min(1),
+    description: text("Désignation", 2000).trim().min(1, "Chaque ligne a besoin d'une désignation."),
     // Entier : la colonne invoice_items.quantity est un INT. Le schéma acceptait un
     // décimal, que computeItemTotal tronquait ensuite en silence — saisir « 1,5 »
     // facturait 1 et « 0,5 » facturait 0,00 €, sans le moindre avertissement.
-    quantity: z.number().int().min(1).default(1),
-    unitPriceCents: z.number().int().nonnegative().default(0),
+    quantity: z.number().int().min(1, "Quantité : 1 au minimum.").max(1_000_000, "Quantité trop grande.").default(1),
+    unitPriceCents: z.number().int().nonnegative("Un prix ne peut pas être négatif : pour une remise, baissez le prix de la ligne.").max(100_000_000, "Prix trop élevé.").default(0),
     kind: z.enum(["service", "goods"]).default("service"),
   });
+  // Bornes des colonnes : au-delà, la base refuse l'enregistrement entier.
   const clientFieldsSchema = {
-    clientFirstName: z.string().optional(),
-    clientLastName: z.string().optional(),
-    clientEmail: z.string().optional(),
-    clientAddress: z.string().nullable().optional(),
-    clientPostalCode: z.string().nullable().optional(),
-    clientCity: z.string().nullable().optional(),
-    clientCountry: z.string().nullable().optional(),
+    clientFirstName: text("Prénom", 255).optional(),
+    clientLastName: text("Nom", 255).optional(),
+    clientEmail: text("E-mail", 255).optional(),
+    clientAddress: text("Adresse", 2000).nullable().optional(),
+    clientPostalCode: text("Code postal", 20).nullable().optional(),
+    clientCity: text("Ville", 255).nullable().optional(),
+    clientCountry: text("Pays", 100).nullable().optional(),
     clientType: z.enum(CLIENT_KINDS as [string, ...string[]]).nullable().optional(),
-    clientCompanyName: z.string().nullable().optional(),
+    clientCompanyName: text("Raison sociale", 255).nullable().optional(),
     // SIREN ou SIRET : un seul champ de saisie, normalisé côté serveur.
-    clientCompanyId: z.string().nullable().optional(),
-    clientVatNumber: z.string().nullable().optional(),
+    clientCompanyId: text("SIREN ou SIRET", 40).nullable().optional(),
+    clientVatNumber: text("N° de TVA", 32).nullable().optional(),
   };
   const invoiceCreateSchema = z.object({
     clientId: z.number().int().positive().nullable().optional(),
@@ -125,8 +160,8 @@ export function registerInvoiceRoutes(app: Express): void {
     issueDate: z.number().optional(),
     dueDate: z.number().nullable().optional(),
     serviceDate: z.number().nullable().optional(),
-    notes: z.string().nullable().optional(),
-    items: z.array(invoiceItemSchema).min(1),
+    notes: text("Notes", 10_000).nullable().optional(),
+    items: z.array(invoiceItemSchema).min(1, "Ajoutez au moins une ligne."),
     // Devis : même structure, numérotation séparée, hors comptabilité.
     docType: z.enum(["invoice", "devis"]).optional(),
   });
@@ -145,8 +180,9 @@ export function registerInvoiceRoutes(app: Express): void {
   // POST /api/invoices — brouillon de facture (numéro provisoire) ou devis
   app.post("/api/invoices", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = invoiceCreateSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.flatten() });
+    if (!parsed.success) return res.status(400).json(invalid(parsed.error));
     const data = parsed.data;
+    await assertOwnReferences(req.userId!, data.clientId, data.appointmentId);
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
 
@@ -160,8 +196,7 @@ export function registerInvoiceRoutes(app: Express): void {
       ? companyIds(data.clientCompanyId)
       : { clientSiren: client.clientSiren ?? null, clientSiret: client.clientSiret ?? null };
 
-    const vatEnabled = !!user.billingVatEnabled;
-    const vatRate = user.billingVatRate ?? 2000;
+    const { vatEnabled, vatRate } = vatOf(user);
     const totals = computeInvoiceTotals(data.items, vatEnabled, vatRate);
     const now = Date.now();
     const issueDate = data.docType === "devis" ? (data.issueDate || now) : now;
@@ -206,7 +241,7 @@ export function registerInvoiceRoutes(app: Express): void {
       // Numérotation devis : max existant + 1 sur le préfixe DEVIS-YYYY-, retry
       // sur l'index UNIQUE(user_id, number) en cas de course.
       // ponytail: pas de sérialisation par user ici — l'index unique suffit à ce volume.
-      const numbers = (await storage.listInvoices(req.userId!)).map((i) => i.number);
+      const numbers = await storage.listInvoiceNumbers(req.userId!, devisNumberPrefix(year));
       let derniere: unknown;
       for (let seq = nextDevisSeq(numbers, year), tentative = 0; tentative < 8; tentative++, seq++) {
         try {
@@ -234,27 +269,44 @@ export function registerInvoiceRoutes(app: Express): void {
     const apptId = Number(req.params.id);
     const appt = await storage.getAppointment(apptId);
     if (!appt || appt.userId !== req.userId) return res.status(404).json({ message: "RDV introuvable" });
-    const existing = await storage.getInvoiceByAppointment(apptId);
-    if (existing) {
-      const items = await storage.getInvoiceItems(existing.id);
-      return res.status(200).json({ ...existing, items, alreadyExists: true });
-    }
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
-    const inv = await createInvoiceFromAppointment(req.userId!, appt, user);
+    // Deux clics rapides : le second retrouve la facture du premier.
+    const { inv, alreadyExists } = await serialiserParUser(req.userId!, async () => {
+      const existing = await storage.getInvoiceByAppointment(req.userId!, apptId);
+      return existing
+        ? { inv: existing, alreadyExists: true }
+        : { inv: await createInvoiceFromAppointment(req.userId!, appt, user), alreadyExists: false };
+    });
     const items = await storage.getInvoiceItems(inv.id);
-    res.status(201).json({ ...inv, items });
+    res.status(alreadyExists ? 200 : 201).json({ ...inv, items, ...(alreadyExists ? { alreadyExists } : {}) });
   });
 
   /**
    * Émission d'un brouillon : numéro légal, date d'émission, identité de la praticienne
    * figée à jour, catégorie d'opération et totaux recalculés avec le régime de TVA en
    * vigueur (un avoir garde la TVA de la facture qu'il corrige).
+   *
+   * Seul passage vers un numéro légal, donc seul endroit où refuser un document vide, un avoir qui
+   * dépasse sa facture ou un total qui ne serait plus celui affiché à la praticienne.
    */
   async function issueDraft(inv: Invoice, userId: number, status: "issued" | "sent" | "paid", extra: Record<string, unknown> = {}) {
     const user = await storage.getUserById(userId);
     if (!user) throw new Error("Praticienne introuvable");
     const items = await storage.getInvoiceItems(inv.id);
+    if (!items.some((i) => i.totalCents)) {
+      throw refuse(400, "Ajoutez au moins une ligne d'un montant positif avant d'émettre.");
+    }
+    if (inv.creditedInvoiceId) {
+      const source = await creditedOf(inv);
+      const left = source ? Math.abs(source.totalCents) - (await creditedCentsOf(source)) : null;
+      if (source?.status === "cancelled") throw refuse(409, `La facture ${source.number} est annulée : elle n'a plus besoin d'avoir.`);
+      if (left !== null && Math.abs(inv.totalCents) > left) {
+        throw refuse(409, left > 0
+          ? `Cet avoir dépasse le montant encore créditable sur la facture ${source!.number} : ${formatPriceCents(left)}.`
+          : `La facture ${source!.number} est déjà entièrement créditée.`);
+      }
+    }
     const patch: Record<string, unknown> = {
       ...extra,
       status,
@@ -262,13 +314,18 @@ export function registerInvoiceRoutes(app: Express): void {
       operationCategory: categoryFromKinds(items.map((i) => i.kind)),
     };
     if (inv.docType !== "avoir") {
-      const vatEnabled = !!user.billingVatEnabled;
-      const vatRate = user.billingVatRate ?? 2000;
+      const { vatEnabled, vatRate } = vatOf(user);
       const totals = computeInvoiceTotals(items as any, vatEnabled, vatRate);
+      if (totals.totalCents !== inv.totalCents) {
+        throw refuse(409, `Votre régime de TVA a changé : ce brouillon passe de ${formatPriceCents(inv.totalCents)} à ${formatPriceCents(totals.totalCents)}. Ouvrez-le et enregistrez-le avant de l'émettre.`);
+      }
       Object.assign(patch, { vatEnabled, vatRate, ...totals });
+      // Séance déjà réglée en entier : la facture naît payée, sans rien réclamer à la cliente.
+      if ((inv.prepaidCents || 0) >= totals.totalCents) patch.status = "paid";
     }
-    if (status === "paid" && !extra.paidAt) patch.paidAt = Date.now();
-    return storage.issueInvoice(inv.id, userId, Date.now(), patch as any);
+    const now = Date.now();
+    if (patch.status === "paid") patch.paidAt = patch.paidAt ?? inv.paidAt ?? now;
+    return storage.issueInvoice(inv.id, userId, now, patch as any);
   }
 
   // POST /api/invoices/:id/issue — émission explicite (sans envoi)
@@ -278,10 +335,6 @@ export function registerInvoiceRoutes(app: Express): void {
     if (!inv || inv.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     if (inv.docType === "devis") return res.status(400).json({ message: "Un devis ne s'émet pas : convertissez-le en facture." });
     if (inv.status !== "draft") return res.status(409).json({ message: "Ce document est déjà émis." });
-    const items = await storage.getInvoiceItems(id);
-    if (!items.length || items.every((i) => !i.totalCents)) {
-      return res.status(400).json({ message: "Ajoutez au moins une ligne d'un montant positif avant d'émettre." });
-    }
     const updated = await issueDraft(inv, req.userId!, "issued");
     res.json({ ...updated, items: await storage.getInvoiceItems(id) });
   });
@@ -294,57 +347,67 @@ export function registerInvoiceRoutes(app: Express): void {
     if (inv.docType === "devis") return res.status(400).json({ message: "Un devis ne donne pas lieu à un avoir : modifiez-le directement." });
     if (inv.docType === "avoir") return res.status(400).json({ message: "On ne crée pas d'avoir sur un avoir." });
     if (inv.status === "draft") return res.status(400).json({ message: "Cette facture est encore en brouillon : modifiez-la directement plutôt que de créer un avoir." });
+    if (inv.status === "cancelled") return res.status(409).json({ message: "Cette facture est déjà annulée." });
 
-    const now = Date.now();
-    const sourceItems = await storage.getInvoiceItems(id);
-    const avoir = await storage.createInvoice({
-      userId: req.userId!,
-      status: "draft",
-      docType: "avoir",
-      number: provisionalNumber(now),
-      issueDate: now,
-      dueDate: null,
-      serviceDate: inv.serviceDate ?? null,
-      appointmentId: null,
-      clientId: inv.clientId ?? null,
-      clientFirstName: inv.clientFirstName,
-      clientLastName: inv.clientLastName,
-      clientEmail: inv.clientEmail,
-      clientAddress: inv.clientAddress,
-      clientPostalCode: inv.clientPostalCode,
-      clientCity: inv.clientCity,
-      clientCountry: inv.clientCountry ?? null,
-      clientType: inv.clientType ?? "particulier",
-      clientCompanyName: inv.clientCompanyName ?? null,
-      clientSiren: inv.clientSiren ?? null,
-      clientSiret: inv.clientSiret ?? null,
-      clientVatNumber: inv.clientVatNumber ?? null,
-      // Montants positifs : c'est le type « avoir » qui porte le sens (déduction).
-      subtotalCents: Math.abs(inv.subtotalCents || 0),
-      vatCents: Math.abs(inv.vatCents || 0),
-      totalCents: Math.abs(inv.totalCents || 0),
-      vatRate: inv.vatRate,
-      vatEnabled: inv.vatEnabled,
-      paymentMethod: null,
-      paidAt: null,
-      sentAt: null,
-      notes: null,
-      creditedInvoiceId: inv.id,
-      practitionerSnapshot: inv.practitionerSnapshot,
-      createdAt: now,
-      updatedAt: now,
-    } as any);
-    await storage.replaceInvoiceItems(avoir.id, sourceItems.map((it, i) => ({
-      invoiceId: avoir.id,
-      position: i,
-      description: it.description,
-      quantity: Math.abs(it.quantity || 1),
-      unitPriceCents: Math.abs(it.unitPriceCents || 0),
-      totalCents: Math.abs(it.totalCents || 0),
-      kind: it.kind || "service",
-    })) as any);
+    const { avoir, alreadyExists } = await serialiserParUser(req.userId!, async () => {
+      const pending = (await storage.listCreditNotes(id)).find((c) => c.status === "draft");
+      const existing = pending && (await storage.getInvoice(pending.id));
+      if (existing) return { avoir: existing, alreadyExists: true };
+      if ((await creditedCentsOf(inv)) >= Math.abs(inv.totalCents || 0)) {
+        throw refuse(409, "Cette facture est déjà entièrement créditée.");
+      }
+      const now = Date.now();
+      const sourceItems = await storage.getInvoiceItems(id);
+      const avoir = await storage.createInvoice({
+        userId: req.userId!,
+        status: "draft",
+        docType: "avoir",
+        number: provisionalNumber(now),
+        issueDate: now,
+        dueDate: null,
+        serviceDate: inv.serviceDate ?? null,
+        appointmentId: null,
+        clientId: inv.clientId ?? null,
+        clientFirstName: inv.clientFirstName,
+        clientLastName: inv.clientLastName,
+        clientEmail: inv.clientEmail,
+        clientAddress: inv.clientAddress,
+        clientPostalCode: inv.clientPostalCode,
+        clientCity: inv.clientCity,
+        clientCountry: inv.clientCountry ?? null,
+        clientType: inv.clientType ?? "particulier",
+        clientCompanyName: inv.clientCompanyName ?? null,
+        clientSiren: inv.clientSiren ?? null,
+        clientSiret: inv.clientSiret ?? null,
+        clientVatNumber: inv.clientVatNumber ?? null,
+        // Montants positifs : c'est le type « avoir » qui porte le sens (déduction).
+        subtotalCents: Math.abs(inv.subtotalCents || 0),
+        vatCents: Math.abs(inv.vatCents || 0),
+        totalCents: Math.abs(inv.totalCents || 0),
+        vatRate: inv.vatRate,
+        vatEnabled: inv.vatEnabled,
+        paymentMethod: null,
+        paidAt: null,
+        sentAt: null,
+        notes: null,
+        creditedInvoiceId: inv.id,
+        practitionerSnapshot: inv.practitionerSnapshot,
+        createdAt: now,
+        updatedAt: now,
+      } as any);
+      await storage.replaceInvoiceItems(avoir.id, sourceItems.map((it, i) => ({
+        invoiceId: avoir.id,
+        position: i,
+        description: it.description,
+        quantity: Math.abs(it.quantity || 1),
+        unitPriceCents: Math.abs(it.unitPriceCents || 0),
+        totalCents: Math.abs(it.totalCents || 0),
+        kind: it.kind || "service",
+      })) as any);
+      return { avoir, alreadyExists: false };
+    });
     const items = await storage.getInvoiceItems(avoir.id);
-    res.status(201).json({ ...avoir, items });
+    res.status(alreadyExists ? 200 : 201).json({ ...avoir, items, ...(alreadyExists ? { alreadyExists } : {}) });
   });
 
   // POST /api/invoices/:id/convert — devis → NOUVEAU brouillon de facture (numéro à
@@ -358,41 +421,46 @@ export function registerInvoiceRoutes(app: Express): void {
     if (devis.status === "refused" || devis.status === "cancelled") {
       return res.status(409).json({ message: "Ce devis est refusé ou annulé : il ne se convertit pas en facture." });
     }
-    if (devis.convertedInvoiceId) {
-      const existante = await storage.getInvoice(devis.convertedInvoiceId);
-      if (existante && existante.userId === req.userId) {
-        return res.json({ ...existante, items: await storage.getInvoiceItems(existante.id), alreadyConverted: true });
-      }
-    }
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
-    const now = Date.now();
-    const sourceItems = await storage.getInvoiceItems(id);
-    const facture = await storage.createInvoice({
-      userId: req.userId!, status: "draft", docType: "invoice", number: provisionalNumber(now),
-      issueDate: now, dueDate: null, serviceDate: devis.serviceDate ?? null,
-      appointmentId: devis.appointmentId ?? null, clientId: devis.clientId ?? null,
-      clientFirstName: devis.clientFirstName, clientLastName: devis.clientLastName, clientEmail: devis.clientEmail,
-      clientAddress: devis.clientAddress, clientPostalCode: devis.clientPostalCode, clientCity: devis.clientCity,
-      clientCountry: devis.clientCountry ?? null, clientType: devis.clientType ?? "particulier",
-      clientCompanyName: devis.clientCompanyName ?? null, clientSiren: devis.clientSiren ?? null,
-      clientSiret: devis.clientSiret ?? null, clientVatNumber: devis.clientVatNumber ?? null,
-      subtotalCents: devis.subtotalCents, vatCents: devis.vatCents, totalCents: devis.totalCents,
-      vatRate: devis.vatRate, vatEnabled: devis.vatEnabled,
-      paymentMethod: null, paidAt: null, sentAt: null,
-      notes: `Selon devis ${devis.number}.`,
-      practitionerSnapshot: JSON.stringify(buildPractitionerSnapshot(user)),
-      createdAt: now, updatedAt: now,
-    } as any);
-    await storage.replaceInvoiceItems(facture.id, sourceItems.map((it, i) => ({
-      invoiceId: facture.id, position: i, description: it.description, quantity: it.quantity,
-      unitPriceCents: it.unitPriceCents, totalCents: it.totalCents, kind: it.kind || "service",
-    })) as any);
-    await storage.updateInvoice(id, {
-      convertedInvoiceId: facture.id,
-      ...(devis.status === "accepted" ? {} : { status: "accepted", quoteDecidedAt: now }),
-    } as any);
-    res.status(201).json({ ...facture, items: await storage.getInvoiceItems(facture.id) });
+    // Relu dans la file : un double clic retrouve la facture du premier au lieu d'en créer une seconde.
+    const { facture, alreadyConverted } = await serialiserParUser(req.userId!, async () => {
+      const convertedId = (await storage.getInvoice(id))?.convertedInvoiceId;
+      const existante = convertedId ? await storage.getInvoice(convertedId) : null;
+      if (existante && existante.userId === req.userId && existante.status !== "cancelled") {
+        return { facture: existante, alreadyConverted: true };
+      }
+      const now = Date.now();
+      const sourceItems = await storage.getInvoiceItems(id);
+      const { vatEnabled, vatRate } = vatOf(user);
+      const totals = computeInvoiceTotals(sourceItems as any, vatEnabled, vatRate);
+      const facture = await storage.createInvoice({
+        userId: req.userId!, status: "draft", docType: "invoice", number: provisionalNumber(now),
+        issueDate: now, dueDate: null, serviceDate: devis.serviceDate ?? null,
+        appointmentId: devis.appointmentId ?? null, clientId: devis.clientId ?? null,
+        clientFirstName: devis.clientFirstName, clientLastName: devis.clientLastName, clientEmail: devis.clientEmail,
+        clientAddress: devis.clientAddress, clientPostalCode: devis.clientPostalCode, clientCity: devis.clientCity,
+        clientCountry: devis.clientCountry ?? null, clientType: devis.clientType ?? "particulier",
+        clientCompanyName: devis.clientCompanyName ?? null, clientSiren: devis.clientSiren ?? null,
+        clientSiret: devis.clientSiret ?? null, clientVatNumber: devis.clientVatNumber ?? null,
+        ...totals, vatRate, vatEnabled,
+        paymentMethod: null, paidAt: null, sentAt: null,
+        notes: [`Selon devis ${devis.number}.`, devis.notes].filter(Boolean).join("\n"),
+        practitionerSnapshot: JSON.stringify(buildPractitionerSnapshot(user)),
+        createdAt: now, updatedAt: now,
+      } as any);
+      await storage.replaceInvoiceItems(facture.id, sourceItems.map((it, i) => ({
+        invoiceId: facture.id, position: i, description: it.description, quantity: it.quantity,
+        unitPriceCents: it.unitPriceCents, totalCents: it.totalCents, kind: it.kind || "service",
+      })) as any);
+      await storage.updateInvoice(id, {
+        convertedInvoiceId: facture.id,
+        ...(devis.status === "accepted" ? {} : { status: "accepted", quoteDecidedAt: now }),
+      } as any);
+      return { facture, alreadyConverted: false };
+    });
+    const items = await storage.getInvoiceItems(facture.id);
+    res.status(alreadyConverted ? 200 : 201).json({ ...facture, items, ...(alreadyConverted ? { alreadyConverted } : {}) });
   });
 
   // POST /api/invoices/:id/share-link — lien public du document (créé au premier appel) :
@@ -406,9 +474,13 @@ export function registerInvoiceRoutes(app: Express): void {
     }
     const user = await storage.getUserById(req.userId!);
     const token = await storage.ensureInvoicePublicToken(id);
+    // Partager un devis, c'est l'envoyer : la cliente lit une version figée, à l'identité du jour.
+    if (inv.docType === "devis" && inv.status === "draft" && user) {
+      await storage.updateInvoice(id, { status: "sent", practitionerSnapshot: JSON.stringify(buildPractitionerSnapshot(user)) } as any);
+    }
     res.json({
       url: publicDocumentUrl(token),
-      payable: invoicePayable(inv) && !!(user as any)?.stripeSecretKey,
+      payable: invoicePayable(inv, await creditedCentsOf(inv)) && !!user?.stripeSecretKey,
     });
   });
 
@@ -420,8 +492,8 @@ export function registerInvoiceRoutes(app: Express): void {
     paidAt: z.number().nullable().optional(),
     dueDate: z.number().nullable().optional(),
     serviceDate: z.number().nullable().optional(),
-    notes: z.string().nullable().optional(),
-    items: z.array(invoiceItemSchema).optional(),
+    notes: text("Notes", 10_000).nullable().optional(),
+    items: z.array(invoiceItemSchema).min(1, "Ajoutez au moins une ligne.").optional(),
     ...clientFieldsSchema,
   });
   app.patch("/api/invoices/:id", requireAuth, async (req: AuthedRequest, res) => {
@@ -429,7 +501,7 @@ export function registerInvoiceRoutes(app: Express): void {
     const inv = await storage.getInvoice(id);
     if (!inv || inv.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = invoicePatchSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.flatten() });
+    if (!parsed.success) return res.status(400).json(invalid(parsed.error));
     const data = parsed.data;
 
     // Statuts du devis : réservés au devis, et un devis n'est jamais « émis » ni « payé ».
@@ -439,6 +511,13 @@ export function registerInvoiceRoutes(app: Express): void {
     }
     if (data.status && inv.docType === "devis" && (data.status === "issued" || data.status === "paid")) {
       return res.status(400).json({ message: "Un devis ne s'émet pas et ne se règle pas : convertissez-le en facture." });
+    }
+
+    if (data.status === "cancelled" && inv.status === "draft" && inv.docType !== "devis") {
+      return res.status(400).json({ message: "Un brouillon ne s'annule pas : supprimez-le." });
+    }
+    if (data.paidAt === null && (data.status ?? inv.status) === "paid") {
+      return res.status(400).json({ message: "Une facture payée a besoin d'une date de règlement." });
     }
 
     // ── Immuabilité d'une facture ÉMISE ────────────────────────────────────
@@ -457,8 +536,18 @@ export function registerInvoiceRoutes(app: Express): void {
             + `Créez un avoir ou un nouveau document. (champs refusés : ${touches.join(", ")})`,
         });
       }
-      if (data.status === "draft") {
+      // Un devis pas encore accepté se corrige ; la page publique refuse un accord donné sur l'ancienne version.
+      const reopenable = inv.docType === "devis" && !inv.convertedInvoiceId && ["sent", "refused", "expired"].includes(inv.status);
+      if (data.status === "draft" && !reopenable) {
         return res.status(409).json({ message: "Un document émis ne repasse pas en brouillon : créez un avoir pour le corriger." });
+      }
+      if (data.status && inv.docType !== "devis" && data.status !== "cancelled" && isProvisionalNumber(inv.number)) {
+        return res.status(409).json({ message: "Ce document n'a jamais été émis : créez-en un nouveau." });
+      }
+      // L'échéance et les notes s'impriment sur le document : la plateforme agréée détient déjà l'original.
+      if (inv.einvoiceExternalId
+        && ((data.dueDate !== undefined && data.dueDate !== inv.dueDate) || (data.notes !== undefined && (data.notes || null) !== (inv.notes || null)))) {
+        return res.status(409).json({ message: "Cette facture est transmise à la plateforme agréée : son échéance et ses notes ne changent plus." });
       }
     }
 
@@ -472,11 +561,14 @@ export function registerInvoiceRoutes(app: Express): void {
       if (data.clientCompanyId !== undefined) Object.assign(content, companyIds(data.clientCompanyId));
       if (data.clientVatNumber !== undefined) content.clientVatNumber = normalizeVatNumber(data.clientVatNumber);
       if (data.items) {
-        const totals = computeInvoiceTotals(data.items, !!inv.vatEnabled, inv.vatRate ?? 0);
-        Object.assign(content, totals);
-        await storage.replaceInvoiceItems(id, itemRows(id, data.items) as any);
+        // Régime de TVA du jour, celui de l'émission ; un avoir garde celui de la facture qu'il corrige.
+        const user = inv.docType === "avoir" ? null : await storage.getUserById(req.userId!);
+        const vat = user ? vatOf(user) : { vatEnabled: !!inv.vatEnabled, vatRate: inv.vatRate ?? 0 };
+        Object.assign(content, vat, computeInvoiceTotals(data.items, vat.vatEnabled, vat.vatRate));
       }
+      // L'en-tête d'abord : s'il est refusé, les lignes enregistrées restent en place.
       if (Object.keys(content).length) await storage.updateInvoice(id, content as any);
+      if (data.items) await storage.replaceInvoiceItems(id, itemRows(id, data.items) as any);
     }
 
     const tracking: Record<string, unknown> = {};
@@ -501,15 +593,21 @@ export function registerInvoiceRoutes(app: Express): void {
           Object.assign(tracking, { quoteDecidedAt: null, quoteSignerName: null, quoteDecisionNote: null });
         }
       }
-      // Auto-set paidAt si le statut passe à « payé » sans date
       if (data.status === "paid" && !inv.paidAt && data.paidAt === undefined) tracking.paidAt = Date.now();
+      // Règlement annulé : plus de date ni de mode, sinon la facture garderait la trace d'une recette.
+      const unpaid = inv.status === "paid" && (data.status === "issued" || data.status === "sent");
+      if (unpaid) {
+        Object.assign(tracking, { paidAt: null, paymentMethod: null });
+      }
+      if (inv.status === "paid" && data.status && data.status !== "paid") await unsettleCreditNotes(inv);
       updated = Object.keys(tracking).length ? await storage.updateInvoice(id, tracking as any) : await storage.getInvoice(id);
     }
     if (!updated) return res.status(404).json({ message: "Introuvable" });
+    if (updated.status === "paid" && inv.status !== "paid") await settleCreditNotes(updated);
     if (updated.status === "paid" && updated.einvoiceExternalId && !updated.einvoicePaidReportedAt) {
       // Statut « Encaissée » transmis à la plateforme agréée ; un échec n'empêche pas
       // d'enregistrer le règlement (nouvel essai au prochain enregistrement).
-      await reportPaymentIfTransmitted(updated).catch((e) => console.error("[einvoicing] encaissement :", e?.message || e));
+      await reportPaymentIfTransmitted(updated).catch((e) => console.error("[einvoicing] encaissement :", errorSummary(e)));
       updated = (await storage.getInvoice(id)) ?? updated;
     }
     const items = await storage.getInvoiceItems(id);
@@ -551,8 +649,8 @@ export function registerInvoiceRoutes(app: Express): void {
       res.setHeader("Content-Disposition", `inline; filename="${name}.pdf"`);
       res.send(pdf);
     } catch (e: any) {
-      console.error("[invoice pdf]", e?.message || e);
-      res.status(500).json({ message: "Erreur génération PDF" });
+      console.error("[invoice pdf]", errorSummary(e));
+      res.status(500).json({ message: "Le PDF n'a pas pu être préparé. Réessayez dans un instant." });
     }
   });
 
@@ -577,34 +675,39 @@ export function registerInvoiceRoutes(app: Express): void {
     const id = Number(req.params.id);
     let inv = await storage.getInvoice(id);
     if (!inv || inv.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
-    if (!inv.clientEmail) return res.status(400).json({ message: "Email du client manquant" });
+    if (!inv.clientEmail) return res.status(400).json({ message: "Ajoutez l'adresse e-mail de la cliente avant d'envoyer." });
     const user = await storage.getUserById(req.userId!);
-    const cfg = user ? getEmailConfigForUser(user) : null;
-    if (!cfg) return res.status(400).json({ message: "Configuration email manquante (clé Resend + adresse expéditeur)" });
+    if (!user) return res.status(401).json({ message: "Non authentifié" });
+    const cfg = documentEmailConfig(user);
+    if (!cfg) return res.status(400).json({ message: "L'envoi d'e-mails n'est pas disponible. Téléchargez le PDF ou copiez le lien du document." });
+
+    const wasDraft = inv.status === "draft";
+    if (wasDraft && inv.docType !== "devis") inv = (await issueDraft(inv, req.userId!, "issued"))!;
+    // À partir d'ici une facture porte son numéro légal : un échec d'envoi doit le dire.
+    const failed = (reason: string) => wasDraft && inv!.docType !== "devis"
+      ? `Facture émise sous le n° ${inv!.number}, mais l'e-mail n'est pas parti : ${reason} Vous pouvez la renvoyer.`
+      : `L'e-mail n'est pas parti : ${reason}`;
     try {
-      if (inv.status === "draft" && inv.docType !== "devis") {
-        const items = await storage.getInvoiceItems(id);
-        if (!items.length || items.every((i) => !i.totalCents)) {
-          return res.status(400).json({ message: "Ajoutez au moins une ligne d'un montant positif avant d'envoyer." });
-        }
-        inv = (await issueDraft(inv, req.userId!, "issued"))!;
-      }
       const items = await storage.getInvoiceItems(id);
-      const snapshot = inv.docType === "devis" && inv.status === "draft" && user ? buildPractitionerSnapshot(user) : parseSnapshot(inv);
+      const snapshot = inv.docType === "devis" && wasDraft ? buildPractitionerSnapshot(user) : parseSnapshot(inv);
       const pdf = await generateInvoicePdf(inv, items, snapshot, await creditedOf(inv));
-      // Lot 2b — lien public : un devis s'accepte en ligne ; une facture se règle par
-      // carte si la praticienne a branché Stripe.
+      const credited = await creditedCentsOf(inv);
+      // Lot 2b — lien public : un devis s'accepte en ligne ; une facture s'y règle, par carte si la
+      // praticienne a branché Stripe, sinon avec les coordonnées de virement.
       let action: { url: string; label: string } | null = null;
       if (inv.docType === "devis" && inv.status !== "cancelled") {
         action = { url: publicDocumentUrl(await storage.ensureInvoicePublicToken(id)), label: "Consulter et accepter le devis" };
-      } else if (invoicePayable(inv) && (user as any)?.stripeSecretKey) {
+      } else if (invoicePayable(inv, credited) && user.stripeSecretKey) {
         action = { url: publicDocumentUrl(await storage.ensureInvoicePublicToken(id)), label: "Régler en ligne" };
       }
       const email = renderInvoiceEmail({
         invoiceNumber: inv.number,
         clientFirstName: inv.clientFirstName || "",
-        practitionerName: snapshot.companyName || user?.name || "votre praticienne",
+        practitionerName: snapshot.companyName || user.name || "votre praticienne",
         totalCents: inv.totalCents,
+        paidCents: (inv.prepaidCents || 0) + credited,
+        settled: inv.docType === "invoice" && dueCents(inv, credited) === 0,
+        dueDate: inv.dueDate,
         notes: inv.notes,
         isDevis: inv.docType === "devis",
         isAvoir: inv.docType === "avoir",
@@ -616,14 +719,19 @@ export function registerInvoiceRoutes(app: Express): void {
         content: pdf,
         contentType: "application/pdf",
       }]);
-      if (!r.ok) return res.status(502).json({ message: r.error || "Erreur envoi" });
-      const patch: any = { sentAt: Date.now() };
+      if (!r.ok) {
+        console.error(`[invoice send] facture=${id} : ${r.error}`);
+        return res.status(502).json({ message: failed("le service d'envoi l'a refusé. Vérifiez l'adresse de la cliente et vos réglages d'e-mail dans Paramètres.") });
+      }
+      const patch: Record<string, unknown> = { sentAt: Date.now() };
       if (inv.status === "draft" || inv.status === "issued") patch.status = "sent";
-      const updated = await storage.updateInvoice(id, patch);
+      // Devis : la page en ligne doit porter la même identité que le PDF qui vient de partir.
+      if (wasDraft && inv.docType === "devis") patch.practitionerSnapshot = JSON.stringify(snapshot);
+      const updated = await storage.updateInvoice(id, patch as any);
       res.json({ ok: true, invoice: updated });
-    } catch (e: any) {
-      console.error("[invoice send]", e?.message || e);
-      res.status(500).json({ message: e?.message || "Erreur envoi facture" });
+    } catch (e) {
+      console.error("[invoice send]", errorSummary(e));
+      res.status(500).json({ message: failed(`${messageForUser(e, "une erreur est survenue").replace(/[.\s]*$/, "")}.`) });
     }
   });
 }
