@@ -2,6 +2,7 @@
 const EVENT_LABELS: Record<string, string> = {
   signup: "Inscription",
   signup_referral: "Inscription par parrainage",
+  paid_screen_viewed: "Écran payant affiché",
   paid_feature_blocked: "Fonction payante refusée",
   subscribe_click: "Clic sur l'abonnement",
   subscription_started: "Abonnement souscrit",
@@ -13,7 +14,7 @@ const EVENT_LABELS: Record<string, string> = {
 };
 
 /** Le parcours, dans l'ordre où il se vit. */
-export const EVENT_ORDER = ["signup", "signup_referral", "paid_feature_blocked", "subscribe_click", "subscription_started", "subscription_canceled"];
+export const EVENT_ORDER = ["signup", "signup_referral", "paid_screen_viewed", "paid_feature_blocked", "subscribe_click", "subscription_started", "subscription_canceled"];
 
 // Premier segment de l'adresse refusée (paidFeatureFromPath, shared/plan-access.ts).
 const FEATURE_LABELS: Record<string, string> = {

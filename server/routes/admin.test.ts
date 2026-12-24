@@ -29,7 +29,7 @@ const call = async (method: string, path: string, body?: unknown) => {
 const adminEmails = process.env.ADMIN_EMAILS;
 
 before(async () => {
-  const admin = await mk("chef", { plan: "active" });
+  const admin = await mk("chef", { plan: "active", emailVerifiedAt: now });
   adminId = admin.id;
   process.env.ADMIN_EMAILS = admin.email;
   const app = express();
@@ -86,9 +86,11 @@ test("se connecter à la place d'un compte : une heure, et une trace au nom de l
   const u = await mk("cible");
   const r = await call("POST", `/api/admin/users/${u.id}/impersonate`, {});
   assert.equal(r.status, 200);
-  const session = await storage.getSessionByToken(r.body.token);
+  const cookie = r.headers.get("set-cookie")!;
+  assert.match(cookie, /Max-Age=3600/);
+  assert.equal("token" in r.body, false, "le jeton reste dans le cookie, hors de portée des scripts");
+  const session = await storage.getSessionByToken(decodeURIComponent(cookie.match(/^[^=]+=([^;]+)/)![1]));
   assert.ok(session!.expiresAt <= Date.now() + IMPERSONATION_TTL_MS);
-  assert.match(r.headers.get("set-cookie")!, /Max-Age=3600/);
   const recent = (await call("GET", "/api/admin/analytics")).body.recent;
   const trace = recent.find((e: any) => e.event === "impersonation" && e.userId === adminId);
   assert.equal(JSON.parse(trace.metadata).targetId, u.id);

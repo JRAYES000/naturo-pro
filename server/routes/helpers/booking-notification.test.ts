@@ -22,7 +22,7 @@ test("renderNewBookingNotification — sujet, contenu et lien agenda corrects", 
   });
   assert.equal(r.subject, "Nouvelle réservation — Marie Durand, vendredi 14 août 2026 à 14h30");
   assert.ok(r.html.includes("Bilan naturopathique"));
-  assert.ok(r.html.includes("20,00 €"));
+  assert.match(r.html, /20,00\s€/);
   assert.ok(r.html.includes("https://app.ecole-naturo.fr/#/app/agenda"));
   assert.ok(!r.html.includes('/#/agenda"'), "le lien /#/agenda (sans /app) est une page 404");
   assert.ok(r.text.includes("marie@ex.fr"));

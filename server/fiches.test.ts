@@ -73,14 +73,14 @@ test("note : un envoi partiel ne touche pas aux autres rubriques", async () => {
   assert.deepEqual([note.motif, note.bilan, note.suivi], ["Fatigue", "Terrain", "Dans un mois"]);
 });
 
-test("rendez-vous : refusé à la suppression s'il porte une note écrite, pas pour une note vide", async () => {
+test("rendez-vous supprimé : annulé et gardé s'il porte une note écrite, effacé si la note est vide", async () => {
   const c = await newClient(), a = await newAppt(c.id), vide = await newAppt(c.id);
   const note = (await api("POST", `/api/appointments/${a.id}/note`, { motif: "Fatigue" })).body;
   await api("POST", `/api/appointments/${vide.id}/note`, { motif: " " });
-  assert.equal((await api("DELETE", `/api/appointments/${a.id}`)).status, 409);
-  assert.equal((await api("DELETE", `/api/appointments/${vide.id}`)).status, 200);
-  // Note restée seule après une ancienne suppression : elle s'ouvre et se corrige encore.
-  await storage.deleteAppointment(a.id);
+  assert.equal((await api("DELETE", `/api/appointments/${a.id}`)).body.kept, true);
+  assert.equal((await storage.getAppointment(a.id))!.status, "cancelled");
+  assert.equal((await api("DELETE", `/api/appointments/${vide.id}`)).body.kept, false);
+  assert.equal(await storage.getAppointment(vide.id), undefined);
   assert.equal((await api("GET", `/api/notes/${note.id}`)).body.motif, "Fatigue");
   assert.equal((await api("PATCH", `/api/notes/${note.id}`, { suivi: "x" })).body.motif, "Fatigue");
 });

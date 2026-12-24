@@ -69,7 +69,7 @@ before(async () => {
   const u = await storage.createUser({
     email: `parcours-${now}@example.invalid`, passwordHash: "x", googleId: null, name: "Claire Petit", slug, bio: "", photoUrl: null,
     phone: "0600000000", specialties: "[]", address: "3 rue du Parc", city: null, createdAt: now, plan: "trial", publicPageEnabled: true,
-    resendApiKey: "re_test", emailFromAddress: "cabinet@example.invalid",
+    resendApiKey: "re_test", emailFromAddress: "cabinet@example.invalid", emailVerifiedAt: now,
   } as any);
   userId = u.id;
   cat = (await storage.createCategory({ userId, name: "Consultation", durationMinutes: 60, priceCents: 6000 } as any)).id;
@@ -449,7 +449,7 @@ test("la ville n'est exigée que pour mettre la page en ligne", async () => {
   assert.equal(r.status, 400);
   assert.match(r.json.message, /ville/);
   await storage.updateUser(userId, { publicPageEnabled: true } as any);
-  assert.match((await call("PATCH", "/api/profile", { googleReviewUrl: "g.page/avis" })).json.message, /^Lien d'avis Google : lien invalide/);
+  assert.match((await call("PATCH", "/api/profile", { googleReviewUrl: "g.page/avis" })).json.message, /^Lien d'avis Google : lien incomplet/);
 });
 
 test("effacer une cliente efface aussi son message, son adresse et ses réservations sans fiche", async () => {

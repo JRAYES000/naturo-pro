@@ -11,7 +11,7 @@ import { zonedTimeToUtc } from "../../timezone";
 import { importFromGoogleForUser, syncApptAndSave, detacherAncienAgenda } from "./google-sync";
 
 const J = 86400000, H = 3600000;
-const { google } = createRequire(import.meta.url)("googleapis");
+const google = createRequire(import.meta.url)("googleapis/build/src/apis/calendar");
 const env = { id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET };
 const agenda = new Map<string, any>();
 let appels: { op: string; args: any }[] = [];

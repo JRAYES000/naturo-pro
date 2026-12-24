@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import express from "express";
-import { titleCase } from "@shared/display-name";
+import { fitTitle, profileTitle, titleCase } from "@shared/display-name";
 import { TRIAL_DAYS } from "@shared/plan-access";
 import { storage } from "./storage";
 import {
@@ -15,13 +15,12 @@ import {
 } from "./static";
 import {
   citySlug, isIndexable, missingForIndexing, groupByCity,
-  MIN_PROFILES_PER_CITY, fitTitle, renderRegisterBody, renderHomeBody,
+  MIN_PROFILES_PER_CITY, renderRegisterBody, renderHomeBody,
   renderDirectoryIndex, renderSoftwarePage, REGISTER_TITLE, renderLoginBody,
   renderCityMissing, buildHomeJsonLd, buildProfileJsonLd, LOGIN_TITLE, LOGIN_DESCRIPTION, REGISTER_DESCRIPTION,
   renderProfileBody, type SeoProfile,
 } from "./seo-pages";
 import { publicProfile } from "./routes/public";
-import { profileTitle } from "@shared/display-name";
 
 /** Compte les mots d'un fragment HTML (balises et entités retirées). */
 function countWords(html: string): number {
@@ -569,6 +568,8 @@ describe("routes publiques en production", () => {
     assert.equal(res.headers.get("location"), "/inscription?parrain=ABCD2345&utm_source=ads");
     assert.equal((await get("/register")).headers.get("location"), "/inscription");
   });
+});
+
 // ── Données de la fiche posées dans la page ──────────────────────────────────
 
 test("publicDataScript — la bio ne peut pas fermer le script, la photo importée reste dehors", () => {
