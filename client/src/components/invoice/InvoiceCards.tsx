@@ -9,6 +9,7 @@ import { PaymentFields } from "@/components/invoice/PaymentFields";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useCopy } from "@/hooks/use-copy";
 import { useToast } from "@/hooks/use-toast";
+import { formatDate } from "@/lib/format";
 import { apiRequest } from "@/lib/queryClient";
 import { fromDateInput, invalidateBilling, toDateInput } from "@/lib/invoicing";
 
@@ -20,7 +21,7 @@ export function ComplianceCard({ issues }: { issues: ComplianceIssue[] }) {
       <h2 className="mb-2 text-lg">Contrôle de conformité</h2>
       {issues.length === 0 ? (
         <p className="flex gap-2 text-sm">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
           Mentions obligatoires complètes.
         </p>
       ) : (
@@ -29,7 +30,7 @@ export function ComplianceCard({ issues }: { issues: ComplianceIssue[] }) {
             <li key={i.code} className="flex gap-2" data-testid={`text-compliance-${i.code}`}>
               {i.level === "erreur"
                 ? <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-label="À corriger" />
-                : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-label="À vérifier" />}
+                : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-label="À vérifier" />}
               <span>
                 {i.message}
                 {i.where === "reglages" && (
@@ -63,10 +64,10 @@ export function EInvoiceCard({ invoice: inv, canTransmit }: { invoice: Invoice; 
         <p className="flex gap-2 text-sm" data-testid="text-einvoice-status">
           {inv.einvoiceError
             ? <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-            : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />}
+            : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />}
           <span>
             {inv.einvoiceStatusLabel || inv.einvoiceStatus}
-            {inv.einvoiceStatusAt ? `, le ${new Date(inv.einvoiceStatusAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}` : ""}
+            {inv.einvoiceStatusAt ? `, le ${formatDate(inv.einvoiceStatusAt)}` : ""}
             {inv.einvoicePaidReportedAt ? " · encaissement transmis" : ""}
           </span>
         </p>

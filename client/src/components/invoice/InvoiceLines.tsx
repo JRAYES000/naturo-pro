@@ -4,10 +4,13 @@ import { Input } from "@/components/ui/input";
 import { NumberField, PriceField } from "@/components/NumberField";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatPrice } from "@/lib/format";
-import { lineTotal, newLine, type DraftLine, type LineKind, type LineProblem } from "@/lib/invoice-draft";
+import { lineTotal, NEGATIVE_PRICE, newLine, type DraftLine, type LineKind, type LineProblem } from "@/lib/invoice-draft";
 
 const KIND_LABELS: Record<LineKind, string> = { service: "Prestation", goods: "Produit" };
 const COLUMNS = "xl:grid xl:grid-cols-[minmax(0,1fr)_5rem_8rem_7rem_2.75rem] xl:gap-3";
+
+/** Erreur d'un nombre : sous les champs au téléphone, sous toute la ligne à l'ordinateur. */
+const UNDER_NUMBERS = "col-span-2 text-sm text-destructive xl:order-last xl:col-span-full";
 
 /** Lignes d'un brouillon. La nature passe sous la désignation, qui garde ainsi la place de se lire. */
 export function InvoiceLinesEditor({ lines, onChange, problem }: {
@@ -29,6 +32,8 @@ export function InvoiceLinesEditor({ lines, onChange, problem }: {
         const error = problem?.index === i ? problem : null;
         const invalid = (field: LineProblem["field"]) =>
           error?.field === field ? { "aria-invalid": true, "aria-describedby": `line-${i}-error` } : {};
+        // Dit dès la frappe : une remise saisie en moins ne s'enregistre pas.
+        const negative = (l.unitPriceCents ?? 0) < 0;
         const n = i + 1;
         return (
           <div key={i} className={`border-b pb-3 last:border-0 xl:items-start ${COLUMNS}`} data-testid={`row-item-${i}`}>
@@ -49,7 +54,7 @@ export function InvoiceLinesEditor({ lines, onChange, problem }: {
                   {Object.entries(KIND_LABELS).map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}
                 </SelectContent>
               </Select>
-              {error && <p id={`line-${i}-error`} role="alert" className="text-sm text-destructive">{error.message}</p>}
+              {error?.field === "description" && <p id={`line-${i}-error`} role="alert" className="text-sm text-destructive">{error.message}</p>}
             </div>
             <div className="mt-2 grid grid-cols-2 gap-3 xl:contents">
               <div>
@@ -72,10 +77,18 @@ export function InvoiceLinesEditor({ lines, onChange, problem }: {
                   className="text-right"
                   cents={l.unitPriceCents}
                   onCentsChange={(unitPriceCents) => update(i, { unitPriceCents })}
+                  signed
                   placeholder="0,00"
+                  {...(negative ? { "aria-invalid": true, "aria-describedby": `line-${i}-negative` } : {})}
                   data-testid={`input-item-price-${i}`}
                 />
               </div>
+              {error?.field === "quantity" && <p id={`line-${i}-error`} role="alert" className={UNDER_NUMBERS}>{error.message}</p>}
+              {negative && (
+                <p id={`line-${i}-negative`} role="alert" className={UNDER_NUMBERS} data-testid={`text-item-negative-${i}`}>
+                  {NEGATIVE_PRICE}
+                </p>
+              )}
             </div>
             <div className="mt-1 flex items-center justify-between xl:contents">
               <p className="text-sm font-bold tabular-nums xl:py-2 xl:text-right">
@@ -96,9 +109,12 @@ export function InvoiceLinesEditor({ lines, onChange, problem }: {
           </div>
         );
       })}
-      <Button type="button" variant="ghost" size="sm" className="text-primary" onClick={() => onChange([...lines, newLine()])} data-testid="button-add-item">
-        <Plus /> Ajouter une ligne
-      </Button>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Button type="button" variant="ghost" size="sm" className="-ml-3 text-primary" onClick={() => onChange([...lines, newLine()])} data-testid="button-add-item">
+          <Plus /> Ajouter une ligne
+        </Button>
+        <p className="text-xs text-muted-foreground">Une remise ? Baissez le prix unitaire et notez-la dans la désignation.</p>
+      </div>
     </div>
   );
 }

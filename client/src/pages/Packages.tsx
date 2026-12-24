@@ -24,14 +24,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { StatusBadge } from "@/components/StatusBadge";
 import { ToastAction } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useDialogGuard } from "@/hooks/use-dialog-guard";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth";
-import { formatPrice } from "@/lib/format";
-import { packageFormSchema, packageUpdateBody, remainingLabel, type PackageForm } from "@/lib/package-form";
+import { formatTarif } from "@/lib/format";
+import { isUsedUp, packageFormSchema, packageUpdateBody, remainingLabel, type PackageForm } from "@/lib/package-form";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { STATUS_PILL } from "@/lib/status";
 import { consumeIntent } from "@/lib/url-intent";
 
 const KEY = ["/api/packages"];
@@ -55,7 +56,10 @@ function Packages() {
     setClientFilter(String(found.clientId));
   }, [packages]);
   const clientOf = (p: Package) => clients.find((c) => c.id === p.clientId);
-  const displayed = clientFilter ? packages.filter((p) => p.clientId === Number(clientFilter)) : packages;
+  // Les forfaits en cours d'abord : ce sont eux qu'on vient décompter.
+  const displayed = packages
+    .filter((p) => !clientFilter || p.clientId === Number(clientFilter))
+    .sort((a, b) => Number(isUsedUp(a)) - Number(isUsedUp(b)));
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEY });
   const failed = (title: string) => (e: Error) => toast({ title, description: e.message, variant: "destructive" });
@@ -115,7 +119,7 @@ function Packages() {
   return (
     <AppLayout>
       <SubNav group="suivi" tabs={SUIVI_TABS} />
-      <PageHeader title="Forfaits" subtitle="Les séances prépayées de vos clientes." icon={Ticket} actions={packages.length > 0 && newButton} />
+      <PageHeader title="Forfaits" subtitle="Les séances prépayées de vos clientes." icon={Ticket} actions={(isLoading || error || packages.length > 0) && newButton} />
 
       <HelpNote title="Comment fonctionnent les forfaits ?">
         <p>
@@ -150,13 +154,16 @@ function Packages() {
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {displayed.map((p) => {
-            const done = p.usedSessions >= p.totalSessions;
+            const done = isUsedUp(p);
             return (
               <li key={p.id} className="card-naturo flex flex-col gap-3 p-5" data-testid={`card-package-${p.id}`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <h2 className="text-lg leading-tight [overflow-wrap:anywhere]" data-testid={`text-package-name-${p.id}`}>{p.name}</h2>
-                    <p className="mt-0.5 text-sm text-muted-foreground [overflow-wrap:anywhere]">{nameOf(clientOf(p))}</p>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+                      <span className="[overflow-wrap:anywhere]">{nameOf(clientOf(p))}</span>
+                      {done && <StatusBadge domain="package" status="done" />}
+                    </p>
                   </div>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -175,12 +182,10 @@ function Packages() {
                 <div>
                   <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
                     <span className="font-semibold" data-testid={`text-package-used-${p.id}`}>{remainingLabel(p)}</span>
-                    {done
-                      ? <span className={`${STATUS_PILL} bg-muted text-muted-foreground`}>Terminé</span>
-                      : !!p.priceCents && <span className="text-muted-foreground tabular-nums">{formatPrice(p.priceCents)}</span>}
+                    {!!p.priceCents && <span className="text-muted-foreground tabular-nums">{formatTarif(p.priceCents)}</span>}
                   </div>
                   <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                    <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, (p.usedSessions / p.totalSessions) * 100)}%` }} />
+                    <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, 1 - p.usedSessions / p.totalSessions) * 100}%` }} />
                   </div>
                 </div>
 
@@ -214,7 +219,9 @@ function Packages() {
 function PackageDialog({ pkg, initialClientId, clients, saving, onClose, onSave }: {
   pkg: Package | null; initialClientId: string; clients: Client[]; saving: boolean; onClose: () => void; onSave: (values: PackageForm) => void;
 }) {
-  const { register, handleSubmit, setValue, watch, formState: { errors, isSubmitted } } = useForm<PackageForm>({
+  const { register, handleSubmit, setValue, watch, formState: { errors, isSubmitted, isDirty, submitCount } } = useForm<PackageForm>({
+    // Le curseur se place plus bas : cliente et nombres ne sont pas des champs que la bibliothèque sait atteindre.
+    shouldFocusError: false,
     resolver: zodResolver(packageFormSchema),
     defaultValues: pkg
       ? { clientId: String(pkg.clientId), name: pkg.name, totalSessions: pkg.totalSessions, usedSessions: pkg.usedSessions, priceCents: pkg.priceCents, notes: pkg.notes ?? "" }
@@ -222,20 +229,25 @@ function PackageDialog({ pkg, initialClientId, clients, saving, onClose, onSave 
   });
   // Champ vidé : `null` le temps de la frappe, refusé par le contrôle à l'enregistrement.
   const setNumber = (name: "totalSessions" | "usedSessions") => (v: number | null) =>
-    setValue(name, v as number, { shouldValidate: isSubmitted });
+    setValue(name, v as number, { shouldValidate: isSubmitted, shouldDirty: true });
+  const { requestClose, dialogProps } = useDialogGuard(isDirty, "ce forfait", onClose);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (submitCount) form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [submitCount]);
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-w-md">
+    <Dialog open onOpenChange={(open) => { if (!open) void requestClose(); }}>
+      <DialogContent className="max-w-md" {...dialogProps}>
         <DialogHeader>
           <DialogTitle>{pkg ? "Modifier le forfait" : "Nouveau forfait"}</DialogTitle>
           <DialogDescription>{pkg ? `Forfait de ${nameOf(clients.find((c) => c.id === pkg.clientId))}.` : "Plusieurs séances vendues d'avance à une cliente."}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit(onSave)} className="space-y-4">
+        <form ref={form} onSubmit={handleSubmit(onSave)} className="space-y-4">
           {!pkg && (
             <div className="space-y-1.5">
               <Label htmlFor="pkg-client">Cliente</Label>
-              <ClientCombobox id="pkg-client" clients={clients} value={watch("clientId")} onChange={(v) => setValue("clientId", v, { shouldValidate: true })} emptyLabel="Choisir une cliente" testid="select-pkg-client" />
-              {errors.clientId && <p role="alert" className="text-sm text-destructive">{errors.clientId.message}</p>}
+              <ClientCombobox id="pkg-client" clients={clients} value={watch("clientId")} onChange={(v) => setValue("clientId", v, { shouldValidate: true, shouldDirty: true })} emptyLabel="Choisir une cliente" aria-invalid={!!errors.clientId} aria-describedby={errors.clientId && "pkg-client-error"} testid="select-pkg-client" />
+              {errors.clientId && <p id="pkg-client-error" role="alert" className="text-sm text-destructive">{errors.clientId.message}</p>}
             </div>
           )}
           <Field label="Nom du forfait" error={errors.name?.message}>
@@ -249,14 +261,14 @@ function PackageDialog({ pkg, initialClientId, clients, saving, onClose, onSave 
               <NumberField value={watch("usedSessions") ?? null} onValueChange={setNumber("usedSessions")} data-testid="input-pkg-used" />
             </Field>
             <Field label="Prix total (€)" optional>
-              <PriceField cents={watch("priceCents")} onCentsChange={(v) => setValue("priceCents", v)} data-testid="input-pkg-price" />
+              <PriceField cents={watch("priceCents")} onCentsChange={(v) => setValue("priceCents", v, { shouldDirty: true })} data-testid="input-pkg-price" />
             </Field>
           </div>
           <Field label="Notes" optional>
             <Textarea rows={2} placeholder="Tarif préférentiel, valable 12 mois…" data-testid="input-pkg-notes" {...register("notes")} />
           </Field>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>Annuler</Button>
+            <Button type="button" variant="outline" onClick={() => void requestClose()}>Annuler</Button>
             <Button type="submit" disabled={saving} data-testid="button-save-package">{saving ? "Enregistrement…" : pkg ? "Enregistrer" : "Créer le forfait"}</Button>
           </DialogFooter>
         </form>

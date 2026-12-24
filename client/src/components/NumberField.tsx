@@ -7,14 +7,30 @@ import { Input } from "@/components/ui/input";
 import { cleanDecimal, formatDecimal, parseDecimal } from "@/lib/number-input";
 
 type InputProps = Omit<React.ComponentProps<typeof Input>, "value" | "onChange" | "type" | "inputMode">;
-type NumberFieldProps = InputProps & { value: number | null; onValueChange: (value: number | null) => void; decimals?: number };
+type NumberFieldProps = InputProps & {
+  value: number | null;
+  onValueChange: (value: number | null) => void;
+  decimals?: number;
+  /** Garde un signe moins au lieu de l'effacer sans rien dire : à l'écran d'accepter ou de refuser la valeur. */
+  signed?: boolean;
+};
+type PriceFieldProps = Omit<NumberFieldProps, "value" | "onValueChange" | "decimals"> & {
+  cents: number | null;
+  onCentsChange: (cents: number | null) => void;
+};
 
-export function NumberField({ value, onValueChange, decimals = 0, onBlur, ...props }: NumberFieldProps) {
+function parseSigned(text: string): number | null {
+  if (!text.startsWith("-")) return parseDecimal(text);
+  const n = parseDecimal(text.slice(1));
+  return n === null ? null : -n;
+}
+
+export function NumberField({ value, onValueChange, decimals = 0, signed = false, onBlur, ...props }: NumberFieldProps) {
   const [text, setText] = useState(value === null ? "" : formatDecimal(value, decimals));
 
   // Valeur changée d'ailleurs (chargement, réinitialisation) : le texte suit.
   useEffect(() => {
-    setText((shown) => (parseDecimal(shown) === value ? shown : value === null ? "" : formatDecimal(value, decimals)));
+    setText((shown) => (parseSigned(shown) === value ? shown : value === null ? "" : formatDecimal(value, decimals)));
   }, [value, decimals]);
 
   return (
@@ -25,12 +41,13 @@ export function NumberField({ value, onValueChange, decimals = 0, onBlur, ...pro
       autoComplete="off"
       value={text}
       onChange={(e) => {
-        const next = cleanDecimal(e.target.value, decimals);
+        const minus = signed && /^\s*[-−–]/.test(e.target.value) ? "-" : "";
+        const next = minus + cleanDecimal(e.target.value, decimals);
         setText(next);
-        onValueChange(parseDecimal(next));
+        onValueChange(parseSigned(next));
       }}
       onBlur={(e) => {
-        const n = parseDecimal(text);
+        const n = parseSigned(text);
         setText(n === null ? "" : formatDecimal(n, decimals));
         onBlur?.(e);
       }}
@@ -39,7 +56,7 @@ export function NumberField({ value, onValueChange, decimals = 0, onBlur, ...pro
 }
 
 /** Prix en euros à l'écran, en centimes dans les données. */
-export function PriceField({ cents, onCentsChange, ...props }: InputProps & { cents: number | null; onCentsChange: (cents: number | null) => void }) {
+export function PriceField({ cents, onCentsChange, ...props }: PriceFieldProps) {
   return (
     <NumberField
       {...props}

@@ -111,6 +111,9 @@ function clientFieldsOf(c: Client): InvoiceClientFields {
   };
 }
 
+/** Barre du total collée en bas : un champ atteint au clavier ne passe pas dessous. */
+const KEEP_ABOVE_BAR = "[&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28";
+
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "Réessayez dans un instant.");
 
 /** Facture d'un rendez-vous : créée par le serveur, qui rend celle qui existe déjà le cas échéant. */
@@ -217,13 +220,14 @@ function InvoiceEditor({ id }: { id: number | null }) {
     }
   }
 
-  /** Lignes prêtes à partir. Sinon, l'erreur s'affiche sous le champ et le curseur s'y place. */
+  /** Lignes prêtes à partir. Sinon, l'erreur s'affiche sous le champ, qui vient au milieu de l'écran, curseur dedans. */
   function linesReady(): boolean {
     const found = checkLines(form.lines).problem;
     setProblem(found);
     if (found) {
-      toast({ title: `Vérifiez la ligne ${found.index + 1}`, description: found.message, variant: "destructive" });
-      document.getElementById(`line-${found.index}-${found.field}`)?.focus();
+      const field = document.getElementById(`line-${found.index}-${found.field}`);
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: "center" });
     }
     return !found;
   }
@@ -425,9 +429,11 @@ function InvoiceEditor({ id }: { id: number | null }) {
     });
   }
 
+  /** « Facture (brouillon) » : le titre dit déjà le statut. */
+  const titledDraft = isDraft && !isDevis;
   const title = isNew
     ? (isDevis ? "Nouveau devis" : "Nouvelle facture")
-    : isDraft && !isDevis ? (isAvoir ? "Avoir (brouillon)" : "Facture (brouillon)")
+    : titledDraft ? (isAvoir ? "Avoir (brouillon)" : "Facture (brouillon)")
       : `${isAvoir ? "Avoir" : isDevis ? "Devis" : "Facture"} ${invoice!.number}`;
   const canConvert = isDevis && !isNew && !["refused", "cancelled"].includes(status);
   const converted = invoice?.convertedInvoice?.status !== "cancelled" ? invoice?.convertedInvoice : null;
@@ -438,17 +444,56 @@ function InvoiceEditor({ id }: { id: number | null }) {
   const noEmail = !isNew && status !== "cancelled" && !form.clientEmail.trim();
   const sendIsMain = isDevis && isDraft;
 
+  /** Ce qu'on attend d'une facture émise : en tête de colonne. */
+  const settlement = isAwaiting && !isDevis && (canMarkPaid(invoice!, credited, invoice!.credited?.status) ? (
+    <MarkPaidCard
+      refund={isAvoir}
+      transmitted={transmitted && !isAvoir}
+      busy={!!busy}
+      hint={isAvoir ? undefined : stripeReady
+        ? "Votre cliente peut régler par carte depuis l'e-mail ou le lien : la facture passe alors seule en « Payée »."
+        : "Pour proposer le règlement par carte, ajoutez votre clé Stripe dans Paramètres."}
+      onConfirm={markPaid}
+    />
+  ) : isAvoir && (
+    <section className="card-naturo" data-testid="text-no-refund">
+      <h2 className="mb-2 text-lg">Rien à rembourser</h2>
+      <p className="text-sm">La facture n° {invoice!.credited?.number} n'est pas réglée : cet avoir se déduit de ce qu'elle reste devoir.</p>
+    </section>
+  ));
+  /** Réponse à un devis, notée à la main. En tête tant qu'elle est attendue. */
+  const quoteReply = isDevis && !isNew && !converted && (
+    <section className="card-naturo">
+      <h2 className="text-lg">Réponse de la cliente</h2>
+      <p className="mb-3 text-sm text-muted-foreground">À noter si elle vous a répondu de vive voix ou par e-mail.</p>
+      <div className="flex flex-wrap gap-2">
+        {([["sent", "En attente"], ["accepted", "Accepté"], ["refused", "Refusé"], ["cancelled", "Annulé"]] as const).map(([s, label]) => (
+          <Button
+            key={s}
+            variant={status === s ? "secondary" : "outline"}
+            aria-pressed={status === s}
+            disabled={!!busy}
+            onClick={() => (s === "cancelled" ? cancelDoc() : changeStatus(s, null, `Devis : ${label.toLowerCase()}`))}
+            data-testid={`button-status-${s}`}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
+
   return (
     <AppLayout>
       <PageHeader
         title={title}
-        subtitle={isDraft && !isDevis ? "Non émis : le numéro définitif est attribué à l'émission." : undefined}
+        subtitle={titledDraft ? "Le numéro définitif sera attribué à l'émission." : undefined}
         icon={Receipt}
         backTo={{ href: "/app/invoices", label: "Factures" }}
         actions={!isNew && (
           <>
-            {isDraft && !isDevis && (
-              <Button onClick={() => issue(false)} disabled={!!busy} data-testid="button-issue"><Stamp /> Émettre</Button>
+            {titledDraft && (
+              <Button className="max-sm:px-3" onClick={() => issue(false)} disabled={!!busy} data-testid="button-issue"><Stamp /> Émettre</Button>
             )}
             {canConvert && (converted ? (
               <Button asChild variant="outline" data-testid="link-converted-invoice">
@@ -460,17 +505,19 @@ function InvoiceEditor({ id }: { id: number | null }) {
               </Button>
             ))}
             {status !== "cancelled" && (
-              <Button variant={sendIsMain ? "default" : "outline"} onClick={send} disabled={!!busy || noEmail} data-testid="button-send-email">
-                <Mail /> {busy === "send" ? "Envoi…" : invoice!.sentAt ? `Renvoyer ${theDoc}` : "Envoyer"}
+              <Button variant={sendIsMain ? "default" : "outline"} className="max-sm:px-3" onClick={send} disabled={!!busy || noEmail} data-testid="button-send-email">
+                <Mail /> {busy === "send" ? "Envoi…" : invoice!.sentAt ? <span>Renvoyer<span className="max-sm:hidden"> {theDoc}</span></span> : "Envoyer"}
               </Button>
             )}
             {(isDevis ? status !== "cancelled" : isLocked) && (
-              <Button variant="outline" onClick={share} disabled={!!busy} data-testid="button-share-link"><Link2 /> Copier le lien</Button>
+              <Button variant="outline" className="max-sm:px-3" onClick={share} disabled={!!busy} aria-label="Copier le lien" data-testid="button-share-link">
+                <Link2 /><span className="sm:hidden">Lien</span><span className="max-sm:hidden">Copier le lien</span>
+              </Button>
             )}
             {isDraft ? (
-              <Button variant="outline" onClick={previewPdf} disabled={!!busy} data-testid="button-download-pdf"><Download /> PDF</Button>
+              <Button variant="outline" className="max-sm:px-3" onClick={previewPdf} disabled={!!busy} data-testid="button-download-pdf"><Download /> PDF</Button>
             ) : (
-              <Button asChild variant="outline">
+              <Button asChild variant="outline" className="max-sm:px-3">
                 <a href={`/api/invoices/${id}/pdf`} target="_blank" rel="noreferrer" data-testid="button-download-pdf"><Download /> PDF</a>
               </Button>
             )}
@@ -479,7 +526,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="icon" aria-label="Autres actions" data-testid="button-invoice-menu"><MoreHorizontal /></Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-72">
+                <DropdownMenuContent align="end" collisionPadding={16} className="w-72">
                   {isLocked && !isDevis && (
                     <DropdownMenuItem asChild>
                       <a href={`/api/invoices/${id}/facturx.xml`} data-testid="button-download-xml"><FileCode2 /> Fichier pour logiciel comptable (XML)</a>
@@ -507,9 +554,9 @@ function InvoiceEditor({ id }: { id: number | null }) {
         )}
       />
 
-      {!isNew && (
+      {!isNew && (!titledDraft || noEmail) && (
         <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground" data-testid="text-invoice-summary">
-          <StatusBadge {...statusDisplay({ docType, status })} status={status} />
+          {!titledDraft && <StatusBadge {...statusDisplay({ docType, status })} status={status} />}
           <OverdueBadge days={lateDays} testid="text-overdue" />
           {isSettledByCredit(invoice!, credited) && <span className="font-semibold text-foreground">Soldée par avoir</span>}
           {isAwaiting && docType === "invoice" && remaining > 0 && <span><strong className="text-foreground">{formatPrice(remaining)}</strong> à régler</span>}
@@ -558,8 +605,9 @@ function InvoiceEditor({ id }: { id: number | null }) {
         </p>
       )}
 
-      <div className={`grid grid-cols-1 gap-6 lg:grid-cols-3 ${isLocked && dirty ? "pb-24" : ""}`}>
-        <div className="space-y-4 lg:col-span-2">
+      {/* Téléphone : une seule pile, où les notes d'un document émis passent après le règlement et les dates. */}
+      <div className={`grid grid-cols-1 gap-4 lg:grid-cols-3 lg:gap-6 ${isLocked ? (dirty ? "pb-24" : "") : KEEP_ABOVE_BAR}`}>
+        <div className="contents lg:col-span-2 lg:block lg:space-y-4">
           <section className="card-naturo">
             <h2 className="mb-3 text-lg">Client</h2>
             {isNew && clients.length > 0 && (
@@ -611,7 +659,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
             )}
           </section>
 
-          <section className="card-naturo">
+          <section className={`card-naturo ${isLocked ? "max-lg:order-last" : ""}`}>
             <h2 id="invoice-notes" className="mb-3 text-lg">Notes</h2>
             <Textarea aria-labelledby="invoice-notes" aria-describedby="invoice-notes-help" value={form.notes} onChange={(e) => change({ notes: e.target.value })} rows={3} maxLength={5000} disabled={transmitted} placeholder="Message à la cliente, référence de commande…" data-testid="input-notes" />
             <p id="invoice-notes-help" className="mt-1.5 text-xs text-muted-foreground">
@@ -622,7 +670,9 @@ function InvoiceEditor({ id }: { id: number | null }) {
           </section>
         </div>
 
-        <div className="space-y-4">
+        <div className="contents lg:block lg:space-y-4">
+          {settlement}
+          {status === "sent" && quoteReply}
           <section className="card-naturo space-y-3">
             <h2 className="text-lg">Dates</h2>
             <div>
@@ -667,22 +717,6 @@ function InvoiceEditor({ id }: { id: number | null }) {
               <Button variant="outline" onClick={() => issue(true)} disabled={!!busy} className="w-full" data-testid="button-issue-paid">Émettre et marquer payée</Button>
             </section>
           )}
-          {isAwaiting && !isDevis && (canMarkPaid(invoice!, credited, invoice!.credited?.status) ? (
-            <MarkPaidCard
-              refund={isAvoir}
-              transmitted={transmitted && !isAvoir}
-              busy={!!busy}
-              hint={isAvoir ? undefined : stripeReady
-                ? "Votre cliente peut régler par carte depuis l'e-mail ou le lien : la facture passe alors seule en « Payée »."
-                : "Pour proposer le règlement par carte, ajoutez votre clé Stripe dans Paramètres."}
-              onConfirm={markPaid}
-            />
-          ) : isAvoir && (
-            <section className="card-naturo" data-testid="text-no-refund">
-              <h2 className="mb-2 text-lg">Rien à rembourser</h2>
-              <p className="text-sm">La facture n° {invoice!.credited?.number} n'est pas réglée : cet avoir se déduit de ce qu'elle reste devoir.</p>
-            </section>
-          ))}
           {status === "paid" && !isDevis && (
             <section className="card-naturo space-y-3">
               <h2 className="text-lg">{isAvoir ? "Remboursement" : "Règlement"}</h2>
@@ -696,26 +730,7 @@ function InvoiceEditor({ id }: { id: number | null }) {
             </section>
           )}
 
-          {isDevis && !isNew && !converted && (
-            <section className="card-naturo">
-              <h2 className="text-lg">Réponse de la cliente</h2>
-              <p className="mb-3 text-sm text-muted-foreground">À noter si elle vous a répondu de vive voix ou par e-mail.</p>
-              <div className="flex flex-wrap gap-2">
-                {([["sent", "En attente"], ["accepted", "Accepté"], ["refused", "Refusé"], ["cancelled", "Annulé"]] as const).map(([s, label]) => (
-                  <Button
-                    key={s}
-                    variant={status === s ? "secondary" : "outline"}
-                    aria-pressed={status === s}
-                    disabled={!!busy}
-                    onClick={() => (s === "cancelled" ? cancelDoc() : changeStatus(s, null, `Devis : ${label.toLowerCase()}`))}
-                    data-testid={`button-status-${s}`}
-                  >
-                    {label}
-                  </Button>
-                ))}
-              </div>
-            </section>
-          )}
+          {status !== "sent" && quoteReply}
 
           {invoice?.publicUrl && status !== "cancelled" && (
             <PublicLinkCard

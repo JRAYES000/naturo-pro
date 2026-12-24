@@ -29,3 +29,9 @@ test("total : TVA de la praticienne pour un brouillon, celle du document une foi
   assert.equal(vatFor({ status: "draft", docType: "avoir", vatEnabled: false, vatRate: 2000 }, profile)!.vatEnabled, false);
   assert.equal(vatFor(undefined, undefined), null);
 });
+
+test("prix négatif : bloqué, avec la façon d'accorder une remise", () => {
+  const r = checkLines([line(), line({ description: "Remise", unitPriceCents: -1000 })]);
+  assert.deepEqual([r.problem?.index, r.problem?.field, r.items.length], [1, "price", 0]);
+  assert.match(r.problem!.message, /remise/);
+});
