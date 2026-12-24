@@ -38,7 +38,7 @@ import type {
   ClientPortalToken, ProgramCheckin, Medication,
 } from "@shared/schema-active";
 import type { AiDiscussion } from "@shared/schema";
-import { eq, ne, and, gte, lte, desc, like, or, sql, isNull, inArray, getTableColumns } from "drizzle-orm";
+import { eq, ne, and, gte, lte, desc, like, or, sql, isNull, isNotNull, inArray, getTableColumns } from "drizzle-orm";
 import { db, DB_DRIVER } from "./db";
 import { isDuplicateKeyError } from "./errors";
 import type { SeoProfile } from "./seo-pages";
@@ -174,6 +174,19 @@ export const migrationsReady: Promise<void> =
  * SQLite: uses .returning() (single round-trip).
  * MySQL : inserts then re-selects by auto-generated id.
  */
+/** Colonnes d'un document sans son contenu, qui pèse plusieurs mégaoctets. */
+const DOCUMENT_META = {
+  id: clientDocuments.id,
+  userId: clientDocuments.userId,
+  clientId: clientDocuments.clientId,
+  filename: clientDocuments.filename,
+  mimeType: clientDocuments.mimeType,
+  sizeBytes: clientDocuments.sizeBytes,
+  kind: clientDocuments.kind,
+  sharedWithClient: clientDocuments.sharedWithClient,
+  createdAt: clientDocuments.createdAt,
+};
+
 async function dbInsertReturning<T extends { id: number }>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   table: any,
@@ -463,7 +476,8 @@ export interface IStorage {
   // Documents client
   listClientDocuments(userId: number, clientId: number): Promise<Omit<ClientDocument, "dataBase64">[]>;
   getClientDocument(id: number): Promise<ClientDocument | undefined>;
-  createClientDocument(data: InsertClientDocument): Promise<ClientDocument>;
+  getClientDocumentMeta(id: number): Promise<Omit<ClientDocument, "dataBase64"> | undefined>;
+  createClientDocument(data: InsertClientDocument): Promise<Omit<ClientDocument, "dataBase64">>;
   deleteClientDocument(id: number): Promise<void>;
 
   // Base de solutions naturelles (globales + perso du praticien)
@@ -991,6 +1005,9 @@ export class DatabaseStorage implements IStorage {
    * sont vidées.
    */
   async deleteClient(id: number): Promise<void> {
+    // Une note écrite avant que le rendez-vous soit relié à la fiche n'a pas de client_id.
+    const rdvs = await db.select({ id: appointments.id }).from(appointments).where(eq(appointments.clientId, id));
+    for (const { id: rdv } of rdvs) await db.delete(consultationNotes).where(eq(consultationNotes.appointmentId, rdv));
     await db.delete(consultationNotes).where(eq(consultationNotes.clientId, id));
     await db.delete(clientDocuments).where(eq(clientDocuments.clientId, id));
     await db.delete(anamnesisResponses).where(eq(anamnesisResponses.clientId, id));
@@ -1024,7 +1041,7 @@ export class DatabaseStorage implements IStorage {
         nextApptAt: sql<number | null>`min(case when ${appointments.startAt} > ${now} then ${appointments.startAt} end)`,
       })
       .from(appointments)
-      .where(and(eq(appointments.userId, userId), sql`${appointments.clientId} IS NOT NULL`, sql`${appointments.status} != 'cancelled'`))
+      .where(and(eq(appointments.userId, userId), sql`${appointments.clientId} IS NOT NULL`, sql`${appointments.status} NOT IN ('cancelled', 'blocked', 'pending')`))
       .groupBy(appointments.clientId);
     // MySQL rend les agrégats bigint en chaîne : on normalise en nombre.
     const toMs = (v: unknown) => (v == null ? null : Number(v));
@@ -1373,6 +1390,7 @@ export class DatabaseStorage implements IStorage {
       (a.status === "completed" || (a.status !== "cancelled" && a.status !== "blocked")) &&
       !a.reviewEmailSentAt &&
       !(a.source === "google" && a.createdAt - a.endAt > 2 * 86400000) &&
+      a.source !== "import" && // consultations reprises d'anciennes notes : jamais de demande d'avis
       (a.clientEmail || a.clientId),
     ) as Appointment[];
   }
@@ -1642,8 +1660,20 @@ export class DatabaseStorage implements IStorage {
 
   // ── Lot 3a — observance des programmes ─────────────────────────────────────
 
-  async listProgramCheckins(programId: number): Promise<ProgramCheckin[]> {
-    return db.select().from(programCheckins).where(eq(programCheckins.programId, programId)).orderBy(desc(programCheckins.day));
+  /** Avec `clientId`, seulement ses relevés : un programme passé d'une cliente à l'autre garde ceux de la première. */
+  async listProgramCheckins(programId: number, clientId?: number | null): Promise<ProgramCheckin[]> {
+    const byProgram = eq(programCheckins.programId, programId);
+    return db.select().from(programCheckins)
+      .where(clientId ? and(byProgram, eq(programCheckins.clientId, clientId)) : byProgram)
+      .orderBy(desc(programCheckins.day));
+  }
+
+  /** Dernière remarque écrite par une cliente dans ses relevés, tous programmes confondus. */
+  async lastCheckinRemarkAt(clientId: number): Promise<number | null> {
+    const row = await first<{ updatedAt: number }>(db.select({ updatedAt: programCheckins.updatedAt }).from(programCheckins)
+      .where(and(eq(programCheckins.clientId, clientId), isNotNull(programCheckins.note)))
+      .orderBy(desc(programCheckins.updatedAt)).limit(1));
+    return row?.updatedAt ?? null;
   }
 
   /** Un relevé par programme et par jour : le second remplace le premier. */
@@ -1653,7 +1683,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(programCheckins.programId, data.programId), eq(programCheckins.day, data.day))));
     if (existing) {
       return (await dbUpdateReturning<ProgramCheckin>(programCheckins, existing.id, {
-        adherence: data.adherence, energy: data.energy, note: data.note, updatedAt: now,
+        clientId: data.clientId, adherence: data.adherence, energy: data.energy, note: data.note, updatedAt: now,
       }))!;
     }
     return dbInsertReturning<ProgramCheckin>(programCheckins, { ...data, createdAt: now, updatedAt: now });
@@ -1663,17 +1693,7 @@ export class DatabaseStorage implements IStorage {
 
   async listClientDocuments(userId: number, clientId: number): Promise<Omit<ClientDocument, "dataBase64">[]> {
     return db
-      .select({
-        id: clientDocuments.id,
-        userId: clientDocuments.userId,
-        clientId: clientDocuments.clientId,
-        filename: clientDocuments.filename,
-        mimeType: clientDocuments.mimeType,
-        sizeBytes: clientDocuments.sizeBytes,
-        kind: clientDocuments.kind,
-        sharedWithClient: clientDocuments.sharedWithClient,
-        createdAt: clientDocuments.createdAt,
-      })
+      .select(DOCUMENT_META)
       .from(clientDocuments)
       .where(and(eq(clientDocuments.userId, userId), eq(clientDocuments.clientId, clientId)))
       .orderBy(desc(clientDocuments.createdAt));
@@ -1683,8 +1703,19 @@ export class DatabaseStorage implements IStorage {
     return first(db.select().from(clientDocuments).where(eq(clientDocuments.id, id)));
   }
 
-  async createClientDocument(data: InsertClientDocument): Promise<ClientDocument> {
-    return dbInsertReturning<ClientDocument>(clientDocuments, { ...data, createdAt: Date.now() });
+  /** Propriétaire et nom d'un document, sans relire ses mégaoctets. */
+  async getClientDocumentMeta(id: number): Promise<Omit<ClientDocument, "dataBase64"> | undefined> {
+    return first(db.select(DOCUMENT_META).from(clientDocuments).where(eq(clientDocuments.id, id)));
+  }
+
+  /** Rend la fiche du document sans son contenu : l'appelant l'a déjà. */
+  async createClientDocument(data: InsertClientDocument): Promise<Omit<ClientDocument, "dataBase64">> {
+    const values = { ...data, createdAt: Date.now() };
+    if (DB_DRIVER !== "mysql") {
+      return (await (db as any).insert(clientDocuments).values(values).returning(DOCUMENT_META))[0];
+    }
+    const result: any = await (db as any).insert(clientDocuments).values(values);
+    return (await this.getClientDocumentMeta(result[0]?.insertId ?? result?.insertId))!;
   }
 
   async deleteClientDocument(id: number): Promise<void> {
@@ -1720,6 +1751,14 @@ export class DatabaseStorage implements IStorage {
 
   async deletePortalToken(tokenHash: string): Promise<void> {
     await db.delete(clientPortalTokens).where(eq(clientPortalTokens.tokenHash, tokenHash));
+  }
+
+  /** Coupe l'accès d'une cliente à son espace : liens envoyés et sessions ouvertes. Rend leur nombre. */
+  async deletePortalTokensForClient(clientId: number): Promise<number> {
+    const mine = and(eq(clientPortalTokens.clientId, clientId), gte(clientPortalTokens.expiresAt, Date.now()));
+    const active = await db.select({ kind: clientPortalTokens.kind, usedAt: clientPortalTokens.usedAt }).from(clientPortalTokens).where(mine);
+    await db.delete(clientPortalTokens).where(eq(clientPortalTokens.clientId, clientId));
+    return active.filter((t: { kind: string; usedAt: number | null }) => t.kind === "session" || !t.usedAt).length;
   }
 
   /** Purge des liens et sessions expirés (cron quotidien). */

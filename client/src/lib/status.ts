@@ -46,7 +46,7 @@ export const APPOINTMENT_STATUS: Record<string, StatusMeta> = {
 
 export const PROGRAM_STATUS: Record<string, StatusMeta> = {
   draft: { label: "Brouillon", className: NEUTRAL },
-  sent: { label: "Envoyé", className: EMERALD },
+  sent: { label: "Partagé", className: EMERALD },
 };
 
 /** Rappel de la veille, tel que le tableau des rappels le montre. */

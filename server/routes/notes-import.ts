@@ -10,6 +10,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
+import { errorSummary } from "../errors";
 import { completeJson, AI_DAILY_LIMIT } from "../mistral";
 import { extractText } from "../pdf";
 import { zonedDateKey, zonedTimeToUtc } from "../timezone";
@@ -32,9 +33,9 @@ export function registerNotesImportRoutes(app: Express): void {
     if (!client || client.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = z.object({
       text: z.string().max(NOTES_IMPORT_MAX_CHARS * 2).optional(),
-      file: z.object({ filename: z.string().max(255), mimeType: z.string().max(128).nullable().optional(), dataBase64: z.string().max(2_100_000) }).optional(),
+      file: z.object({ filename: z.string().max(255), mimeType: z.string().max(128).nullable().optional(), dataBase64: z.string().max(7_000_000) }).optional(),
     }).safeParse(req.body ?? {});
-    if (!parsed.success) return res.status(400).json({ message: "Texte ou fichier trop volumineux" });
+    if (!parsed.success) return res.status(400).json({ message: "Texte ou fichier trop volumineux (5 Mo au maximum)." });
 
     let text = parsed.data.text?.trim() || "";
     if (!text && parsed.data.file) {
@@ -67,32 +68,48 @@ export function registerNotesImportRoutes(app: Express): void {
     const client = await storage.getClient(Number(req.params.id));
     if (!client || client.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = z.object({ consultations: z.array(consultationSchema).min(1).max(50) }).safeParse(req.body ?? {});
-    if (!parsed.success) return res.status(400).json({ message: "Consultations invalides" });
+    if (!parsed.success) {
+      const { path, code } = parsed.error.errors[0];
+      const where = typeof path[1] === "number" ? `Consultation ${path[1] + 1} : ` : "";
+      return res.status(400).json({ message: `${where}${code === "too_big" ? (where ? "une rubrique dépasse 10 000 caractères." : "50 consultations au maximum à la fois.") : "données invalides."}` });
+    }
     const today = zonedDateKey(Date.now());
+    const future = parsed.data.consultations.findIndex((c) => c.date && c.date > today);
+    if (future >= 0) return res.status(400).json({ message: `Consultation ${future + 1} : la date est dans le futur, corrigez-la.` });
+    const filled = parsed.data.consultations.filter((c) => NOTE_FIELDS.some((f) => c[f].trim()));
     let created = 0;
-    for (const c of parsed.data.consultations) {
-      if (!NOTE_FIELDS.some((f) => c[f].trim())) continue;
-      // Rendez-vous « terminé » daté (10 h, heure de Paris) qui porte le compte-rendu :
-      // la note apparaît dans l'historique et la chronologie comme les autres.
-      const d = c.date && c.date <= today ? c.date : today;
-      const [y, m, dd] = d.split("-").map(Number);
-      const startAt = zonedTimeToUtc(y, m, dd, 10, 0);
-      const appt = await storage.createAppointment({
-        userId: req.userId!, clientId: client.id, categoryId: null, startAt, endAt: startAt + 3600_000,
-        status: "completed", source: "import",
-        clientFirstName: client.firstName, clientLastName: client.lastName, clientEmail: client.email, clientPhone: client.phone,
-        location: null, googleEventId: null, reminderSent: true,
-      } as any);
-      const now = Date.now();
-      await storage.createNote({
-        appointmentId: appt.id, clientId: client.id, userId: req.userId!,
-        motif: c.motif || null, anamnese: c.anamnese || null, bilan: c.bilan || null,
-        conseilsAlimentaires: c.conseilsAlimentaires || null, hygieneDeVie: c.hygieneDeVie || null,
-        suivi: c.suivi || null, notesLibres: c.notesLibres || null,
-        // Datée de la consultation d'origine : l'historique et la chronologie la rangent à sa place.
-        createdAt: startAt, updatedAt: now,
-      } as any);
-      created++;
+    for (const c of filled) {
+      let apptId: number | null = null;
+      try {
+        // Rendez-vous « terminé » daté (10 h, heure de Paris) qui porte le compte-rendu :
+        // la note apparaît dans l'historique et la chronologie comme les autres.
+        const d = c.date ?? today;
+        const [y, m, dd] = d.split("-").map(Number);
+        const startAt = zonedTimeToUtc(y, m, dd, 10, 0);
+        const appt = await storage.createAppointment({
+          userId: req.userId!, clientId: client.id, categoryId: null, startAt, endAt: startAt + 3600_000,
+          status: "completed", source: "import",
+          clientFirstName: client.firstName, clientLastName: client.lastName, clientEmail: client.email, clientPhone: client.phone,
+          // Déjà « demandé » : une vieille séance ne déclenche pas de demande d'avis à la cliente.
+          location: null, googleEventId: null, reminderSent: true, reviewEmailSentAt: Date.now(),
+        } as any);
+        apptId = appt.id;
+        const now = Date.now();
+        await storage.createNote({
+          appointmentId: appt.id, clientId: client.id, userId: req.userId!,
+          motif: c.motif || null, anamnese: c.anamnese || null, bilan: c.bilan || null,
+          conseilsAlimentaires: c.conseilsAlimentaires || null, hygieneDeVie: c.hygieneDeVie || null,
+          suivi: c.suivi || null, notesLibres: c.notesLibres || null,
+          // Datée de la consultation d'origine : l'historique et la chronologie la rangent à sa place.
+          createdAt: startAt, updatedAt: now,
+        } as any);
+        created++;
+      } catch (e) {
+        // L'écran garde ce qui reste : tout refaire créerait des doublons.
+        console.error("[import-notes] enregistrement interrompu :", errorSummary(e));
+        if (apptId) await storage.deleteAppointment(apptId).catch(() => undefined);
+        break;
+      }
     }
     if (created) {
       await storage.createClientFollowup({
@@ -101,6 +118,7 @@ export function registerNotesImportRoutes(app: Express): void {
         occurredAt: Date.now(),
       }).catch(() => undefined);
     }
-    res.status(201).json({ created });
+    if (!created) return res.status(filled.length ? 500 : 400).json({ message: filled.length ? "Aucune consultation n'a pu être enregistrée, réessayez dans un instant." : "Toutes les rubriques sont vides." });
+    res.status(201).json({ created, total: filled.length });
   });
 }

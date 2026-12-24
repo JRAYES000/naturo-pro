@@ -15,6 +15,7 @@ import { syncApptToGoogle } from "./helpers/google-sync";
 import { createInvoiceFromAppointment } from "./helpers/invoices";
 import { buildIcsForAppointment } from "../ics";
 import { formatRdvDate } from "../email";
+import { noteHasContent } from "./helpers/notes";
 import { sendBookingConfirmationEmail, sendBookingRefusedEmail } from "./helpers/email-sending";
 
 // Mass-assignment whitelists (Phase 3 Lot 1 — security hardening).
@@ -241,6 +242,9 @@ export function registerAppointmentRoutes(app: Express): void {
     const id = Number(req.params.id);
     const a = await storage.getAppointment(id);
     if (!a || a.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
+    if (noteHasContent(await storage.getNoteByAppointment(id))) {
+      return res.status(409).json({ message: "Ce rendez-vous a une note de consultation : annulez-le plutôt, la note restera dans la fiche.", code: "APPOINTMENT_HAS_NOTE" });
+    }
     await syncApptToGoogle("delete", req.userId!, a);
     await storage.deleteAppointment(id);
     res.json({ ok: true });
@@ -294,7 +298,11 @@ export function registerAppointmentRoutes(app: Express): void {
     const parsed = noteContentSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
     const existing = await storage.getNoteByAppointment(apptId);
-    if (existing) return res.json(await storage.updateNote(existing.id, { ...parsed.data, updatedAt: Date.now() } as any));
+    if (existing) {
+      // Rendez-vous relié à une fiche après la première frappe : la note la rejoint.
+      const link = existing.clientId == null && a.clientId != null ? { clientId: a.clientId } : {};
+      return res.json(await storage.updateNote(existing.id, { ...parsed.data, ...link, updatedAt: Date.now() } as any));
+    }
     const tnow = Date.now();
     const note = await storage.createNote({
       ...parsed.data,
@@ -304,6 +312,12 @@ export function registerAppointmentRoutes(app: Express): void {
       createdAt: tnow, updatedAt: tnow,
     } as any);
     res.json(note);
+  });
+  // Note dont le rendez-vous a été supprimé : elle s'ouvre par son propre numéro.
+  app.get("/api/notes/:id", requireAuth, async (req: AuthedRequest, res) => {
+    const n = await storage.getNote(Number(req.params.id));
+    if (!n || n.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
+    res.json(n);
   });
   app.patch("/api/notes/:id", requireAuth, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);

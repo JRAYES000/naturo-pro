@@ -13,6 +13,7 @@ import {
   listEventsFromCalendar, formatRdvDescription, estAccesRefuse, jetonGoogleActif,
   type GoogleTokens, type CalendarEventInput, type GoogleEventLite,
 } from "../../google";
+import { noteHasContent } from "./notes";
 
 // ---------- Internal helper: sync an appointment to Google Calendar ----------
 // Skip syncing RDV that originate from Google to avoid loops.
@@ -271,7 +272,14 @@ export async function importFromGoogleForUser(userId: number, lister = listEvent
       if (!a.googleEventId) continue;
       if (a.source !== "google") continue; // never delete Naturo-originated RDV
       if (!remoteIds.has(a.googleEventId)) {
-        await storage.deleteAppointment(a.id);
+        // Une note de consultation ne s'ouvre que par son rendez-vous : l'annuler la garde lisible.
+        if (noteHasContent(await storage.getNoteByAppointment(a.id))) {
+          const appt = await storage.getAppointment(a.id);
+          if (appt?.status === "cancelled") continue;
+          await storage.updateAppointment(a.id, { status: "cancelled" } as any);
+        } else {
+          await storage.deleteAppointment(a.id);
+        }
         stats.deleted++;
       }
     }

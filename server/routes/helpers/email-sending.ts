@@ -153,6 +153,17 @@ export function getEmailConfigOrSystem(u: any): EmailConfig | null {
   return getEmailConfigForUser(u) ?? getSystemEmailConfig();
 }
 
+/**
+ * E-mail adressé à une cliente : par la clé de la praticienne si elle en a une, sinon par le
+ * système, sous son nom et avec son adresse de réponse. Une réponse n'arrive jamais à un « noreply ».
+ */
+export function getClientEmailConfig(u: any): EmailConfig | null {
+  const own = getEmailConfigForUser(u);
+  const cfg = own ?? getSystemEmailConfig();
+  if (!cfg || !u) return cfg;
+  return { ...cfg, fromName: own?.fromName || u.emailFromName || u.name || cfg.fromName, replyTo: u.emailReplyTo || u.email || cfg.replyTo };
+}
+
 function escapeHtmlLocal(s: string | null | undefined): string {
   return String(s ?? "")
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")

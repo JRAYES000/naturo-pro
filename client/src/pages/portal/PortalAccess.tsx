@@ -1,47 +1,44 @@
 /**
- * Espace cliente — ouverture du lien reçu par email : échange du jeton à usage
+ * Espace cliente — ouverture du lien reçu par e-mail : échange du jeton à usage
  * unique contre la session (cookie), puis arrivée sur l'espace.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useParams } from "wouter";
 import { Loader2 } from "lucide-react";
+import { PublicMessage } from "@/components/PublicMessage";
+import { portalFailure } from "@/lib/portal";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { PortalFailure } from "./PortalFailure";
 
 export default function PortalAccess() {
-  const { token = "" } = useParams<{ token: string }>();
+  const { slug, token = "" } = useParams<{ slug?: string; token: string }>();
   const [, navigate] = useLocation();
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const done = useRef(false);
+
+  const open = useCallback(async () => {
+    setError(null);
+    try {
+      await apiRequest("POST", "/api/public/portal/exchange", { token });
+    } catch (e) {
+      // Lien rouvert depuis le même appareil : la session qu'il a ouverte est peut-être encore bonne.
+      const stillOpen = portalFailure(e) === "expired" && await apiRequest("GET", "/api/portal/me").then(() => true, () => false);
+      if (!stillOpen) return setError(e);
+    }
+    queryClient.removeQueries({ queryKey: ["/api/portal/me"] });
+    navigate("/espace", { replace: true });
+  }, [token, navigate]);
 
   useEffect(() => {
     if (done.current) return;
     done.current = true;
-    (async () => {
-      try {
-        await apiRequest("POST", "/api/public/portal/exchange", { token });
-        await queryClient.invalidateQueries({ queryKey: ["/api/portal/me"] });
-        navigate("/espace", { replace: true });
-      } catch (e: any) {
-        setError(e.message || "Ce lien n'est plus valable.");
-      }
-    })();
-  }, [token, navigate]);
+    void open();
+  }, [open]);
 
+  if (error) return <PortalFailure error={error} kind="lien" slug={slug} onRetry={open} />;
   return (
-    <div className="min-h-screen leaf-bg flex items-center justify-center px-4 py-10">
-      <div className="card-naturo w-full max-w-md text-center space-y-3" data-testid="portal-access">
-        {error ? (
-          <>
-            <p className="font-semibold text-foreground">Lien expiré</p>
-            <p className="text-sm text-muted-foreground">{error}</p>
-            <p className="text-sm text-muted-foreground">
-              Redemandez un lien depuis la page de réservation de votre praticienne (« Mon espace »), ou demandez-lui une nouvelle invitation.
-            </p>
-          </>
-        ) : (
-          <p className="text-sm text-muted-foreground flex items-center justify-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Ouverture de votre espace…</p>
-        )}
-      </div>
-    </div>
+    <PublicMessage title="Ouverture de votre espace" testid="portal-access">
+      <p className="flex items-center justify-center gap-2" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Un instant…</p>
+    </PublicMessage>
   );
 }

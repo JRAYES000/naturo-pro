@@ -2,119 +2,131 @@
  * Espace cliente — tableau de bord : prochains rendez-vous, questionnaires à
  * remplir, programmes, bilans, documents partagés, factures et devis.
  */
+import type { ReactNode } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import {
-  CalendarDays, ClipboardList, Leaf, Gauge, FileDown, Receipt, LogOut, ArrowRight, CalendarPlus,
+  ArrowRight, CalendarDays, CalendarPlus, ClipboardList, FileDown, Gauge, Leaf, LogOut, Mail, MapPin, Phone, Receipt, Video, Wallet,
+  type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Loading } from "@/components/Loading";
+import { PractitionerHeader } from "@/components/PractitionerHeader";
+import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { formatDay, formatTime, formatPrice } from "@/lib/format";
-
-const formatDate = (d: string | number) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
-import { QUOTE_STATUS, INVOICE_STATUS, STATUS_PILL } from "@/lib/status";
+import { formatDateCabinet, formatDateHeureCabinet, formatPrice, fuseauDifferentDuCabinet } from "@/lib/format";
+import { clientDocumentStatus } from "@/lib/portal";
+import { STATUS_PILL } from "@/lib/status";
+import { PortalFailure, type PortalPractitioner } from "./PortalFailure";
 
 export interface PortalData {
   client: { firstName: string; lastName: string; email: string | null };
-  practitioner: { name: string; slug: string; photoUrl: string | null; phone: string | null; email: string | null };
-  bookingUrl: string;
-  upcoming: Array<{ id: number; startAt: number; endAt: number; status: string; location: string | null; categoryName: string | null; manageUrl: string | null }>;
-  past: Array<{ id: number; startAt: number }>;
-  invoices: Array<{ id: number; docType: string; number: string; status: string; issueDate: number; totalCents: number; url: string }>;
+  practitioner: PortalPractitioner & { phone: string | null; email: string | null };
+  /** Sa page de réservation, si elle est en ligne. */
+  bookingUrl: string | null;
+  upcoming: Array<{
+    id: number; startAt: number; endAt: number; status: string; categoryName: string | null;
+    place: string; meetLink: string | null; payment: { label: string; dueCents: number } | null; manageUrl: string | null;
+  }>;
+  invoices: Array<{ id: number; docType: string; number: string; status: string; issueDate: number; dueDate: number | null; totalCents: number; url: string }>;
   programmes: Array<{ id: number; title: string; startDate: string | null }>;
   questionnaires: Array<{ id: number; name: string; url: string }>;
   bilans: Array<{ id: number; name: string; score: number; label: string | null; submittedAt: number }>;
   documents: Array<{ id: number; filename: string; sizeBytes: number | null }>;
 }
 
-function Section({ icon: Icon, title, children, testid }: { icon: any; title: string; children: React.ReactNode; testid: string }) {
+const DOC_NAMES: Record<string, string> = { devis: "Devis", avoir: "Avoir" };
+const ROW = "flex min-h-11 items-center justify-between gap-3 py-3 text-sm";
+const ROW_LINK = `${ROW} rounded-sm font-semibold text-foreground hover:text-primary`;
+/** Un nom de fichier sans espace ou une adresse passent à la ligne au lieu de pousser la page. */
+const NAME = "min-w-0 [overflow-wrap:anywhere]";
+
+function Section({ icon: Icon, title, children, testid }: { icon: LucideIcon; title: string; children: ReactNode; testid: string }) {
   return (
     <section className="card-naturo" data-testid={testid}>
-      <h2 className="text-heading flex items-center gap-2 mb-3"><Icon className="h-5 w-5 text-primary" /> {title}</h2>
+      <h2 className="mb-1 flex items-center gap-2"><Icon className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" /> {title}</h2>
       {children}
     </section>
   );
 }
 
-export function PortalExpired() {
-  return (
-    <div className="min-h-screen leaf-bg flex items-center justify-center px-4 py-10">
-      <div className="card-naturo w-full max-w-md text-center space-y-2" data-testid="portal-expired">
-        <p className="font-semibold text-foreground">Votre session a expiré</p>
-        <p className="text-sm text-muted-foreground">
-          Pour revenir dans votre espace, demandez un nouveau lien depuis la page de réservation de votre praticienne
-          (« Mon espace »), ou utilisez le dernier lien qu'elle vous a envoyé.
-        </p>
-      </div>
-    </div>
-  );
-}
+const Detail = ({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) => (
+  <p className="flex items-start gap-2 text-sm text-muted-foreground">
+    <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> <span className={NAME}>{children}</span>
+  </p>
+);
 
 export default function PortalHome() {
   const [, navigate] = useLocation();
-  const { data, isLoading, error } = useQuery<PortalData>({ queryKey: ["/api/portal/me"], retry: false });
+  const { toast } = useToast();
+  const { data, isLoading, error, refetch } = useQuery<PortalData>({ queryKey: ["/api/portal/me"] });
   const logout = useMutation({
     mutationFn: () => apiRequest("POST", "/api/portal/logout", {}),
     onSuccess: () => {
-      queryClient.removeQueries({ queryKey: ["/api/portal/me"] });
       navigate(data ? `/espace/connexion/${data.practitioner.slug}` : "/");
+      queryClient.removeQueries({ queryKey: ["/api/portal/me"] });
+      queryClient.removeQueries({ queryKey: ["/api/portal/programmes"] });
     },
+    onError: (e: Error) => toast({ title: "Déconnexion impossible", description: e.message, variant: "destructive" }),
   });
 
   if (isLoading) return <Loading label="Chargement de votre espace…" />;
-  if (error || !data) return <PortalExpired />;
-
-  const statut = (docType: string, status: string) =>
-    (docType === "devis" ? QUOTE_STATUS : INVOICE_STATUS)[status] ?? { label: status, className: "bg-muted text-muted-foreground" };
+  if (!data) return <PortalFailure error={error} kind="session" onRetry={refetch} />;
+  const { practitioner } = data;
 
   return (
-    <div className="min-h-screen leaf-bg px-4 py-8">
-      <div className="max-w-3xl mx-auto space-y-5">
-        <header className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            {data.practitioner.photoUrl
-              ? <img src={data.practitioner.photoUrl} alt="" className="h-12 w-12 rounded-full object-cover" />
-              : <div className="h-12 w-12 rounded-full bg-secondary flex items-center justify-center text-primary font-bold">{data.practitioner.name.slice(0, 1)}</div>}
-            <div className="min-w-0">
-              <h1 className="text-2xl text-heading truncate">Bonjour {data.client.firstName}</h1>
-              <p className="text-sm text-muted-foreground truncate">Votre espace avec {data.practitioner.name}</p>
-            </div>
-          </div>
-          <Button variant="ghost" size="sm" onClick={() => logout.mutate()} data-testid="button-portal-logout">
-            <LogOut /> Se déconnecter
+    <div className="min-h-screen leaf-bg">
+      <PractitionerHeader name={practitioner.name} photoUrl={practitioner.photoUrl} href={data.bookingUrl ?? undefined}
+        action={
+          <Button variant="ghost" className="h-11 w-11 px-0 sm:h-9 sm:w-auto sm:px-3" onClick={() => logout.mutate()} disabled={logout.isPending}
+            aria-label="Se déconnecter" data-testid="button-portal-logout">
+            <LogOut /> <span className="hidden sm:inline">Se déconnecter</span>
           </Button>
-        </header>
+        } />
+      <main className="mx-auto max-w-3xl space-y-5 px-4 py-8 sm:px-6">
+        <div>
+          <h1 className={`text-2xl ${NAME}`}>Bonjour {data.client.firstName}</h1>
+          <p className="text-muted-foreground">Votre suivi, au même endroit.</p>
+        </div>
 
         <Section icon={CalendarDays} title="Mes rendez-vous" testid="portal-appointments">
           {data.upcoming.length === 0 ? (
-            <p className="text-sm text-muted-foreground mb-3">Aucun rendez-vous à venir.</p>
+            <p className="mt-2 text-sm text-muted-foreground">Aucun rendez-vous à venir.</p>
           ) : (
-            <ul className="space-y-2 mb-3">
-              {data.upcoming.map((a) => (
-                <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
-                  <div className="text-sm">
-                    <p className="font-semibold text-foreground">{formatDay(a.startAt)} à {formatTime(a.startAt)}</p>
-                    <p className="text-muted-foreground">{a.categoryName || "Rendez-vous"}{a.status === "pending" ? " · en attente de confirmation" : ""}</p>
-                  </div>
-                  {a.manageUrl && <a href={a.manageUrl} className="text-sm font-bold text-primary hover:underline">Déplacer ou annuler</a>}
-                </li>
-              ))}
-            </ul>
+            <>
+              {fuseauDifferentDuCabinet() && <p className="mt-2 text-sm text-muted-foreground">Horaires en heure française (Paris).</p>}
+              <ul className="divide-y">
+                {data.upcoming.map((a, i) => (
+                  <li key={a.id} className="space-y-1.5 py-4" data-testid={`portal-appointment-${a.id}`}>
+                    <p className={`font-bold text-heading ${i === 0 ? "text-lg" : ""}`}><span className="inline-block first-letter:uppercase">{formatDateHeureCabinet(a.startAt)}</span></p>
+                    <p className="text-sm text-foreground">
+                      {a.categoryName || "Rendez-vous"}
+                      {a.status === "pending" && <span className="text-muted-foreground">, en attente de confirmation</span>}
+                    </p>
+                    <Detail icon={MapPin}>{a.place}</Detail>
+                    {a.meetLink && (
+                      <Detail icon={Video}><a href={a.meetLink} target="_blank" rel="noreferrer" className="font-bold text-primary hover:underline">Rejoindre la visio</a></Detail>
+                    )}
+                    {a.payment && <Detail icon={Wallet}>{a.payment.label}</Detail>}
+                    {a.manageUrl && <a href={a.manageUrl} className="inline-flex min-h-11 items-center text-sm font-bold text-primary hover:underline">Déplacer ou annuler</a>}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
-          <a href={data.bookingUrl} className="inline-flex items-center gap-1 text-sm font-bold text-primary hover:underline" data-testid="link-portal-book">
-            <CalendarPlus className="h-4 w-4" /> Prendre un rendez-vous
-          </a>
+          {data.bookingUrl && (
+            <Button asChild size="lg" variant={data.upcoming.length ? "outline" : "default"} className="mt-3 w-full sm:w-auto">
+              <Link href={data.bookingUrl} data-testid="link-portal-book"><CalendarPlus /> Prendre rendez-vous</Link>
+            </Button>
+          )}
         </Section>
 
         {data.questionnaires.length > 0 && (
           <Section icon={ClipboardList} title="À remplir" testid="portal-questionnaires">
-            <ul className="space-y-2">
+            <ul className="divide-y">
               {data.questionnaires.map((q) => (
                 <li key={q.id}>
-                  <a href={q.url} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm font-semibold hover:bg-secondary/40">
-                    {q.name} <ArrowRight className="h-4 w-4 text-primary" />
-                  </a>
+                  <a href={q.url} className={ROW_LINK}><span className={NAME}>{q.name}</span> <ArrowRight className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /></a>
                 </li>
               ))}
             </ul>
@@ -123,12 +135,15 @@ export default function PortalHome() {
 
         {data.programmes.length > 0 && (
           <Section icon={Leaf} title="Mes programmes" testid="portal-programmes">
-            <ul className="space-y-2">
+            <ul className="divide-y">
               {data.programmes.map((p) => (
                 <li key={p.id}>
-                  <Link href={`/espace/programme/${p.id}`} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm font-semibold hover:bg-secondary/40" data-testid={`link-portal-programme-${p.id}`}>
-                    <span>{p.title}{p.startDate ? <span className="font-normal text-muted-foreground"> · depuis le {formatDate(`${p.startDate}T12:00:00`)}</span> : null}</span>
-                    <ArrowRight className="h-4 w-4 text-primary" />
+                  <Link href={`/espace/programme/${p.id}`} className={ROW_LINK} data-testid={`link-portal-programme-${p.id}`}>
+                    <span className={NAME}>
+                      {p.title}
+                      {p.startDate && <span className="block font-normal text-muted-foreground">Depuis le {formatDateCabinet(`${p.startDate}T12:00:00Z`)}</span>}
+                    </span>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                   </Link>
                 </li>
               ))}
@@ -138,11 +153,11 @@ export default function PortalHome() {
 
         {data.bilans.length > 0 && (
           <Section icon={Gauge} title="Mes bilans" testid="portal-bilans">
-            <ul className="space-y-2">
+            <ul className="divide-y">
               {data.bilans.map((b) => (
-                <li key={b.id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
-                  <span><span className="font-semibold">{b.name}</span> <span className="text-muted-foreground">· {formatDate(b.submittedAt)}</span></span>
-                  <span className="font-bold text-heading whitespace-nowrap">{b.score}/100{b.label ? ` · ${b.label}` : ""}</span>
+                <li key={b.id} className={`${ROW} flex-wrap gap-y-1`}>
+                  <span className={NAME}><span className="font-semibold">{b.name}</span> <span className="block text-muted-foreground">{formatDateCabinet(b.submittedAt)}</span></span>
+                  <span className={`font-bold text-heading ${NAME}`}>{b.score}/100{b.label ? `, ${b.label}` : ""}</span>
                 </li>
               ))}
             </ul>
@@ -151,12 +166,10 @@ export default function PortalHome() {
 
         {data.documents.length > 0 && (
           <Section icon={FileDown} title="Documents partagés" testid="portal-documents">
-            <ul className="space-y-2">
+            <ul className="divide-y">
               {data.documents.map((d) => (
                 <li key={d.id}>
-                  <a href={`/api/portal/documents/${d.id}`} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm font-semibold hover:bg-secondary/40">
-                    {d.filename} <FileDown className="h-4 w-4 text-primary" />
-                  </a>
+                  <a href={`/api/portal/documents/${d.id}`} className={ROW_LINK}><span className={NAME}>{d.filename}</span> <FileDown className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /></a>
                 </li>
               ))}
             </ul>
@@ -165,14 +178,17 @@ export default function PortalHome() {
 
         {data.invoices.length > 0 && (
           <Section icon={Receipt} title="Factures et devis" testid="portal-invoices">
-            <ul className="space-y-2">
+            <ul className="divide-y">
               {data.invoices.map((i) => {
-                const s = statut(i.docType, i.status);
+                const status = clientDocumentStatus(i);
                 return (
                   <li key={i.id}>
-                    <a href={i.url} target="_blank" rel="noreferrer" className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm hover:bg-secondary/40">
-                      <span><span className="font-semibold">{i.docType === "devis" ? "Devis" : i.docType === "avoir" ? "Avoir" : "Facture"} {i.number}</span> <span className="text-muted-foreground">· {formatDate(i.issueDate)}</span></span>
-                      <span className="flex items-center gap-2"><span className="font-bold">{formatPrice(i.totalCents)}</span><span className={`${STATUS_PILL} ${s.className}`}>{s.label}</span></span>
+                    <a href={i.url} target="_blank" rel="noreferrer" className={`${ROW_LINK} flex-wrap gap-y-1`}>
+                      <span className={NAME}>{DOC_NAMES[i.docType] ?? "Facture"} {i.number} <span className="block font-normal text-muted-foreground">{formatDateCabinet(i.issueDate)}</span></span>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold tabular-nums">{formatPrice(i.totalCents)}</span>
+                        {status && <span className={`${STATUS_PILL} ${status.className}`}>{status.label}</span>}
+                      </span>
                     </a>
                   </li>
                 );
@@ -181,10 +197,22 @@ export default function PortalHome() {
           </Section>
         )}
 
-        <p className="text-center text-xs text-muted-foreground">
-          Une question ? Contactez {data.practitioner.name}{data.practitioner.email ? ` (${data.practitioner.email})` : ""}.
-        </p>
-      </div>
+        <PortalContact practitioner={practitioner} />
+      </main>
     </div>
+  );
+}
+
+/** Joindre la praticienne : l'adresse et le numéro s'ouvrent au doigt. */
+export function PortalContact({ practitioner }: { practitioner: { name: string; email: string | null; phone: string | null } }) {
+  const link = "inline-flex min-h-11 items-center gap-2 font-bold text-primary hover:underline";
+  return (
+    <section className="text-center text-sm text-muted-foreground">
+      <p>Une question ? Contactez {practitioner.name}.</p>
+      <div className="flex flex-wrap justify-center gap-x-5">
+        {practitioner.email && <a href={`mailto:${practitioner.email}`} className={`${link} ${NAME}`}><Mail className="h-4 w-4 shrink-0" aria-hidden="true" /> {practitioner.email}</a>}
+        {practitioner.phone && <a href={`tel:${practitioner.phone.replace(/[^\d+]/g, "")}`} className={link}><Phone className="h-4 w-4 shrink-0" aria-hidden="true" /> {practitioner.phone}</a>}
+      </div>
+    </section>
   );
 }

@@ -2,12 +2,8 @@
  * server/routes/helpers/csv-clients.ts — import CSV de fiches clients (Lot 3)
  *
  * Parse un CSV de coordonnées (prénom, nom, email, téléphone) exporté d'Excel,
- * Google Sheets ou d'un autre logiciel. Uniquement des COORDONNÉES : les champs
- * santé ne passent jamais par l'import (cohérent avec le socle gratuit).
- *
- * ponytail: parseur ligne à ligne, guillemets gérés, mais pas de champ multi-
- * lignes entre guillemets — un export de contacts n'en contient pas ; passer à
- * une vraie lib CSV si un fichier réel en apporte un jour.
+ * Google Contacts, Outlook ou d'un autre logiciel. Uniquement des COORDONNÉES : les
+ * champs santé ne passent jamais par l'import (cohérent avec le socle gratuit).
  */
 
 export interface CsvClientRow {
@@ -22,99 +18,154 @@ export interface CsvParseResult {
   rows: CsvClientRow[];
   erreurs: Array<{ ligne: number; motif: string }>;
   avertissements: Array<{ ligne: number; motif: string }>;
+  /** Colonnes remplies que l'import ne reprend pas, telles qu'écrites dans le fichier. */
+  colonnesIgnorees: string[];
   erreurGlobale?: string;
 }
 
 export const CSV_MAX_ROWS = 500;
 
+type Column = keyof Omit<CsvClientRow, "ligne">;
+
 /** Normalise un en-tête : minuscules, sans accents ni ponctuation. */
 function normHeader(h: string): string {
-  let out = "";
-  for (const ch of h.normalize("NFD")) {
-    const c = ch.codePointAt(0) ?? 0;
-    if (c >= 0x0300 && c <= 0x036f) continue; // diacritiques combinants (é → e)
-    out += ch;
-  }
-  return out.toLowerCase().replace(/[^a-z]/g, "");
+  return h.normalize("NFD").toLowerCase().replace(/[^a-z]/g, "");
 }
 
-const HEADER_MAP: Record<string, keyof Omit<CsvClientRow, "ligne">> = {
-  prenom: "firstName", firstname: "firstName",
-  nom: "lastName", lastname: "lastName", nomdefamille: "lastName",
+const HEADER_MAP: Record<string, Column> = {
+  prenom: "firstName", firstname: "firstName", givenname: "firstName",
+  nom: "lastName", lastname: "lastName", nomdefamille: "lastName", familyname: "lastName",
   email: "email", mail: "email", courriel: "email", adresseemail: "email",
   telephone: "phone", tel: "phone", phone: "phone", portable: "phone", mobile: "phone",
 };
 
-/** Découpe une ligne CSV en champs, en respectant les guillemets ("" = échappé). */
-export function splitCsvLine(line: string, sep: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+/**
+ * Colonnes des exports Google Contacts et Outlook : « E-mail 1 - Value », « Tél. mobile »… Leur
+ * colonne voisine « Label » ou « Type » porte un mot, pas l'adresse. Prénom et nom restent aux
+ * noms exacts, sinon « Nom de l'entreprise » deviendrait un nom.
+ */
+function guessColumn(header: string): Column | undefined {
+  if (/(label|type|libelle)$/.test(header)) return undefined;
+  if (/mail|courriel|messagerie/.test(header)) return "email";
+  if (/phone|portable|mobile|^tel/.test(header) && !/fax|telecop/.test(header)) return "phone";
+  return undefined;
+}
+
+/**
+ * Découpe un CSV en lignes de champs. Un champ entre guillemets peut contenir le séparateur,
+ * un guillemet doublé ou des retours à la ligne ; `ligne` est celle où l'enregistrement commence.
+ */
+export function splitCsv(text: string, sep: string): Array<{ ligne: number; cells: string[] }> {
+  const out: Array<{ ligne: number; cells: string[] }> = [];
+  let cells: string[] = [], cur = "", inQuotes = false, ligne = 1, start = 1;
+  const closeRecord = () => {
+    cells.push(cur.trim());
+    out.push({ ligne: start, cells });
+    cells = []; cur = "";
+  };
+  for (let i = 0; i < text.length; i++) {
+    let ch = text[i];
+    if (ch === "\r") { if (text[i + 1] === "\n") i++; ch = "\n"; }
+    if (ch === "\n") ligne++;
     if (inQuotes) {
-      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
-      else if (ch === '"') inQuotes = false;
-      else cur += ch;
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === sep) {
-      out.push(cur); cur = "";
-    } else {
-      cur += ch;
-    }
+      if (ch !== '"') cur += ch;
+      else if (text[i + 1] === '"') { cur += '"'; i++; }
+      else inQuotes = false;
+    } else if (ch === '"' && cur.trim() === "") { inQuotes = true; cur = ""; }
+    else if (ch === sep) { cells.push(cur.trim()); cur = ""; }
+    else if (ch === "\n") { closeRecord(); start = ligne; }
+    else cur += ch;
   }
-  out.push(cur);
-  return out.map((s) => s.trim());
+  if (cur || cells.length) closeRecord();
+  return out;
 }
 
 export function parseClientsCsv(csv: string): CsvParseResult {
-  const res: CsvParseResult = { rows: [], erreurs: [], avertissements: [] };
-  const text = csv.replace(/^﻿/, ""); // BOM Excel
-  const lines = text.split(/\r\n|\r|\n/).filter((l, i) => i === 0 || l.trim() !== "");
-  if (!lines.length || !lines[0].trim()) {
+  const res: CsvParseResult = { rows: [], erreurs: [], avertissements: [], colonnesIgnorees: [] };
+  const text = csv.replace(/^\ufeff/, ""); // BOM Excel
+  const firstLine = text.split(/\r\n|\r|\n/, 1)[0];
+  if (!firstLine.trim()) {
     res.erreurGlobale = "Fichier vide.";
     return res;
   }
 
   // Séparateur : celui qui découpe le plus l'en-tête (Excel FR exporte en « ; »).
-  const header = lines[0];
   const sep = [";", ",", "\t"].reduce((best, s) =>
-    header.split(s).length > header.split(best).length ? s : best, ";");
+    firstLine.split(s).length > firstLine.split(best).length ? s : best, ";");
+  const [head, ...records] = splitCsv(text, sep);
+  const filled = records.filter((r) => r.cells.some(Boolean));
 
-  const headers = splitCsvLine(header, sep).map(normHeader);
-  const colIndex: Partial<Record<keyof Omit<CsvClientRow, "ligne">, number>> = {};
-  headers.forEach((h, i) => {
-    const field = HEADER_MAP[h];
-    if (field && colIndex[field] === undefined) colIndex[field] = i;
-  });
-  if (colIndex.firstName === undefined || colIndex.lastName === undefined) {
+  const headers = head.cells.map(normHeader);
+  const columns: Array<Column | undefined> = headers.map((h) => HEADER_MAP[h]);
+  headers.forEach((h, i) => { columns[i] ??= guessColumn(h); });
+  const cellsOf = (cells: string[], column: Column) => columns.map((c, i) => (c === column ? cells[i] || "" : "")).filter(Boolean);
+  if (!columns.includes("firstName") || !columns.includes("lastName")) {
     res.erreurGlobale =
       "Colonnes obligatoires introuvables : il faut au minimum « Prénom » et « Nom » en première ligne.";
     return res;
   }
-  if (lines.length - 1 > CSV_MAX_ROWS) {
-    res.erreurGlobale = `Fichier trop volumineux : ${lines.length - 1} lignes (maximum ${CSV_MAX_ROWS}).`;
+  if (filled.length > CSV_MAX_ROWS) {
+    res.erreurGlobale = `Fichier trop volumineux : ${filled.length} lignes (maximum ${CSV_MAX_ROWS}).`;
     return res;
   }
+  res.colonnesIgnorees = head.cells.filter((h, i) => h && !columns[i] && filled.some((r) => r.cells[i]));
 
-  for (let i = 1; i < lines.length; i++) {
-    const ligne = i + 1; // numéro humain (l'en-tête est la ligne 1)
-    const cells = splitCsvLine(lines[i], sep);
-    if (cells.every((c) => !c)) continue; // ligne vide
-    const firstName = cells[colIndex.firstName!] || "";
-    const lastName = cells[colIndex.lastName!] || "";
+  for (const { ligne, cells } of filled) {
+    const warn = (motif: string) => res.avertissements.push({ ligne, motif });
+    // La base refuse un texte plus long que sa colonne : on coupe, et on le dit.
+    const cut = (value: string, max: number, what: string) => {
+      if (value.length <= max) return value;
+      warn(`${what} coupé à ${max} caractères`);
+      return value.slice(0, max).trim();
+    };
+    const oneLine = (v: string | undefined) => (v || "").replace(/\s+/g, " ").trim();
+    const firstName = oneLine(cellsOf(cells, "firstName")[0]);
+    const lastName = oneLine(cellsOf(cells, "lastName")[0]);
     if (!firstName || !lastName) {
       res.erreurs.push({ ligne, motif: "prénom ou nom manquant" });
       continue;
     }
-    let email: string | null = colIndex.email !== undefined ? cells[colIndex.email] || null : null;
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      res.avertissements.push({ ligne, motif: `email invalide ignoré (${email})` });
+    let email: string | null = oneLine(cellsOf(cells, "email")[0]) || null;
+    if (email && (email.length > 255 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+      warn(`email invalide ignoré (${email.slice(0, 60)})`);
       email = null;
     }
-    const phone: string | null = colIndex.phone !== undefined ? cells[colIndex.phone] || null : null;
-    res.rows.push({ ligne, firstName, lastName, email, phone });
+    const phone = oneLine(cellsOf(cells, "phone")[0]);
+    res.rows.push({
+      ligne,
+      firstName: cut(firstName, 255, "prénom"),
+      lastName: cut(lastName, 255, "nom"),
+      email,
+      phone: phone ? cut(phone, 50, "téléphone") : null,
+    });
   }
   return res;
+}
+
+export type ExistingContact = { firstName: string; lastName: string; email: string | null };
+
+/**
+ * Repère les lignes déjà connues : même nom ET même e-mail, ou e-mail absent d'un des deux côtés.
+ * Deux homonymes avec deux adresses, ou une mère et sa fille qui partagent la leur, sont créées
+ * toutes les deux. Rejouer le même fichier ne recrée personne.
+ */
+export function duplicateFinder(existing: ExistingContact[]) {
+  const byName = new Map<string, Array<string | null>>();
+  const emails = new Set<string>();
+  const nameKey = (c: ExistingContact) => `${c.firstName} ${c.lastName}`.toLowerCase().replace(/\s+/g, " ").trim();
+  const emailKey = (c: ExistingContact) => c.email?.trim().toLowerCase() || null;
+  const add = (c: ExistingContact) => {
+    const key = nameKey(c), email = emailKey(c);
+    byName.set(key, [...(byName.get(key) ?? []), email]);
+    if (email) emails.add(email);
+  };
+  existing.forEach(add);
+  return {
+    add,
+    isDuplicate: (c: ExistingContact) => {
+      const email = emailKey(c);
+      return (byName.get(nameKey(c)) ?? []).some((known) => !known || !email || known === email);
+    },
+    sharesEmail: (c: ExistingContact) => { const email = emailKey(c); return !!email && emails.has(email); },
+  };
 }

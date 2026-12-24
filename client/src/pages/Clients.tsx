@@ -2,12 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
-  Plus, Search, Mail, Phone, ArrowRight, Users, Upload, Loader2, Send, Archive, X, Download,
+  Plus, Search, ArrowRight, Users, Upload, Send, Archive, X, Download,
   FileSpreadsheet, MoreHorizontal, LayoutGrid, List, CalendarClock, Building2,
 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
+import { ClientsImportDialog } from "@/components/ClientsImportDialog";
+import { ContactLinks } from "@/components/ContactLinks";
 import { EmptyState } from "@/components/EmptyState";
+import { Field } from "@/components/Field";
+import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -23,6 +27,8 @@ import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
+import { triggerDownload } from "@/lib/download";
+import { consumeIntent } from "@/lib/url-intent";
 import {
   clientStatus, clientsToCsv, countByFilter, filterAndSort, IMPORT_TEMPLATE_CSV, normalize, relativeDay,
   type ApptInfo, type ClientFilter, type ClientSort, type ClientStatus,
@@ -46,15 +52,6 @@ const STATUS_STYLE: Record<ClientStatus, { label: string; dot: string }> = {
   never: { label: "Jamais vue", dot: "bg-muted-foreground/40" },
 };
 
-function downloadText(filename: string, content: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 const initials = (c: Client) => `${c.firstName?.[0] || ""}${c.lastName?.[0] || ""}`.toUpperCase() || "?";
 
 export default function Clients() {
@@ -64,6 +61,7 @@ export default function Clients() {
   const [sortBy, setSortBy] = useState<ClientSort>("name");
   const [view, setView] = useState<"cards" | "list">("cards");
   const [broadcasting, setBroadcasting] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
   const { user } = useAuth();
   const { toast } = useToast();
   const [, navigate] = useLocation();
@@ -71,7 +69,7 @@ export default function Clients() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   // Liste chargée une fois : recherche et filtres se font sur place, sans aller-retour serveur à chaque frappe.
-  const { data: list, isLoading } = useQuery<Client[]>({ queryKey: ["/api/clients"] });
+  const { data: list, isLoading, error, refetch } = useQuery<Client[]>({ queryKey: ["/api/clients"] });
   const { data: apptRows = [] } = useQuery<ApptRow[]>({ queryKey: ["/api/clients-last-appointment"] });
   const appts = useMemo(() => new Map(apptRows.map((r) => [r.clientId, r])), [apptRows]);
 
@@ -81,6 +79,9 @@ export default function Clients() {
     () => filterAndSort(all, appts, { query: search, filter, sort: sortBy }) as unknown as Client[],
     [all, appts, search, filter, sortBy],
   );
+
+  // Raccourci « Nouvelle cliente » du tableau de bord.
+  useEffect(() => { if (consumeIntent().isNew) setCreating(true); }, []);
 
   // « / » place le curseur dans la recherche, comme sur la plupart des outils de liste.
   useEffect(() => {
@@ -94,32 +95,16 @@ export default function Clients() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Lot 3 — import CSV de coordonnées (prénom, nom, email, téléphone).
-  const importMut = useMutation({
-    mutationFn: async (csv: string) => (await apiRequest("POST", "/api/clients/import", { csv })).json(),
-    onSuccess: (r: any) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
-      const details = [
-        `${r.crees} fiche(s) créée(s)`,
-        r.doublons ? `${r.doublons} doublon(s) ignoré(s)` : null,
-        r.totalErreurs ? `${r.totalErreurs} ligne(s) en erreur` : null,
-        r.totalAvertissements ? `${r.totalAvertissements} email(s) invalide(s) ignoré(s)` : null,
-      ].filter(Boolean).join(" · ");
-      toast({ title: "Import terminé", description: details, variant: "success" });
-    },
-    onError: (e: any) => toast({ title: "Import impossible", description: e?.message || "Vérifiez le fichier CSV.", variant: "destructive" }),
-  });
-
-  async function onImportFile(file: File | undefined) {
-    if (!file) return;
-    importMut.mutate(await file.text());
+  // Le même fichier peut être choisi deux fois de suite.
+  function onImportFile(file: File | undefined) {
+    if (file) setImportFile(file);
     if (fileRef.current) fileRef.current.value = "";
   }
 
   function exportCsv() {
     const stamp = new Date().toISOString().slice(0, 10);
-    downloadText(`clients-${stamp}.csv`, clientsToCsv(shown as any, appts));
-    toast({ title: "Export prêt", description: `${shown.length} fiche(s) exportée(s) : coordonnées et rendez-vous, sans donnée de santé.` });
+    triggerDownload(`clients-${stamp}.csv`, clientsToCsv(shown as any, appts));
+    toast({ title: "Export prêt", description: `${shown.length} fiche${shown.length > 1 ? "s" : ""} : coordonnées et rendez-vous, sans donnée de santé.` });
   }
 
   const archivedView = filter === "archived";
@@ -127,17 +112,16 @@ export default function Clients() {
 
   return (
     <AppLayout>
-      <div className="max-w-6xl">
         <PageHeader
           icon={Users}
           title="Clients"
-          subtitle="Vos fiches clients : coordonnées, antécédents et historique de consultations."
+          subtitle="Vos fiches clientes : coordonnées, antécédents et historique de consultations."
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex w-full items-center gap-2 sm:w-auto">
               <input
                 ref={fileRef}
                 type="file"
-                accept=".csv,text/csv"
+                accept=".csv,.txt,text/csv"
                 className="hidden"
                 onChange={(e) => onImportFile(e.target.files?.[0])}
                 data-testid="input-import-csv"
@@ -149,16 +133,16 @@ export default function Clients() {
               )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" aria-label="Importer, exporter" data-testid="button-clients-more">
-                    {importMut.isPending ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
+                  <Button variant="outline" className="order-last tactile:h-11 tactile:w-11 tactile:px-0" aria-label="Importer, exporter" data-testid="button-clients-more">
+                    <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64">
                   <DropdownMenuLabel>Importer</DropdownMenuLabel>
-                  <DropdownMenuItem onSelect={() => fileRef.current?.click()} disabled={importMut.isPending} data-testid="button-import-clients">
+                  <DropdownMenuItem onSelect={() => fileRef.current?.click()} data-testid="button-import-clients">
                     <Upload className="h-4 w-4 mr-2" /> Importer un fichier CSV
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => downloadText("modele-import-clients.csv", IMPORT_TEMPLATE_CSV)} data-testid="button-import-template">
+                  <DropdownMenuItem onSelect={() => triggerDownload("modele-import-clients.csv", IMPORT_TEMPLATE_CSV)} data-testid="button-import-template">
                     <FileSpreadsheet className="h-4 w-4 mr-2" /> Télécharger le modèle
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
@@ -176,8 +160,8 @@ export default function Clients() {
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
-              <Button onClick={() => setCreating(true)} data-testid="button-new-client">
-                <Plus /> Nouveau client
+              <Button className="flex-1 sm:flex-none tactile:h-11" onClick={() => setCreating(true)} data-testid="button-new-client">
+                <Plus /> Nouvelle cliente
               </Button>
             </div>
           }
@@ -191,7 +175,7 @@ export default function Clients() {
                 <Input
                   ref={searchRef}
                   type="search"
-                  placeholder="Nom, email, téléphone, ville…  ( / )"
+                  placeholder="Nom, e-mail, téléphone, ville"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => {
@@ -199,14 +183,15 @@ export default function Clients() {
                     if (e.key === "Enter" && shown.length === 1) navigate(`/app/clients/${shown[0].id}`);
                   }}
                   className="pl-10 pr-9 rounded-md"
-                  aria-label="Rechercher un client"
+                  aria-label="Rechercher une cliente"
+                  title="Raccourci : touche /"
                   data-testid="input-search-clients"
                 />
                 {search && (
                   <button
                     type="button"
                     onClick={() => { setSearch(""); searchRef.current?.focus(); }}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-sm text-muted-foreground hover:text-foreground"
+                    className="absolute right-0 top-0 flex h-full w-11 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
                     aria-label="Effacer la recherche"
                     data-testid="button-clear-search"
                   >
@@ -243,7 +228,7 @@ export default function Clients() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filtrer les clients">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtrer les clientes">
               {FILTERS.map((f) => (
                 <FilterChip key={f.value} active={filter === f.value} count={counts[f.value]} title={f.hint} onClick={() => setFilter(f.value)} testid={`filter-${f.value}`}>
                   {f.value !== "all" && <span className={`h-2 w-2 rounded-full ${STATUS_STYLE[f.value as ClientStatus].dot}`} />}
@@ -263,21 +248,23 @@ export default function Clients() {
         )}
 
         {isLoading ? (
-          <Loading variant="cards" count={6} label="Chargement des clients…" />
+          <Loading variant="cards" count={6} label="Chargement des clientes…" />
+        ) : !list ? (
+          <LoadError what="vos clientes" error={error} onRetry={refetch} />
         ) : total === 0 ? (
           <EmptyState
             icon={Users}
-            title="Aucun client pour le moment"
-            description="Créez votre première fiche, ou importez votre carnet depuis Excel ou Google Sheets (colonnes Prénom, Nom, Email, Téléphone)."
+            title="Aucune cliente pour le moment"
+            description="Créez votre première fiche, ou importez votre carnet depuis Excel ou Google Sheets (colonnes Prénom, Nom, E-mail, Téléphone)."
             action={
               <div className="flex flex-wrap justify-center gap-2">
                 <Button onClick={() => setCreating(true)} data-testid="button-empty-create">
-                  <Plus /> Nouveau client
+                  <Plus /> Nouvelle cliente
                 </Button>
                 <Button variant="outline" onClick={() => fileRef.current?.click()} data-testid="button-empty-import">
                   <Upload /> Importer un CSV
                 </Button>
-                <Button variant="ghost" onClick={() => downloadText("modele-import-clients.csv", IMPORT_TEMPLATE_CSV)}>
+                <Button variant="ghost" onClick={() => triggerDownload("modele-import-clients.csv", IMPORT_TEMPLATE_CSV)}>
                   <FileSpreadsheet /> Modèle CSV
                 </Button>
               </div>
@@ -287,8 +274,8 @@ export default function Clients() {
         ) : shown.length === 0 ? (
           <EmptyState
             icon={archivedView ? Archive : Search}
-            title={search ? "Aucun client trouvé" : "Aucune fiche dans ce filtre"}
-            description={search ? "Vérifiez l'orthographe ou cherchez par email, téléphone ou ville." : "Changez de filtre pour voir les autres fiches."}
+            title={search ? "Aucune cliente trouvée" : "Aucune fiche dans ce filtre"}
+            description={search ? "Vérifiez l'orthographe ou cherchez par e-mail, téléphone ou ville." : "Changez de filtre pour voir les autres fiches."}
             action={
               <Button variant="outline" onClick={() => { setSearch(""); setFilter("all"); }} data-testid="button-reset-filters">
                 Tout afficher
@@ -300,7 +287,7 @@ export default function Clients() {
           <div className="card-naturo p-0 overflow-x-auto">
             <table className="table-naturo">
               <thead>
-                <tr><th>Client</th><th>Contact</th><th>Dernier RDV</th><th>Prochain RDV</th><th className="w-10"><span className="sr-only">Ouvrir</span></th></tr>
+                <tr><th>Cliente</th><th>Contact</th><th>Dernier rendez-vous</th><th>Prochain rendez-vous</th><th className="w-10"><span className="sr-only">Ouvrir</span></th></tr>
               </thead>
               <tbody>
                 {shown.map((c) => {
@@ -314,7 +301,7 @@ export default function Clients() {
                         </Link>
                       </td>
                       <td className="text-muted-foreground">
-                        <ContactLinks client={c} compact />
+                        <ContactLinks client={c} className="gap-0.5" />
                       </td>
                       <td className="text-muted-foreground whitespace-nowrap">{a?.lastApptAt ? <DateCell ms={a.lastApptAt} /> : "—"}</td>
                       <td className="whitespace-nowrap">{a?.nextApptAt ? <DateCell ms={a.nextApptAt} strong /> : <span className="text-muted-foreground">—</span>}</td>
@@ -326,57 +313,55 @@ export default function Clients() {
             </table>
           </div>
         ) : (
-          <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-4">
             {shown.map((c) => {
               const a = appts.get(c.id);
               const status = clientStatus(a);
               const archivedAt = (c as any).archivedAt as number | null;
               return (
-                <li key={c.id} className="card-naturo relative flex flex-col gap-3 hover:border-primary transition-colors" data-testid={`card-client-${c.id}`}>
-                  <div className="flex items-start gap-3">
-                    <div className="h-11 w-11 shrink-0 rounded-full bg-secondary text-primary flex items-center justify-center font-bold">
-                      {initials(c)}
-                    </div>
-                    <div className="flex-1 min-w-0">
+                <li key={c.id} className="card-naturo relative flex min-w-0 items-center gap-3 p-3 transition-colors hover:border-primary sm:flex-col sm:items-stretch sm:p-5" data-testid={`card-client-${c.id}`}>
+                  <div className="flex min-w-0 flex-1 items-start gap-3 sm:flex-none">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary font-bold text-primary" aria-hidden="true">{initials(c)}</div>
+                    <div className="min-w-0 flex-1">
                       {/* Le lien couvre toute la carte (after:inset-0) sans englober les boutons d'action. */}
-                      <Link href={`/app/clients/${c.id}`} className="font-bold truncate block hover:text-primary after:absolute after:inset-0 after:content-['']">
+                      <Link href={`/app/clients/${c.id}`} className="block truncate font-bold hover:text-primary after:absolute after:inset-0 after:content-['']">
                         {c.firstName} {c.lastName}
                       </Link>
                       {c.companyName && (
-                        <p className="text-xs text-muted-foreground truncate flex items-center gap-1"><Building2 className="h-3 w-3" /> {c.companyName}</p>
+                        <p className="hidden items-center gap-1 text-xs text-muted-foreground sm:flex"><Building2 className="h-3 w-3 shrink-0" aria-hidden="true" /> <span className="truncate">{c.companyName}</span></p>
                       )}
-                      <p className="text-xs text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                         {archivedAt ? (
-                          <><Archive className="h-3 w-3" /> Archivée le {new Date(archivedAt).toLocaleDateString("fr-FR")}</>
+                          <><Archive className="h-3 w-3 shrink-0" aria-hidden="true" /> Archivée le {new Date(archivedAt).toLocaleDateString("fr-FR")}</>
+                        ) : a?.nextApptAt ? (
+                          <><span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_STYLE.upcoming.dot}`} /> <span className="truncate">Rendez-vous {relativeDay(a.nextApptAt)}</span></>
                         ) : (
-                          <><span className={`h-2 w-2 rounded-full ${STATUS_STYLE[status].dot}`} /> {STATUS_STYLE[status].label}</>
+                          <><span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_STYLE[status].dot}`} /> {STATUS_STYLE[status].label}</>
                         )}
                       </p>
                     </div>
-                    <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <ArrowRight className="hidden h-4 w-4 shrink-0 text-muted-foreground sm:block" aria-hidden="true" />
                   </div>
+                  <ContactLinks client={c} icons className="relative z-10 shrink-0 sm:hidden" />
 
-                  <div className="text-sm space-y-1" data-testid={`text-last-appt-${c.id}`}>
+                  <div className="hidden space-y-1 text-sm sm:block" data-testid={`text-last-appt-${c.id}`}>
                     {a?.nextApptAt && (
-                      <p className="flex items-center gap-2 text-primary font-semibold">
-                        <CalendarClock className="h-3.5 w-3.5" /> Prochain RDV {relativeDay(a.nextApptAt)} · {new Date(a.nextApptAt).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}
+                      <p className="flex items-center gap-2 font-semibold text-primary">
+                        <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Prochain : {new Date(a.nextApptAt).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })}
                       </p>
                     )}
                     <p className="text-muted-foreground">
-                      {a?.lastApptAt ? `Dernier RDV ${relativeDay(a.lastApptAt)} (${new Date(a.lastApptAt).toLocaleDateString("fr-FR")})` : "Aucun RDV passé"}
+                      {a?.lastApptAt ? `Dernier rendez-vous ${relativeDay(a.lastApptAt)} (${new Date(a.lastApptAt).toLocaleDateString("fr-FR")})` : "Aucun rendez-vous passé"}
                     </p>
                   </div>
-
-                  <div className="relative z-10 mt-auto">
-                    <ContactLinks client={c} />
-                  </div>
+                  <ContactLinks client={c} className="relative z-10 mt-auto hidden sm:flex" />
                 </li>
               );
             })}
           </ul>
         )}
-      </div>
 
+      <ClientsImportDialog file={importFile} onClose={() => setImportFile(null)} onPickAnother={() => fileRef.current?.click()} />
       <NewClientDialog
         open={creating}
         onClose={() => setCreating(false)}
@@ -394,11 +379,10 @@ function FilterChip({ active, count, title, onClick, testid, children }: {
   return (
     <button
       type="button"
-      role="tab"
-      aria-selected={active}
+      aria-pressed={active}
       title={title}
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-sm transition-colors ${
+      className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 text-sm transition-colors tactile:min-h-11 ${
         active ? "border-primary bg-primary text-primary-foreground" : "border-border hover:border-primary hover:text-primary"
       }`}
       data-testid={testid}
@@ -406,31 +390,6 @@ function FilterChip({ active, count, title, onClick, testid, children }: {
       {children}
       <span className={`text-xs tabular-nums ${active ? "opacity-90" : "text-muted-foreground"}`}>{count}</span>
     </button>
-  );
-}
-
-function ContactLinks({ client: c, compact }: { client: Client; compact?: boolean }) {
-  const { toast } = useToast();
-  if (!c.email && !c.phone) return <span className="text-sm text-muted-foreground">{compact ? "—" : "Pas de coordonnées"}</span>;
-  const copy = (e: React.MouseEvent, v: string) => {
-    if (!e.altKey) return;
-    e.preventDefault();
-    navigator.clipboard?.writeText(v).then(() => toast({ title: "Copié", description: v }));
-  };
-  const cls = "flex items-center gap-2 min-w-0 text-sm text-muted-foreground hover:text-primary";
-  return (
-    <div className={compact ? "space-y-0.5" : "flex flex-col gap-1"} onClick={(e) => e.stopPropagation()}>
-      {c.email && (
-        <a href={`mailto:${c.email}`} onClick={(e) => copy(e, c.email!)} className={cls} title="Écrire (Alt+clic : copier)" data-testid={`link-email-${c.id}`}>
-          <Mail className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{c.email}</span>
-        </a>
-      )}
-      {c.phone && (
-        <a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`} onClick={(e) => copy(e, c.phone!)} className={cls} title="Appeler (Alt+clic : copier)" data-testid={`link-phone-${c.id}`}>
-          <Phone className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{c.phone}</span>
-        </a>
-      )}
-    </div>
   );
 }
 
@@ -460,19 +419,20 @@ function NewClientDialog({ open, onClose, existing, onCreated }: { open: boolean
       companyName: isPro ? data.companyName || null : null,
       companySiret: isPro ? data.companySiret || null : null,
       companyVatNumber: isPro ? data.companyVatNumber || null : null,
-      // Adresse d'un client pro : utile à la facture (mention obligatoire).
-      address: data.address || null,
-      postalCode: data.postalCode || null,
-      city: data.city || null,
+      // Naissance et adresse : réservées à l'abonnement, le serveur refuserait toute la fiche.
+      dateOfBirth: (fullAccess && data.dateOfBirth) || null,
+      address: (fullAccess && data.address) || null,
+      postalCode: (fullAccess && data.postalCode) || null,
+      city: (fullAccess && data.city) || null,
     })).json(),
     onSuccess: (created: Client) => {
       queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
-      toast({ title: "Client créé", description: "Sa fiche est ouverte : complétez-la quand vous voulez.", variant: "success" });
+      toast({ title: "Fiche créée", description: "Complétez-la quand vous voulez.", variant: "success" });
       setData(emptyForm);
       onClose();
       if (created?.id) onCreated(created.id);
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+    onError: (e: any) => toast({ title: "Fiche non créée", description: e.message, variant: "destructive" }),
   });
 
   async function submit() {
@@ -496,25 +456,33 @@ function NewClientDialog({ open, onClose, existing, onCreated }: { open: boolean
     createMut.mutate();
   }
 
+  // Fermer avec une saisie en cours demande d'abord : un doigt à côté de la fenêtre l'effaçait.
+  const typed = JSON.stringify(data) !== JSON.stringify(emptyForm);
+  async function close() {
+    if (typed && !(await confirm({ title: "Abandonner cette fiche ?", description: "Ce que vous avez saisi sera perdu.", confirmLabel: "Abandonner", cancelLabel: "Continuer la saisie", destructive: true }))) return;
+    setData(emptyForm);
+    onClose();
+  }
+
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
-        <DialogHeader><DialogTitle>Nouveau client</DialogTitle></DialogHeader>
+    <Dialog open={open} onOpenChange={(o) => { if (!o) void close(); }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto" onInteractOutside={(e) => { if (typed) e.preventDefault(); }}>
+        <DialogHeader><DialogTitle>Nouvelle cliente</DialogTitle></DialogHeader>
         <form className="space-y-3 py-2" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <div className="grid grid-cols-2 gap-3">
-            <div><Label htmlFor="new-firstName">Prénom *</Label><Input id="new-firstName" autoFocus autoComplete="off" value={data.firstName} onChange={e => setData({ ...data, firstName: e.target.value })} data-testid="input-firstName" /></div>
-            <div><Label htmlFor="new-lastName">Nom *</Label><Input id="new-lastName" autoComplete="off" value={data.lastName} onChange={e => setData({ ...data, lastName: e.target.value })} data-testid="input-lastName" /></div>
+            <Field label="Prénom *"><Input id="new-firstName" autoFocus autoComplete="off" maxLength={255} value={data.firstName} onChange={e => setData({ ...data, firstName: e.target.value })} data-testid="input-firstName" /></Field>
+            <Field label="Nom *"><Input id="new-lastName" autoComplete="off" maxLength={255} value={data.lastName} onChange={e => setData({ ...data, lastName: e.target.value })} data-testid="input-lastName" /></Field>
           </div>
-          <div><Label htmlFor="new-email">Email</Label><Input id="new-email" type="email" autoComplete="off" value={data.email} onChange={e => setData({ ...data, email: e.target.value })} data-testid="input-email" /></div>
-          <div><Label htmlFor="new-phone">Téléphone</Label><Input id="new-phone" type="tel" autoComplete="off" value={data.phone} onChange={e => setData({ ...data, phone: e.target.value })} data-testid="input-phone" /></div>
+          <Field label="E-mail" help="Sans adresse, elle ne reçoit ni confirmation ni rappel."><Input id="new-email" type="email" autoComplete="off" maxLength={255} value={data.email} onChange={e => setData({ ...data, email: e.target.value })} data-testid="input-email" /></Field>
+          <Field label="Téléphone"><Input id="new-phone" type="tel" autoComplete="off" maxLength={50} value={data.phone} onChange={e => setData({ ...data, phone: e.target.value })} data-testid="input-phone" /></Field>
           {fullAccess && (
-            <div><Label htmlFor="new-dob">Date de naissance</Label><Input id="new-dob" type="date" value={data.dateOfBirth} onChange={e => setData({ ...data, dateOfBirth: e.target.value })} data-testid="input-dob" /></div>
+            <Field label="Date de naissance"><Input id="new-dob" type="date" value={data.dateOfBirth} onChange={e => setData({ ...data, dateOfBirth: e.target.value })} data-testid="input-dob" /></Field>
           )}
           {/* Lot 4 (action C5) — facturation B2B : client particulier ou entreprise */}
           <div>
-            <Label>Type de client</Label>
+            <Label htmlFor="new-client-type">Type de client</Label>
             <Select value={data.clientType} onValueChange={v => setData({ ...data, clientType: v })}>
-              <SelectTrigger data-testid="select-new-client-type"><SelectValue /></SelectTrigger>
+              <SelectTrigger id="new-client-type" className="mt-1.5" data-testid="select-new-client-type"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="particulier">Particulier</SelectItem>
                 <SelectItem value="entreprise">Entreprise ou professionnel</SelectItem>
@@ -525,11 +493,10 @@ function NewClientDialog({ open, onClose, existing, onCreated }: { open: boolean
           </div>
           {isPro && (
             <div className="grid grid-cols-2 gap-3">
-              <div className="col-span-2"><Label>Raison sociale</Label><Input value={data.companyName} onChange={e => setData({ ...data, companyName: e.target.value })} data-testid="input-new-company-name" /></div>
+              <Field label="Raison sociale" className="col-span-2"><Input maxLength={255} value={data.companyName} onChange={e => setData({ ...data, companyName: e.target.value })} data-testid="input-new-company-name" /></Field>
               <div className="col-span-2">
-                <Label>SIREN ou SIRET</Label>
-                <div className="flex gap-2">
-                  <Input value={data.companySiret} onChange={e => setData({ ...data, companySiret: e.target.value })} data-testid="input-new-company-siret" />
+                <div className="flex items-end gap-2">
+                  <Field label="SIREN ou SIRET" className="flex-1"><Input maxLength={32} inputMode="numeric" value={data.companySiret} onChange={e => setData({ ...data, companySiret: e.target.value })} data-testid="input-new-company-siret" /></Field>
                   <CompanyLookup
                     initialQuery={data.companySiret || data.companyName}
                     testid="button-new-client-lookup"
@@ -546,12 +513,12 @@ function NewClientDialog({ open, onClose, existing, onCreated }: { open: boolean
                   />
                 </div>
               </div>
-              <div className="col-span-2"><Label>N° de TVA intracommunautaire</Label><Input value={data.companyVatNumber} onChange={e => setData({ ...data, companyVatNumber: e.target.value })} data-testid="input-new-company-vat" /></div>
+              <Field label="N° de TVA intracommunautaire" className="col-span-2"><Input maxLength={32} value={data.companyVatNumber} onChange={e => setData({ ...data, companyVatNumber: e.target.value })} data-testid="input-new-company-vat" /></Field>
               {fullAccess && (
                 <>
-                  <div className="col-span-2"><Label>Adresse</Label><Input value={data.address} onChange={e => setData({ ...data, address: e.target.value })} data-testid="input-new-company-address" /></div>
-                  <div><Label>Code postal</Label><Input value={data.postalCode} onChange={e => setData({ ...data, postalCode: e.target.value })} data-testid="input-new-company-postal" /></div>
-                  <div><Label>Ville</Label><Input value={data.city} onChange={e => setData({ ...data, city: e.target.value })} data-testid="input-new-company-city" /></div>
+                  <Field label="Adresse" className="col-span-2"><Input value={data.address} onChange={e => setData({ ...data, address: e.target.value })} data-testid="input-new-company-address" /></Field>
+                  <Field label="Code postal"><Input maxLength={20} value={data.postalCode} onChange={e => setData({ ...data, postalCode: e.target.value })} data-testid="input-new-company-postal" /></Field>
+                  <Field label="Ville"><Input maxLength={255} value={data.city} onChange={e => setData({ ...data, city: e.target.value })} data-testid="input-new-company-city" /></Field>
                 </>
               )}
             </div>

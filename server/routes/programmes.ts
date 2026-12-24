@@ -11,6 +11,12 @@ import PDFDocument from "pdfkit";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { APP_TZ } from "../timezone";
+import { contentDisposition } from "../content-disposition";
+import { invoiceFonts } from "../einvoicing/fonts";
+import { errorSummary } from "../errors";
+import { pdfText } from "../pdf-text";
+import { programStages, type ProgramSection, type ProgramStage } from "../portal";
+import { validationMessage } from "../validation-message";
 
 // ── Schéma d'une section de programme ────────────────────────────────────────
 const programSectionSchema = z.object({
@@ -25,7 +31,7 @@ const programContentSchema = z.array(programSectionSchema);
 
 // ── Schéma de création ────────────────────────────────────────────────────────
 const createProgramSchema = z.object({
-  title: z.string().min(1).max(500),
+  title: z.string().min(1).max(255),
   clientId: z.number().int().positive().optional().nullable(),
   appointmentId: z.number().int().positive().optional().nullable(),
   content: programContentSchema.default([]),
@@ -35,7 +41,7 @@ const createProgramSchema = z.object({
 
 // ── Schéma de modification ────────────────────────────────────────────────────
 const patchProgramSchema = z.object({
-  title: z.string().min(1).max(500).optional(),
+  title: z.string().min(1).max(255).optional(),
   clientId: z.number().int().positive().nullable().optional(),
   appointmentId: z.number().int().positive().nullable().optional(),
   content: programContentSchema.optional(),
@@ -45,21 +51,12 @@ const patchProgramSchema = z.object({
 
 // ── Helpers PDF ───────────────────────────────────────────────────────────────
 const COLOR_GREEN  = "#1b4332";
-const COLOR_LIGHT  = "#52796f";
+const COLOR_ACCENT = "#186749";
 const COLOR_BG     = "#f7faf9";
+const COLOR_HEADER = "#e3f1ea";
 const COLOR_BORDER = "#d6e0dc";
 const COLOR_TEXT   = "#1a1a1a";
-const COLOR_MUTED  = "#6b7a76";
-
-// Pastels PDF (cyclés par section) — équivalents hex des pastels Tailwind de l'UI.
-const PDF_PASTELS = [
-  { bg: "#fff1f2", header: "#ffe4e6", text: "#9f1239" }, // rose
-  { bg: "#fffbeb", header: "#fef3c7", text: "#92400e" }, // amber
-  { bg: "#f0f9ff", header: "#e0f2fe", text: "#075985" }, // sky
-  { bg: "#f5f3ff", header: "#ede9fe", text: "#5b21b6" }, // violet
-  { bg: "#ecfdf5", header: "#d1fae5", text: "#065f46" }, // emerald
-  { bg: "#fff7ed", header: "#ffedd5", text: "#9a3412" }, // orange
-];
+const COLOR_MUTED  = "#5b6a66";
 
 function formatDateLocalFR(ms: number): string {
   return new Date(ms).toLocaleDateString("fr-FR", {
@@ -68,7 +65,28 @@ function formatDateLocalFR(ms: number): string {
   });
 }
 
-type ProgramSection = { section: string; items: string[] };
+/** « 2026-10-01 » → « 1er octobre ». Une date civile n'a pas de fuseau. */
+function civilDay(day: string, withMonth: boolean, withYear = false): string {
+  const d = new Date(`${day}T12:00:00Z`);
+  const n = d.getUTCDate();
+  const rest = withMonth ? ` ${d.toLocaleDateString("fr-FR", { month: "long", timeZone: "UTC" })}${withYear ? ` ${d.getUTCFullYear()}` : ""}` : "";
+  return `${n === 1 ? "1er" : n}${rest}`;
+}
+
+/** « Du 1er au 7 octobre », « Du 28 décembre 2026 au 3 janvier 2027 ». */
+export function periodText(start: string, end: string, withYear = false): string {
+  if (start === end) return `Le ${civilDay(start, true, withYear)}`;
+  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  return `Du ${civilDay(start, start.slice(0, 7) !== end.slice(0, 7), !sameYear)} au ${civilDay(end, true, withYear || !sameYear)}`;
+}
+
+/** Durée d'une étape, avec ses dates quand le programme a un début. Vide pour des conseils sans durée. */
+export function stageText(stage: Pick<ProgramStage, "durationDays" | "start" | "end">): string {
+  const days = stage.durationDays && stage.durationDays > 0 ? Math.floor(stage.durationDays) : 0;
+  if (!days) return "";
+  const duration = `${days} jour${days > 1 ? "s" : ""}`;
+  return stage.start && stage.end ? `${periodText(stage.start, stage.end)} (${duration})` : `Pendant ${duration}`;
+}
 
 // Exporté : réutilisé par compte-rendu.ts (action 14) avec un bandeau différent.
 export async function generateProgramPdf(opts: {
@@ -78,91 +96,97 @@ export async function generateProgramPdf(opts: {
   clientName?: string | null;
   practitionerName: string;
   bannerTitle?: string;
+  startDate?: string | null;
 }): Promise<Buffer> {
   return new Promise<Buffer>((resolve, reject) => {
     try {
-      const doc = new PDFDocument({ size: "A4", margin: 50, info: { Title: opts.title, Author: opts.practitionerName } });
+      const doc = new PDFDocument({ size: "A4", margin: 50, bufferPages: true, info: { Title: opts.title, Author: opts.practitionerName } });
       const chunks: Buffer[] = [];
       doc.on("data", (c) => chunks.push(c as Buffer));
       doc.on("end", () => resolve(Buffer.concat(chunks)));
       doc.on("error", reject);
 
-      const pageWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
-      const leftX = doc.page.margins.left;
+      const fonts = invoiceFonts();
+      doc.registerFont("Regular", fonts.regular);
+      doc.registerFont("Bold", fonts.bold);
+      const regular = (size: number) => doc.font("Regular").fontSize(size);
+      const bold = (size: number) => doc.font("Bold").fontSize(size);
+
+      const { left: leftX, right, top } = doc.page.margins;
+      const pageWidth = doc.page.width - leftX - right;
+      const bottom = doc.page.height - doc.page.margins.bottom - 10; // le pied de page s'écrit dessous
+      const practitioner = pdfText(opts.practitionerName);
+      const title = pdfText(opts.title);
 
       // ── Bandeau vert ──
       doc.rect(0, 0, doc.page.width, 80).fill(COLOR_GREEN);
-      doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(20)
-        .text(opts.bannerTitle ?? "Programme d'hygiène de vie", leftX, 22, { width: pageWidth });
-      doc.font("Helvetica").fontSize(11)
-        .text(opts.practitionerName, leftX, 46, { width: pageWidth });
+      bold(20).fillColor("#ffffff").text(opts.bannerTitle ?? "Programme d'hygiène de vie", leftX, 18, { width: pageWidth });
+      regular(11).text(practitioner, leftX, 48, { width: pageWidth, height: 16, ellipsis: true });
 
       // ── Titre + méta ──
       let y = 100;
-      doc.rect(leftX, y, pageWidth, 2).fill(COLOR_BORDER);
-      y += 12;
+      bold(16).fillColor(COLOR_GREEN).text(title, leftX, y, { width: pageWidth });
+      y = doc.y + 6;
 
-      doc.font("Helvetica-Bold").fontSize(16).fillColor(COLOR_GREEN)
-        .text(opts.title, leftX, y, { width: pageWidth });
-      y += doc.heightOfString(opts.title, { width: pageWidth }) + 8;
-
-      doc.font("Helvetica").fontSize(10).fillColor(COLOR_MUTED);
-      const metaParts: string[] = [`Établi le ${formatDateLocalFR(opts.createdAt)}`];
-      if (opts.clientName) metaParts.push(`Pour : ${opts.clientName}`);
-      doc.text(metaParts.join("   •   "), leftX, y, { width: pageWidth });
-      y += 20;
+      const stages = programStages(opts.content, opts.startDate);
+      const dated = stages.filter((s) => s.start && s.end);
+      const meta = [`Établi le ${formatDateLocalFR(opts.createdAt)}`];
+      if (opts.clientName) meta.push(`Pour : ${pdfText(opts.clientName)}`);
+      if (dated.length) meta.push(`Programme : ${periodText(dated[0].start!, dated[dated.length - 1].end!, true).replace(/^\w/, (c) => c.toLowerCase())}`);
+      regular(10).fillColor(COLOR_MUTED).text(meta.join("   •   "), leftX, y, { width: pageWidth });
+      y = doc.y + 8;
       doc.rect(leftX, y, pageWidth, 1).fill(COLOR_BORDER);
       y += 16;
 
-      // ── Sections (fond pastel cyclé, repris de l'UI) ──
-      for (let i = 0; i < opts.content.length; i++) {
-        const sec = opts.content[i];
-        const p = PDF_PASTELS[i % PDF_PASTELS.length];
+      const textWidth = pageWidth - 28;
+      const itemHeight = (text: string) => regular(10).heightOfString(text, { width: textWidth }) + 10;
+      const newPage = () => { doc.addPage(); y = top; };
 
-        if (y > doc.page.height - 120) {
-          doc.addPage();
-          y = doc.page.margins.top;
-        }
+      // ── Sections ──
+      for (const stage of stages) {
+        const name = pdfText(stage.section);
+        const when = stageText(stage);
+        const items = stage.items.map((it) => pdfText(it).replace(/^[•-]\s+/, "")).filter(Boolean).map((it) => `•  ${it}`);
 
-        // En-tête de section (fond pastel + barre d'accent à gauche)
-        doc.rect(leftX, y, pageWidth, 26).fill(p.header);
-        doc.rect(leftX, y, 4, 26).fill(p.text);
-        doc.fillColor(p.text).font("Helvetica-Bold").fontSize(12)
-          .text(sec.section, leftX + 12, y + 7, { width: pageWidth - 24 });
-        y += 30;
+        const nameHeight = bold(12).heightOfString(name, { width: pageWidth - 24 });
+        const headHeight = nameHeight + (when ? 15 : 0) + 12;
+        // Un titre ne reste pas seul en bas de page, séparé de son premier conseil.
+        if (y + headHeight + (items[0] ? Math.min(itemHeight(items[0]), 120) : 0) > bottom) newPage();
 
-        // Items (chaque conseil sur un fond pastel clair)
-        for (const item of sec.items) {
-          if (y > doc.page.height - 100) {
-            doc.addPage();
-            y = doc.page.margins.top;
+        doc.rect(leftX, y, pageWidth, headHeight).fill(COLOR_HEADER);
+        doc.rect(leftX, y, 4, headHeight).fill(COLOR_ACCENT);
+        bold(12).fillColor(COLOR_GREEN).text(name, leftX + 12, y + 6, { width: pageWidth - 24 });
+        if (when) regular(9.5).fillColor(COLOR_MUTED).text(when, leftX + 12, y + 6 + nameHeight, { width: pageWidth - 24 });
+        y += headHeight + 3;
+
+        for (const item of items) {
+          const height = itemHeight(item);
+          if (height > bottom - top) {
+            // Plus long qu'une page : sans fond, il se coupe où il faut.
+            regular(10).fillColor(COLOR_TEXT).text(item, leftX + 14, y + 5, { width: textWidth });
+            y = doc.y + 8;
+            continue;
           }
-          const bullet = "•  ";
-          const textWidth = pageWidth - 28;
-          const textHeight = doc.heightOfString(bullet + item, { width: textWidth });
-          const itemHeight = textHeight + 10;
-          doc.rect(leftX, y, pageWidth, itemHeight).fill(p.bg);
-          doc.fillColor(COLOR_TEXT).font("Helvetica").fontSize(10)
-            .text(bullet + item, leftX + 14, y + 5, { width: textWidth });
-          y += itemHeight + 2;
+          if (y + height > bottom) newPage();
+          doc.rect(leftX, y, pageWidth, height).fill(COLOR_BG);
+          regular(10).fillColor(COLOR_TEXT).text(item, leftX + 14, y + 5, { width: textWidth });
+          y += height + 2;
         }
         y += 12;
       }
 
       if (opts.content.length === 0) {
-        doc.fillColor(COLOR_MUTED).font("Helvetica-Oblique").fontSize(10)
-          .text("Aucune section dans ce programme.", leftX, y);
-        y += 20;
+        regular(10).fillColor(COLOR_MUTED).text("Aucune section dans ce programme.", leftX, y);
       }
 
-      // ── Pied de page ──
-      doc.fillColor(COLOR_LIGHT).font("Helvetica").fontSize(8)
-        .text(
-          `${opts.practitionerName} — Naturo Pro`,
-          leftX,
-          doc.page.height - doc.page.margins.bottom + 10,
-          { width: pageWidth, align: "center" },
-        );
+      // ── Pied de page, sur toutes les pages ──
+      const { start, count } = doc.bufferedPageRange();
+      for (let i = start; i < start + count; i++) {
+        doc.switchToPage(i);
+        doc.page.margins.bottom = 0; // sinon écrire sous la marge ouvre une page de plus
+        const page = count > 1 ? `   •   Page ${i - start + 1} sur ${count}` : "";
+        regular(8).fillColor(COLOR_MUTED).text(`${practitioner}${page}`, leftX, doc.page.height - 38, { width: pageWidth, align: "center", lineBreak: false });
+      }
 
       doc.end();
     } catch (e) {
@@ -206,7 +230,7 @@ export function registerProgrammeRoutes(app: Express): void {
   // POST /api/programmes
   app.post("/api/programmes", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = createProgramSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json({ message: validationMessage(parsed.error), errors: parsed.error.errors });
     if (await clientInvalide(req, parsed.data.clientId)) return res.status(400).json({ message: "Client invalide" });
     if (await rendezVousInvalide(req, parsed.data.appointmentId)) return res.status(400).json({ message: "Rendez-vous introuvable." });
     const { content, ...rest } = parsed.data;
@@ -224,10 +248,17 @@ export function registerProgrammeRoutes(app: Express): void {
     const prog = await storage.getProgram(id);
     if (!prog || prog.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = patchProgramSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json({ message: validationMessage(parsed.error), errors: parsed.error.errors });
     if (await clientInvalide(req, parsed.data.clientId)) return res.status(400).json({ message: "Client invalide" });
     if (await rendezVousInvalide(req, parsed.data.appointmentId)) return res.status(400).json({ message: "Rendez-vous introuvable." });
     const { content, ...rest } = parsed.data;
+    // Les relevés remplis par la première cliente restent attachés au programme.
+    if (prog.clientId && rest.clientId !== undefined && rest.clientId !== prog.clientId && (await storage.listProgramCheckins(id)).length > 0) {
+      return res.status(409).json({
+        message: "Ce programme contient déjà les relevés d'une cliente. Dupliquez-le pour en faire profiter une autre.",
+        code: "PROGRAM_HAS_CHECKINS",
+      });
+    }
     const patch: Record<string, unknown> = { ...rest };
     if (content !== undefined) patch.content = JSON.stringify(content);
     const updated = await storage.updateProgram(id, patch as any);
@@ -276,15 +307,15 @@ export function registerProgrammeRoutes(app: Express): void {
         createdAt: prog.createdAt,
         clientName,
         practitionerName: user.name,
+        startDate: prog.startDate,
       });
 
-      const safeName = prog.title.replace(/[^a-zA-Z0-9_\-]/g, "_").slice(0, 60);
       res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", `inline; filename="${safeName}.pdf"`);
+      res.setHeader("Content-Disposition", contentDisposition("inline", `${prog.title.slice(0, 80)}.pdf`));
       res.send(pdf);
     } catch (e: any) {
-      console.error("[programme pdf]", e?.message || e);
-      res.status(500).json({ message: "Erreur lors de la génération du PDF" });
+      console.error("[programme pdf]", errorSummary(e));
+      res.status(500).json({ message: "Le PDF n'a pas pu être créé, réessayez dans un instant." });
     }
   });
 }

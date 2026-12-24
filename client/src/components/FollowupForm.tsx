@@ -8,14 +8,16 @@ import { useMutation } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Field } from "@/components/Field";
+import { Label } from "@/components/ui/label";
+import { AutoTextarea } from "@/components/AutoTextarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
 export const FOLLOWUP_META: Record<string, { label: string }> = {
   appel: { label: "Appel" },
-  email: { label: "Email" },
+  email: { label: "E-mail" },
   message: { label: "Message" },
   rencontre: { label: "Rencontre" },
   note: { label: "Note de suivi" },
@@ -45,32 +47,30 @@ export function FollowupForm({ clientId }: { clientId: number }) {
       setContent("");
       toast({ title: "Ajouté au journal de suivi", variant: "success" });
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+    onError: (e: any) => toast({ title: "Entrée non ajoutée", description: e.message, variant: "destructive" }),
   });
 
   return (
     <div className="card-naturo mb-4" data-testid="form-followup">
-      <p className="text-sm font-semibold text-foreground mb-2">Journal de suivi</p>
-      <div className="grid gap-2 sm:grid-cols-[10rem_10rem_1fr]">
-        <Select value={kind} onValueChange={setKind}>
-          <SelectTrigger aria-label="Type de suivi" data-testid="select-followup-kind"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {Object.entries(FOLLOWUP_META).map(([k, m]) => <SelectItem key={k} value={k}>{m.label}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <Input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value || today())} aria-label="Date" data-testid="input-followup-date" />
-        <Textarea
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-          rows={1}
-          maxLength={5000}
-          placeholder="Ex. : rappelée pour le bilan, elle souhaite un RDV en janvier"
-          className="min-h-10"
-          data-testid="input-followup-content"
-        />
+      <h2 className="mb-3">Journal de suivi</h2>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-[10rem_10rem_1fr]">
+        <div className="space-y-1.5">
+          <Label htmlFor="followup-kind">Type</Label>
+          <Select value={kind} onValueChange={setKind}>
+            <SelectTrigger id="followup-kind" data-testid="select-followup-kind"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {Object.entries(FOLLOWUP_META).map(([k, m]) => <SelectItem key={k} value={k}>{m.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <Field label="Date"><Input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value || today())} data-testid="input-followup-date" /></Field>
+        <Field label="Ce qui s'est dit" className="col-span-2 md:col-span-1">
+          <AutoTextarea value={content} onChange={(e) => setContent(e.target.value)} rows={1} maxLength={5000}
+            placeholder="Ex. : rappelée pour le bilan, souhaite un rendez-vous en janvier" className="min-h-10" data-testid="input-followup-content" />
+        </Field>
       </div>
       <div className="flex justify-end mt-2">
-        <Button size="sm" onClick={() => addMut.mutate()} disabled={!content.trim() || addMut.isPending} data-testid="button-add-followup">
+        <Button size="sm" className="tactile:h-11" onClick={() => addMut.mutate()} disabled={!content.trim() || addMut.isPending} data-testid="button-add-followup">
           <Plus /> Ajouter
         </Button>
       </div>

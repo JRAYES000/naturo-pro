@@ -134,3 +134,12 @@ test("l'événement envoyé à Google ne porte aucune note : la cliente y est in
     }
   }
 });
+
+test("un événement effacé dans Google garde le rendez-vous s'il porte une note écrite", async () => {
+  await importFromGoogleForUser(userId, async () => [evenement("note"), evenement("vide")]);
+  const [avecNote, vide] = await Promise.all(["note", "vide"].map((id) => storage.getAppointmentByGoogleEventId(userId, id)));
+  await storage.createNote({ appointmentId: avecNote!.id, clientId: null, userId, motif: "Fatigue", createdAt: 1, updatedAt: 1 } as any);
+  await importFromGoogleForUser(userId, async () => []);
+  assert.equal((await storage.getAppointment(avecNote!.id))!.status, "cancelled");
+  assert.equal(await storage.getAppointment(vide!.id), undefined);
+});

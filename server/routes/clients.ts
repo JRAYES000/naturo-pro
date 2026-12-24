@@ -12,8 +12,11 @@ import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { insertClientSchema, clientEmailSchema } from "@shared/schema-active";
-import { hasFullAccess, sanitizeClientForPlan, stripClientHealthFields } from "@shared/plan-access";
-import { parseClientsCsv } from "./helpers/csv-clients";
+import { CLIENT_HEALTH_FIELDS, hasFullAccess, sanitizeClientForPlan, stripClientHealthFields } from "@shared/plan-access";
+import { errorSummary } from "../errors";
+import { validationMessage } from "../validation-message";
+import { duplicateFinder, parseClientsCsv } from "./helpers/csv-clients";
+import { syncApptToGoogle } from "./helpers/google-sync";
 
 // Lot 1 (décisions 5-6) — la fiche client du socle gratuit se limite aux
 // coordonnées (nom, email, téléphone). Les champs santé/étendus (naissance,
@@ -23,6 +26,34 @@ import { parseClientsCsv } from "./helpers/csv-clients";
 async function fullAccessFor(req: AuthedRequest): Promise<boolean> {
   const u = req.user ?? (await storage.getUserById(req.userId!));
   return hasFullAccess(u);
+}
+
+/**
+ * Sans accès complet, une donnée de santé saisie ne part pas à la trappe en silence : l'écran a pu
+ * être ouvert avant la fin de l'essai. L'interface envoie parfois tous les champs : seule une
+ * valeur remplie et différente de la base compte.
+ */
+function writesHealthData(body: Record<string, unknown>, current?: Record<string, unknown>): boolean {
+  return CLIENT_HEALTH_FIELDS.some((f) => {
+    const value = body[f];
+    return value != null && String(value).trim() !== "" && String(value) !== String(current?.[f] ?? "");
+  });
+}
+const HEALTH_LOCKED = {
+  message: "Les informations de santé font partie de l'abonnement : rien n'a été enregistré. Votre saisie est encore à l'écran.",
+  code: "PLAN_UPGRADE_REQUIRED",
+};
+
+/** Efface de Google Agenda les événements créés par l'application. Rend ceux qui y restent. */
+async function removeFromGoogle(userId: number, clientId: number): Promise<number> {
+  const linked = (await storage.listClientAppointments(clientId)).filter((a) => a.googleEventId);
+  const ours = linked.filter((a) => a.source !== "google");
+  let removed = 0;
+  for (let i = 0; i < ours.length; i += 5) {
+    const results = await Promise.all(ours.slice(i, i + 5).map((a) => syncApptToGoogle("delete", userId, a)));
+    removed += results.filter((r) => r === null).length; // undefined : Google a refusé ou n'est plus relié
+  }
+  return linked.length - removed;
 }
 
 // Limite les champs modifiables via PATCH (empêche le transfert via {userId:X}).
@@ -50,8 +81,9 @@ const patchClientSchema = z.object({
   companyName: z.string().max(255).nullable().optional(),
   companySiret: z.string().max(32).nullable().optional(),
   companyVatNumber: z.string().max(32).nullable().optional(),
-  heightCm: z.number().int().min(0).max(300).nullable().optional(),
-  weightKg: z.number().int().min(0).max(500).nullable().optional(),
+  // Colonnes entières : « 62,5 » s'arrondit, il ne fait plus refuser toute la fiche.
+  heightCm: z.number().min(0).max(300).transform(Math.round).nullable().optional(),
+  weightKg: z.number().min(0).max(500).transform(Math.round).nullable().optional(),
   // Lot 2b — désinscription des messages groupés (demandée de vive voix, par exemple).
   emailOptOut: z.boolean().optional(),
 }).strict();
@@ -68,44 +100,56 @@ export function registerClientRoutes(app: Express): void {
   // Import CSV de coordonnées (Lot 3) — la vraie barrière d'entrée depuis
   // Excel/carnet. Coordonnées uniquement, jamais de champ santé.
   app.post("/api/clients/import", requireAuth, async (req: AuthedRequest, res) => {
-    const schema = z.object({ csv: z.string().min(1).max(500_000) });
+    // `apercu` : même lecture, même tri, rien d'écrit. La praticienne voit ce qui va entrer.
+    const schema = z.object({ csv: z.string().min(1).max(500_000), apercu: z.boolean().default(false) });
     const parsed = schema.safeParse(req.body ?? {});
     if (!parsed.success) return res.status(400).json({ message: "Fichier CSV manquant ou trop volumineux" });
 
     const result = parseClientsCsv(parsed.data.csv);
     if (result.erreurGlobale) return res.status(400).json({ message: result.erreurGlobale });
 
-    const existants = await storage.listClients(req.userId!);
-    const emailsVus = new Set(existants.map((c) => (c.email || "").toLowerCase()).filter(Boolean));
-    const nomsVus = new Set(existants.map((c) => `${c.firstName} ${c.lastName}`.toLowerCase().trim()));
-
+    const connues = duplicateFinder(await storage.listClients(req.userId!));
+    const ignorees = result.erreurs.map((e) => ({ ligne: e.ligne, nom: "", motif: e.motif }));
+    const avertissements = [...result.avertissements];
     let crees = 0;
     let doublons = 0;
+    let echecsDeSuite = 0;
     for (const row of result.rows) {
-      const cleEmail = (row.email || "").toLowerCase();
-      const cleNom = `${row.firstName} ${row.lastName}`.toLowerCase().trim();
-      if ((cleEmail && emailsVus.has(cleEmail)) || nomsVus.has(cleNom)) {
+      const nom = `${row.firstName} ${row.lastName}`;
+      if (connues.isDuplicate(row)) {
         doublons++;
+        ignorees.push({ ligne: row.ligne, nom, motif: "déjà dans vos fiches" });
         continue;
       }
-      await storage.createClient(req.userId!, {
-        firstName: row.firstName,
-        lastName: row.lastName,
-        email: row.email,
-        phone: row.phone,
-      } as any);
-      if (cleEmail) emailsVus.add(cleEmail);
-      nomsVus.add(cleNom);
+      // Une ligne refusée par la base ne bloque pas les suivantes ; trois de suite, c'est une panne.
+      if (echecsDeSuite >= 3) {
+        ignorees.push({ ligne: row.ligne, nom, motif: "import interrompu, à relancer" });
+        continue;
+      }
+      try {
+        if (!parsed.data.apercu) await storage.createClient(req.userId!, { firstName: row.firstName, lastName: row.lastName, email: row.email, phone: row.phone } as any);
+      } catch (e) {
+        echecsDeSuite++;
+        console.error(`[import-clients] user=${req.userId} ligne=${row.ligne} :`, errorSummary(e));
+        ignorees.push({ ligne: row.ligne, nom, motif: "refusée par la base" });
+        continue;
+      }
+      echecsDeSuite = 0;
+      if (connues.sharesEmail(row)) avertissements.push({ ligne: row.ligne, motif: `e-mail déjà utilisé par une autre fiche (${row.email})` });
+      connues.add(row);
       crees++;
     }
+    ignorees.sort((a, b) => a.ligne - b.ligne);
+    avertissements.sort((a, b) => a.ligne - b.ligne);
     res.json({
       ok: true,
+      apercu: parsed.data.apercu,
+      exemples: parsed.data.apercu ? result.rows.slice(0, 5) : undefined,
       crees,
       doublons,
-      erreurs: result.erreurs.slice(0, 20),
-      avertissements: result.avertissements.slice(0, 20),
-      totalErreurs: result.erreurs.length,
-      totalAvertissements: result.avertissements.length,
+      ignorees,
+      avertissements,
+      colonnesIgnorees: result.colonnesIgnorees,
     });
   });
 
@@ -126,8 +170,9 @@ export function registerClientRoutes(app: Express): void {
   });
   app.post("/api/clients", requireAuth, async (req: AuthedRequest, res) => {
     const full = await fullAccessFor(req);
+    if (!full && writesHealthData(req.body ?? {})) return res.status(402).json(HEALTH_LOCKED);
     const parsed = insertClientSchema.safeParse(stripClientHealthFields(req.body ?? {}, full));
-    if (!parsed.success) return res.status(400).json({ message: "Invalide", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json({ message: validationMessage(parsed.error), errors: parsed.error.errors });
     const created = await storage.createClient(req.userId!, parsed.data);
     res.json(sanitizeClientForPlan(created as any, full));
   });
@@ -136,13 +181,25 @@ export function registerClientRoutes(app: Express): void {
     const c = await storage.getClient(id);
     if (!c || c.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const full = await fullAccessFor(req);
+    if (!full && writesHealthData(req.body ?? {}, c as any)) return res.status(402).json(HEALTH_LOCKED);
     const parsed = patchClientSchema.safeParse(stripClientHealthFields(req.body ?? {}, full));
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json({ message: validationMessage(parsed.error), errors: parsed.error.errors });
     const { emailOptOut, ...rest } = parsed.data;
     const patch: Record<string, unknown> = { ...rest };
     if (emailOptOut !== undefined) patch.emailOptOutAt = emailOptOut ? (c.emailOptOutAt || Date.now()) : null;
     const updated = await storage.updateClient(id, patch as any);
-    res.json(sanitizeClientForPlan(updated as any, full));
+    // L'ancienne adresse a pu recevoir une invitation, peut-être chez une inconnue : son accès s'arrête.
+    const sameEmail = rest.email === undefined || (rest.email || "").trim().toLowerCase() === (c.email || "").trim().toLowerCase();
+    const portalClosed = sameEmail ? 0 : await storage.deletePortalTokensForClient(id);
+    res.json({ ...sanitizeClientForPlan(updated as any, full), portalClosed: portalClosed > 0 });
+  });
+
+  // Ferme l'accès à l'espace cliente : liens envoyés et sessions ouvertes. Libre même sans
+  // abonnement, c'est un droit de la cliente.
+  app.delete("/api/clients/:id/portal-access", requireAuth, async (req: AuthedRequest, res) => {
+    const c = await storage.getClient(Number(req.params.id));
+    if (!c || c.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
+    res.json({ ok: true, closed: await storage.deletePortalTokensForClient(c.id) });
   });
 
   // Lot 2b — archivage : la fiche quitte la liste et les messages groupés, mais garde
@@ -154,6 +211,7 @@ export function registerClientRoutes(app: Express): void {
     const parsed = z.object({ archived: z.boolean() }).safeParse(req.body ?? {});
     if (!parsed.success) return res.status(400).json({ message: "Données invalides" });
     const updated = await storage.updateClient(id, { archivedAt: parsed.data.archived ? Date.now() : null } as any);
+    if (parsed.data.archived) await storage.deletePortalTokensForClient(id);
     res.json(sanitizeClientForPlan(updated as any, await fullAccessFor(req)));
   });
 
@@ -186,9 +244,10 @@ export function registerClientRoutes(app: Express): void {
     const id = Number(req.params.id);
     const c = await storage.getClient(id);
     if (!c || c.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
+    const googleRestants = await removeFromGoogle(req.userId!, id);
     await storage.detachClientFromDiscussions(id); // les discussions deviennent « Non classé », les échanges restent
     await storage.deleteClient(id);
-    res.json({ ok: true });
+    res.json({ ok: true, googleRestants });
   });
   app.get("/api/clients/:id/appointments", requireAuth, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);

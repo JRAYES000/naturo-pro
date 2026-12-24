@@ -8,7 +8,7 @@ interface PageHeaderProps {
   /** Titre de la page (obligatoire). */
   title: string;
   /** Sous-titre optionnel, sous le titre. */
-  subtitle?: string;
+  subtitle?: ReactNode;
   /** Pastille d'icône optionnelle à gauche du titre. */
   icon?: LucideIcon;
   /** Lien de retour optionnel (flèche + libellé) au-dessus du titre. */
