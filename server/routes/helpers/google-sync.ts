@@ -1,7 +1,8 @@
 /**
  * server/routes/helpers/google-sync.ts
  *
- * Synchronisation Google Calendar (push local→Google, import Google→local).
+ * Synchronisation Google Calendar (push local→Google, import { noteHasContent } from "./notes";
+import Google→local).
  * Extrait de server/routes.ts (Phase 4.0 — split par domaine). Comportement identique.
  */
 
@@ -271,7 +272,14 @@ export async function importFromGoogleForUser(userId: number, lister = listEvent
       if (!a.googleEventId) continue;
       if (a.source !== "google") continue; // never delete Naturo-originated RDV
       if (!remoteIds.has(a.googleEventId)) {
-        await storage.deleteAppointment(a.id);
+        // Une note de consultation ne s'ouvre que par son rendez-vous : l'annuler la garde lisible.
+        if (noteHasContent(await storage.getNoteByAppointment(a.id))) {
+          const appt = await storage.getAppointment(a.id);
+          if (appt?.status === "cancelled") continue;
+          await storage.updateAppointment(a.id, { status: "cancelled" } as any);
+        } else {
+          await storage.deleteAppointment(a.id);
+        }
         stats.deleted++;
       }
     }

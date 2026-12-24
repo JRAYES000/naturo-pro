@@ -8,6 +8,7 @@
 import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
+import { notifyPractitioner } from "./helpers/practitioner-notice";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { parseScoring, scoreAnswers } from "../portal";
 import { genToken } from "./helpers/tokens";
@@ -363,7 +364,7 @@ export function registerAnamneseRoutes(app: Express): void {
         userId: req.userId!,
         clientId: resp.clientId ?? null,
         appointmentId: resp.appointmentId ?? null,
-        title: `Programme proposé — ${clientName || tpl?.name || "anamnèse"}`,
+        title: `Programme proposé — ${clientName || tpl?.name || "anamnèse"}`.slice(0, 255),
         content: JSON.stringify(sections),
         status: "draft",
       });
@@ -421,6 +422,7 @@ export function registerAnamneseRoutes(app: Express): void {
       submittedAt: Date.now(),
       ...(scored ? { score: scored.score, scoreLabel: scored.label } : {}),
     } as any);
+    notifyPractitioner(resp.userId, resp.clientId, "questionnaire");
     res.json({ ok: true, submittedAt: updated?.submittedAt });
   });
 }

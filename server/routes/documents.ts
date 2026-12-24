@@ -9,6 +9,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
+import { contentDisposition, MIME_TYPE_RE, safeMimeType } from "../content-disposition";
 
 // ~5 Mo en base64 : chaque octet devient ~1,33 char → 5*1024*1024*1.334 ≈ 6 990 506
 // On prend une marge un peu plus large et on valide à 7 000 000 chars.
@@ -16,7 +17,7 @@ const MAX_BASE64_LEN = 7_000_000;
 
 const uploadBodySchema = z.object({
   filename: z.string().min(1).max(255),
-  mimeType: z.string().min(1).max(127),
+  mimeType: z.string().max(127).regex(MIME_TYPE_RE).catch("application/octet-stream"),
   dataBase64: z.string().min(1).max(MAX_BASE64_LEN, {
     message: "Fichier trop volumineux (maximum 5 Mo)",
   }),
@@ -68,9 +69,7 @@ export function registerDocumentRoutes(app: Express): void {
       kind: kind ?? null,
     });
 
-    // Retourner les métadonnées sans le dataBase64
-    const { dataBase64: _omit, ...meta } = doc;
-    res.status(201).json(meta);
+    res.status(201).json(doc);
   });
 
   // ── GET /api/clients/:clientId/documents — liste (métadonnées seules) ────
@@ -96,13 +95,9 @@ export function registerDocumentRoutes(app: Express): void {
     }
 
     const buffer = Buffer.from(doc.dataBase64, "base64");
-    const safeFilename = doc.filename.replace(/[^a-zA-Z0-9._\- ]/g, "_");
 
-    res.setHeader("Content-Type", doc.mimeType || "application/octet-stream");
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename="${safeFilename}"`,
-    );
+    res.setHeader("Content-Type", safeMimeType(doc.mimeType));
+    res.setHeader("Content-Disposition", contentDisposition("attachment", doc.filename));
     res.setHeader("Content-Length", buffer.length);
     res.send(buffer);
   });
@@ -110,7 +105,7 @@ export function registerDocumentRoutes(app: Express): void {
   // ── PATCH /api/documents/:id — partage dans l'espace cliente (lot 3a) ─────
   app.patch("/api/documents/:id", requireAuth, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);
-    const doc = await storage.getClientDocument(id);
+    const doc = await storage.getClientDocumentMeta(id);
     if (!doc || doc.userId !== req.userId!) return res.status(404).json({ message: "Document introuvable" });
     const shared = req.body?.sharedWithClient;
     if (typeof shared !== "boolean") return res.status(400).json({ message: "sharedWithClient attendu" });
@@ -121,7 +116,7 @@ export function registerDocumentRoutes(app: Express): void {
   // ── DELETE /api/documents/:id — suppression ───────────────────────────────
   app.delete("/api/documents/:id", requireAuth, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);
-    const doc = await storage.getClientDocument(id);
+    const doc = await storage.getClientDocumentMeta(id);
 
     if (!doc || doc.userId !== req.userId!) {
       return res.status(404).json({ message: "Document introuvable" });

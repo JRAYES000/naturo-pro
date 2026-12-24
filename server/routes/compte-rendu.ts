@@ -5,8 +5,7 @@
  * l'envoie par email au client APRÈS validation de la praticienne : le PDF se
  * prévisualise via GET, l'envoi est un POST séparé, déclenché explicitement.
  *
- * Réutilise le rendu PDF des programmes (generateProgramPdf) et la découpe
- * markdown → items (programmeFromMarkdown). Chemins /api/notes/... → couverts
+ * Réutilise le rendu PDF des programmes (generateProgramPdf). Chemins /api/notes/... → couverts
  * par PAID_PATH_RE (donnée de santé, réservée à l'abonnement).
  */
 
@@ -14,10 +13,11 @@ import type { Express } from "express";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { generateProgramPdf } from "./programmes";
-import { programmeFromMarkdown, type ProgramSection } from "./helpers/programme-bridge";
-import { getEmailConfigForUser } from "./helpers/email-sending";
+import type { ProgramSection } from "./helpers/programme-bridge";
+import { getClientEmailConfig } from "./helpers/email-sending";
 import { sendEmail } from "../email";
-import { emailShell } from "../email-templates/defaults";
+import { errorSummary } from "../errors";
+import { escapeHtml } from "../html-shell";
 import { recordEvent } from "../analytics";
 import { APP_TZ } from "../timezone";
 
@@ -32,15 +32,27 @@ const SECTIONS_COMPTE_RENDU: Array<{ field: string; label: string }> = [
   { field: "suivi", label: "Suivi proposé" },
 ];
 
+/**
+ * Une ligne écrite = une ligne du document : « Matin… », « Midi… », « Soir… » restent séparées et
+ * un intertitre garde sa place. Seuls les signes de mise en forme disparaissent.
+ */
+export function noteLines(text: string): string[] {
+  return text.split(/\r\n|\r|\n/)
+    .map((l) => l.trim()
+      .replace(/^(?:[-*•–]|\d+[.)])\s+/, "")
+      .replace(/^#{1,6}\s+|\s+#+$/g, "")
+      .replace(/\*\*(.+?)\*\*/g, "$1").replace(/(^|\s)\*(\S[^*]*)\*/g, "$1$2")
+      .trim())
+    .filter((l) => l && !/^[-*_=]{3,}$/.test(l));
+}
+
 /** Transforme une note en sections PDF — champs vides omis. Fonction pure (testée). */
 export function compteRenduSections(note: Record<string, unknown>): ProgramSection[] {
   const out: ProgramSection[] = [];
   for (const { field, label } of SECTIONS_COMPTE_RENDU) {
     const raw = note[field];
     if (typeof raw !== "string" || !raw.trim()) continue;
-    // programmeFromMarkdown gère puces, paragraphes et titres résiduels ; on ne
-    // garde que les items — le titre de section vient du champ, pas du texte.
-    const items = programmeFromMarkdown(raw).flatMap((s) => s.items);
+    const items = noteLines(raw);
     if (items.length) out.push({ section: label, items });
   }
   return out;
@@ -100,8 +112,8 @@ export function registerCompteRenduRoutes(app: Express): void {
       res.setHeader("Content-Disposition", `inline; filename="compte-rendu.pdf"`);
       res.send(r.pdf);
     } catch (e: any) {
-      console.error("[compte-rendu pdf]", e?.message || e);
-      res.status(500).json({ message: "Erreur lors de la génération du PDF" });
+      console.error("[compte-rendu pdf]", errorSummary(e));
+      res.status(500).json({ message: "Le PDF n'a pas pu être créé, réessayez dans un instant." });
     }
   });
 
@@ -111,28 +123,33 @@ export function registerCompteRenduRoutes(app: Express): void {
       const r = await buildCompteRenduPdf(req, Number(req.params.id));
       if (!r.ok) return res.status(r.status).json({ message: r.message });
       if (!r.client?.email) {
-        return res.status(400).json({ message: "Cette note n'est pas liée à un client avec une adresse email." });
+        return res.status(400).json({ message: "Ajoutez d'abord l'adresse e-mail de la cliente à sa fiche." });
       }
-      const cfg = getEmailConfigForUser(r.user);
+      const cfg = getClientEmailConfig(r.user);
       if (!cfg) {
-        return res.status(400).json({ message: "Configure d'abord l'envoi d'emails dans Paramètres (clé Resend)." });
+        return res.status(503).json({ message: "L'envoi d'e-mails est indisponible pour le moment. Téléchargez le PDF pour le lui remettre." });
       }
       const subject = `Votre compte-rendu de consultation du ${r.dateText}`;
-      const body = `
-        <h1>Bonjour ${r.client.firstName},</h1>
-        <p>Veuillez trouver ci-joint le compte-rendu de votre consultation du ${r.dateText}.</p>
-        <p>N'hésitez pas à me contacter pour toute question.</p>
-        <h2>À bientôt,</h2>
-        <p>${r.user.name}</p>`;
-      const sent = await sendEmail(cfg, r.client.email, subject, emailShell(subject, body), undefined, [
+      const lines = [
+        `Bonjour ${r.client.firstName},`,
+        `Veuillez trouver ci-joint le compte-rendu de votre consultation du ${r.dateText}.`,
+        "Pour toute question, répondez à cet e-mail.",
+        "À bientôt,",
+        r.user.name,
+      ];
+      const html = lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("");
+      const sent = await sendEmail(cfg, r.client.email, subject, html, lines.join("\n\n"), [
         { filename: `compte-rendu-${r.dateText.replace(/\s+/g, "-")}.pdf`, content: r.pdf, contentType: "application/pdf" },
       ]);
-      if (!sent.ok) return res.status(502).json({ message: `Échec de l'envoi : ${sent.error}` });
+      if (!sent.ok) {
+        console.error(`[compte-rendu envoi] user=${req.userId} : ${sent.error}`);
+        return res.status(502).json({ message: "L'e-mail n'est pas parti. Vérifiez l'adresse de la cliente, ou réessayez dans un instant." });
+      }
       recordEvent(req.userId!, "compte_rendu_envoye", { noteId: Number(req.params.id) });
-      res.json({ ok: true });
+      res.json({ ok: true, to: r.client.email });
     } catch (e: any) {
-      console.error("[compte-rendu envoi]", e?.message || e);
-      res.status(500).json({ message: "Erreur lors de l'envoi du compte-rendu" });
+      console.error("[compte-rendu envoi]", errorSummary(e));
+      res.status(500).json({ message: "Le compte-rendu n'est pas parti, réessayez dans un instant." });
     }
   });
 }
