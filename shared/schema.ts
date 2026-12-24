@@ -470,6 +470,8 @@ export const appointments = sqliteTable("appointments", {
   reviewEmailSentAt: integer("review_email_sent_at"),
   // Dernière demande à valider (report) : le délai de 48 h court d'ici, pas de la création.
   pendingSince: integer("pending_since"),
+  // Déplacé ici pendant que Google ne répondait pas : son événement est resté à l'ancien horaire.
+  googleOutdated: integer("google_outdated", { mode: "boolean" }),
 }, (t) => ({
   idx_appt_user_start: index("idx_appt_user_start").on(t.userId, t.startAt),
   idx_appt_user_google_event: index("idx_appt_user_google_event").on(t.userId, t.googleEventId),

@@ -134,6 +134,13 @@
       "when": 1798133192536,
       "tag": "0018_overjoyed_omega_sentinel",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "5",
+      "when": 1798140038454,
+      "tag": "0019_brown_tarantula",
+      "breakpoints": true
     }
   ]
 }
