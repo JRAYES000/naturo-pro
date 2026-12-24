@@ -23,6 +23,8 @@ import express from 'express';
 import type { Express, NextFunction, Request, Response } from 'express';
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
+import zlib from "node:zlib";
 import { storage, type PublicPage } from "./storage";
 import { appUrl } from "./app-url";
 import { readSessionToken, type AuthedRequest } from "./auth";
@@ -390,8 +392,11 @@ const sendHtml = (res: Response, html: string, status = 200) =>
 const LANDING_FONT = `<link rel="preload" href="/fonts/spectral-600.woff2" as="font" type="font/woff2" crossorigin />`;
 
 /**
- * Page de l'application, avec dans son <head> les fichiers de l'écran qu'elle ouvre. Sans ces
- * lignes, le navigateur ne les demande qu'une fois le premier fichier lancé : un aller-retour de plus.
+ * Page de l'application. Avec un nom d'écran, celle qui montre d'abord le logo d'attente :
+ * - les fichiers de l'écran sont dans son <head>, sinon le navigateur ne les demande qu'une fois le
+ *   premier fichier lancé, un aller-retour plus tard ;
+ * - la feuille de style vient après le logo, qui s'affiche sans elle. Le premier écran l'attend
+ *   (client/src/lib/style-ready.ts).
  */
 function pageTemplate(clientDir: string, screen: string): string {
   const html = fs.readFileSync(path.resolve(clientDir, "index.html"), "utf-8");
@@ -407,9 +412,37 @@ function pageTemplate(clientDir: string, screen: string): string {
   };
   // Vite nomme chaque fichier d'après son écran : Landing-7GfLn1FQ.js.
   fs.readdirSync(assets).filter((f) => f.startsWith(`${screen}-`) && f.endsWith(".js")).forEach(add);
-  const links = files.map((f) => `<link rel="modulepreload" crossorigin href="/assets/${f}" />`);
-  if (screen === "Landing") links.push(LANDING_FONT);
-  return html.replace("</head>", () => `  ${links.join("\n    ")}\n  </head>`);
+  const style = html.match(/<link rel="stylesheet"[^>]*>/)?.[0] ?? "";
+  const head = [
+    "<style>body{margin:0}</style>",
+    style.replace('rel="stylesheet"', 'rel="preload" as="style"'),
+    ...files.map((f) => `<link rel="modulepreload" crossorigin href="/assets/${f}" />`),
+    ...(screen === "Landing" ? [LANDING_FONT] : []),
+  ];
+  return html.replace(style, "")
+    .replace("</head>", () => `  ${head.join("\n    ")}\n  </head>`)
+    .replace('<div id="root"></div>', () => `<div id="root"></div>\n    ${style}`);
+}
+
+const brotli = promisify(zlib.brotliCompress);
+
+/**
+ * Code et styles compressés au mieux, une fois pour toutes au démarrage : 14 % de moins que la
+ * compression à la volée, qui sert encore tant qu'un fichier n'est pas prêt.
+ */
+function precompressed(dir: string) {
+  const ready = new Map<string, Buffer>();
+  (async () => {
+    for (const file of fs.readdirSync(dir).filter((f) => /\.(js|css)$/.test(f))) {
+      ready.set(file, await brotli(fs.readFileSync(path.join(dir, file))));
+    }
+  })().catch((e) => console.error("[compression]", errorSummary(e)));
+  return (req: Request<{ file: string }>, res: Response, next: NextFunction) => {
+    const body = ready.get(req.params.file);
+    if (!body || !req.acceptsEncodings("br")) return next();
+    res.vary("Accept-Encoding").type(path.extname(req.params.file))
+      .set({ "Content-Encoding": "br", "Cache-Control": "public, max-age=31536000, immutable" }).send(body);
+  };
 }
 
 /**
@@ -535,7 +568,8 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
       res.locals.seoBody = seoBody;
       return next();
     }
-    sendHtml(res, applySeoBody(applySeoHead(template(bookingPath ? "BookingFlow" : "PublicPage"), seoHead), seoBody));
+    // Le texte de la fiche est déjà dans la page : aucun fichier d'écran ne doit passer devant lui.
+    sendHtml(res, applySeoBody(applySeoHead(template(bookingPath ? "BookingFlow" : ""), seoHead), seoBody));
   };
 
   /** Base injoignable : « réessayez plus tard », jamais « introuvable », que Google retiendrait. */
@@ -625,6 +659,7 @@ export function serveStatic(app: Express, clientDir = builtClientDir()) {
   // /assets.
   // Les polices n'ont pas de hash, mais une police ne se corrige pas : si elle
   // change un jour, elle change de nom.
+  app.get("/assets/:file", precompressed(path.resolve(clientDir, "assets")));
   for (const dir of ["assets", "fonts"]) {
     app.use(`/${dir}`, express.static(path.resolve(clientDir, dir), { maxAge: "1y", immutable: true }));
   }

@@ -469,15 +469,16 @@ describe("routes publiques en production", () => {
 
   before(async () => {
     const dir = mkdtempSync(join(tmpdir(), "naturo-static-"));
-    writeFileSync(join(dir, "index.html"), TEMPLATE.replace("</head>", `<script type="module" src="/assets/index-a0.js"></script></head>`));
+    writeFileSync(join(dir, "index.html"), TEMPLATE.replace("</head>",
+      `<script type="module" src="/assets/index-a0.js"></script><link rel="stylesheet" crossorigin href="/assets/index-a0.css"></head>`));
     mkdirSync(join(dir, "fonts"));
     writeFileSync(join(dir, "fonts", "nunito-400.woff2"), "police");
     mkdirSync(join(dir, "assets"));
     for (const [file, code] of Object.entries({
-      "index-a0.js": "", "socle-a1.js": "", "plus-tard-a2.js": "",
+      "index-a0.js": "", "index-a0.css": "body{color:red}", "socle-a1.js": "", "plus-tard-a2.js": "",
       "icone-a3.js": `import{b}from"./socle-a1.js";import"./index-a0.js";`,
       "Landing-a4.js": `import{a}from"./icone-a3.js";import"./socle-a1.js";const x=()=>import("./plus-tard-a2.js");`,
-      "Login-a5.js": "", "LoginSettings-a6.js": "", "PublicPage-a7.js": "", "BookingFlow-a8.js": "", "AppShell-a9.js": "",
+      "Login-a5.js": "", "LoginSettings-a6.js": "", "Register-a6.js": "", "PublicPage-a7.js": "", "BookingFlow-a8.js": "", "AppShell-a9.js": "",
     })) writeFileSync(join(dir, "assets", file), code);
     const fiches: Record<string, SeoProfile> = {
       marie: profile({ slug: "marie", photoUrl: `data:image/png;base64,${PNG}`, bio: `Séance à 60 $& ${"x".repeat(320)}` }),
@@ -579,12 +580,36 @@ describe("routes publiques en production", () => {
       const html = await (await fetch(base + path, { headers })).text();
       return Array.from(html.matchAll(/<link rel="(?:modulepreload|preload)"[^>]* href="\/(?:assets|fonts)\/([^"]+)"/g), (m) => m[1]);
     };
-    assert.deepEqual(await announced("/"), ["Landing-a4.js", "icone-a3.js", "socle-a1.js", "spectral-600.woff2"]);
-    assert.deepEqual(await announced("/", { authorization: `Bearer ${"a".repeat(64)}` }), ["AppShell-a9.js"]);
-    assert.deepEqual(await announced("/login"), ["Login-a5.js"]);
-    assert.deepEqual(await announced("/p/marie"), ["PublicPage-a7.js"]);
-    assert.deepEqual(await announced("/p/marie/book/3"), ["BookingFlow-a8.js"]);
+    const css = "index-a0.css";
+    assert.deepEqual(await announced("/"), [css, "Landing-a4.js", "icone-a3.js", "socle-a1.js", "spectral-600.woff2"]);
+    assert.deepEqual(await announced("/", { authorization: `Bearer ${"a".repeat(64)}` }), [css, "AppShell-a9.js"]);
+    assert.deepEqual(await announced("/login"), [css, "Login-a5.js"]);
+    assert.deepEqual(await announced("/p/marie/book/3"), [css, "BookingFlow-a8.js"]);
+    assert.deepEqual(await announced("/p/marie"), [], "son texte est déjà là : rien ne passe devant");
     assert.deepEqual(await announced("/espace"), []);
+  });
+
+  test("feuille de style : après le logo d'attente, une seule fois ; dans le <head> d'une fiche", async () => {
+    const place = async (path: string) => {
+      const html = await (await get(path)).text();
+      assert.equal(html.match(/rel="stylesheet"/g)?.length, 1, path);
+      return html.indexOf('rel="stylesheet"') < html.indexOf("</head>") ? "head" : html.indexOf('rel="stylesheet"') > html.indexOf("<svg") ? "après le logo" : "?";
+    };
+    for (const path of ["/", "/login", "/inscription", "/p/marie/book"]) assert.equal(await place(path), "après le logo", path);
+    assert.equal(await place("/p/marie"), "head");
+  });
+
+  test("code et styles : compressés d'avance, lisibles aussi sans brotli", async () => {
+    const file = (accept: string) => fetch(`${base}/assets/index-a0.css`, { headers: { "accept-encoding": accept } });
+    let res = await file("br");
+    for (let i = 0; i < 40 && !res.headers.get("content-encoding"); i++) { await new Promise((ok) => setTimeout(ok, 25)); res = await file("br"); }
+    assert.equal(res.headers.get("content-encoding"), "br");
+    assert.match(res.headers.get("content-type")!, /^text\/css/);
+    assert.match(res.headers.get("cache-control")!, /max-age=31536000, immutable/);
+    assert.equal(await res.text(), "body{color:red}");
+    res = await file("identity");
+    assert.equal(res.headers.get("content-encoding"), null);
+    assert.equal(await res.text(), "body{color:red}");
   });
 
   test("sous-domaine : la page de la praticienne, ou 404", async () => {
