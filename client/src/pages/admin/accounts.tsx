@@ -29,6 +29,12 @@ export type AdminUser = {
 };
 
 const DAY_MS = 86_400_000;
+const count = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
+
+/** « 2 rendez-vous », « 1 cliente », « 6 factures ». */
+export const activity = ({ _stats: s }: AdminUser) => [
+  count(s.appointments, "rendez-vous", "rendez-vous"), count(s.clients, "cliente", "clientes"), count(s.invoices, "facture", "factures"),
+];
 
 export function PlanBadge({ user }: { user: AdminUser }) {
   return <StatusBadge domain="plan" status={planStatus(user.plan, user.trialEndsAt)} />;

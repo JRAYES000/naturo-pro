@@ -96,6 +96,20 @@ async function main() {
     ghost.status === 404 && ghostProfile.status === 404,
     `/inexistant → ${ghost.status}, /p/inexistant → ${ghostProfile.status}`);
 
+  // Un préfixe ne suffit pas : « /application » n'est pas « /app ».
+  const lookalike = await get("/application");
+  record("A3bis", "Adresse qui ressemble à l'application en 404",
+    lookalike.status === 404, `/application → ${lookalike.status}`);
+
+  // La réservation est le lien le plus partagé : 200, hors index, avec une image d'aperçu.
+  if (sample) {
+    const booking = await get(`/p/${sample}/book`);
+    const image = (booking.body.match(/property="og:image" content="([^"]+)"/) || [])[1] || "";
+    record("A3ter", "Page de réservation en 200, hors index, avec image de partage",
+      booking.status === 200 && /content="noindex/.test(booking.body) && image.startsWith("https://"),
+      `/p/${sample}/book → ${booking.status}, image : ${image || "absente"}`);
+  }
+
   // A4 — les fiches publiées portent leur ville.
   if (slugs.length) {
     const titles = [];
@@ -103,7 +117,7 @@ async function main() {
       const r = await get(`/p/${s}`);
       titles.push((r.body.match(/<title>([^<]*)<\/title>/) || [])[1] || "");
     }
-    const withCity = titles.filter((t) => / à /.test(t)).length;
+    const withCity = titles.filter((t) => / (à|au|aux) /.test(t)).length;
     record("A4", "Ville présente dans le title des fiches indexées",
       withCity === titles.length,
       `${withCity}/${titles.length} fiches du sitemap avec ville`);

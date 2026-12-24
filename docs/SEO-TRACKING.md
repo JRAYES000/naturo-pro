@@ -46,6 +46,9 @@ Dernière exécution de `npm run seo:check` : **9 PASS · 1 FAIL · 4 N/A**.
 
 ### A14 — GPTBot est bloqué au niveau de l'hébergement
 
+> **À remesurer.** Ces mesures datent de l'ancien hébergement Hostinger. L'application tourne sur
+> le VPS depuis le 28/11/2026 : relancer `npm run seo:check` avant de conclure.
+
 Découvert le 15/08/2026 en vérifiant le travail, pas dans l'audit initial. Mesuré, reproductible :
 
 ```
@@ -138,5 +141,6 @@ blocs Gutenberg. Le WordPress est sur le **même compte SSH que l'app** (`naturo
 
 | Date | Événement |
 |---|---|
+| 24/12/2026 | Pages publiques revues : `/p/:slug/book` et `/espace` en 200 hors index (elles répondaient 404), photo de profil servie à `/p/:slug/photo` pour l'aperçu au partage, ancien slug en 301, 503 au lieu de 404 quand la base est injoignable, praticienne sans prestation active hors annuaire et sitemap, `offers` à 0 € retiré des données structurées. Contrôles A3bis et A3ter ajoutés à `seo:check`. |
 | 14/09/2026 | Diagnostic GSC de `ecole-naturo.fr` (hors app) : décrochage de l'accueil sur « formation naturopathe » le 26/05 (May Core Update), cannibalisation avec `/formation-naturopathie-a-distance/` créée le 08/06, pivot animalier en page 2. Contenus correctifs et cluster « naturopathie animale » prêts dans [seo/2026-09-cluster-animal/](seo/2026-09-cluster-animal/README.md), à publier depuis une session locale (`script/wp-publish.mjs`). |
 | 15/08/2026 | Audit complet ([AUDIT-SEO-2026-08-15.md](AUDIT-SEO-2026-08-15.md)) : 13 actions identifiées. Les 13 appliquées et déployées le jour même. A14 (blocage GPTBot) découvert à la vérification, non résolu — hors dépôt. |
