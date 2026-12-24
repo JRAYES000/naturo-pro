@@ -8,12 +8,14 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Send, FlaskConical, Loader2, RotateCw } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/Field";
 import { LoadError } from "@/components/LoadError";
+import { Notice } from "@/components/Notice";
 import { Textarea } from "@/components/ui/textarea";
+import { formatDateCourteCabinet, plural } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
@@ -100,7 +102,7 @@ export function BroadcastDialog({ open, onClose }: { open: boolean; onClose: () 
   async function envoyer() {
     if (!info) return;
     const ok = await confirm({
-      title: `Envoyer ce message à ${info.recipients} cliente${info.recipients > 1 ? "s" : ""} ?`,
+      title: `Envoyer ce message à ${plural(info.recipients, "cliente")} ?`,
       description: "L'envoi ne peut pas être annulé. Chaque e-mail comporte un lien de désinscription.",
       confirmLabel: "Envoyer",
       cancelLabel: "Annuler",
@@ -115,22 +117,22 @@ export function BroadcastDialog({ open, onClose }: { open: boolean; onClose: () 
           <DialogTitle>Message à toutes les clientes</DialogTitle>
           <DialogDescription>
             {info
-              ? `${info.recipients} cliente${info.recipients > 1 ? "s" : ""} avec une adresse e-mail (fiches archivées et désinscrites exclues${info.totalEligible > info.maxRecipients ? `, limité à ${info.maxRecipients}` : ""}).`
+              ? `${plural(info.recipients, "cliente")} avec une adresse e-mail (fiches archivées et désinscrites exclues${info.totalEligible > info.maxRecipients ? `, limité à ${info.maxRecipients}` : ""}).`
               : isError ? "La liste de vos clientes n'a pas pu être lue." : "Chargement…"}
           </DialogDescription>
         </DialogHeader>
 
         {isError && !info && <LoadError what="vos messages groupés" error={error} onRetry={refetch} card={false} />}
         {info && !info.emailReady && (
-          <p className="text-sm text-destructive" data-testid="text-broadcast-no-email">
-            L'envoi d'e-mails n'est pas configuré. <Link href="/app/settings?section=rappels" className="font-semibold underline">Configurer l'envoi d'e-mails</Link>
-          </p>
+          <Notice tone="danger" testid="text-broadcast-no-email" action={<Button asChild size="sm" variant="outline"><Link href="/app/settings?section=rappels">Configurer l'envoi</Link></Button>}>
+            L'envoi d'e-mails n'est pas configuré.
+          </Notice>
         )}
-        {info?.emailReady && info.blocked && <p className="text-sm text-destructive" data-testid="text-broadcast-blocked">{info.blocked}</p>}
+        {info?.emailReady && info.blocked && <Notice tone="danger" testid="text-broadcast-blocked">{info.blocked}</Notice>}
         {info?.usesOwnKey && info.recipients > RESEND_WARNING && (
-          <p className="text-sm text-amber-800 dark:text-amber-300" data-testid="text-broadcast-limit">
-            Un compte Resend gratuit limite le nombre d'e-mails par jour. Vérifiez votre limite sur resend.com : une fois atteinte, vos rappels du jour ne partent plus non plus.
-          </p>
+          <Notice tone="warning" title="Un compte Resend gratuit limite le nombre d'e-mails par jour" testid="text-broadcast-limit">
+            Vérifiez votre limite sur resend.com : une fois atteinte, vos rappels du jour ne partent plus non plus.
+          </Notice>
         )}
 
         <div className="space-y-3">
@@ -142,18 +144,18 @@ export function BroadcastDialog({ open, onClose }: { open: boolean; onClose: () 
             label="Message"
             help={`{prenom} est remplacé par le prénom de chaque cliente. Les liens (https://…) deviennent cliquables.${info ? ` ${info.maxPerDay} messages groupés par 24 h au plus.` : ""}`}
           >
-            <Textarea id="broadcast-body" value={body} onChange={(e) => setBody(e.target.value)} rows={9} maxLength={10000} data-testid="input-broadcast-body" />
+            <Textarea id="broadcast-body" value={body} onChange={(e) => setBody(e.target.value)} className="min-h-40" maxLength={10000} data-testid="input-broadcast-body" />
           </Field>
-          <div className="flex flex-wrap gap-2 justify-end">
+          <DialogFooter>
             <Button variant="outline" onClick={() => testMut.mutate()} disabled={!pret || testMut.isPending || !info?.emailReady} data-testid="button-broadcast-test">
               {testMut.isPending ? <Loader2 className="animate-spin" /> : <FlaskConical />} M'envoyer un essai
             </Button>
             <Button onClick={envoyer} disabled={!pret || sendMut.isPending || quotaAtteint || !info?.recipients || !info?.emailReady || !!info?.blocked} data-testid="button-broadcast-send">
               {sendMut.isPending ? <Loader2 className="animate-spin" /> : <Send />}
-              {info ? `Envoyer à ${info.recipients} cliente${info.recipients > 1 ? "s" : ""}` : "Envoyer"}
+              {info ? `Envoyer à ${plural(info.recipients, "cliente")}` : "Envoyer"}
             </Button>
-          </div>
-          {quotaAtteint && <p className="text-right text-sm text-amber-800 dark:text-amber-300">Limite de {info!.maxPerDay} messages groupés par 24 h atteinte.</p>}
+          </DialogFooter>
+          {quotaAtteint && <Notice tone="warning">Limite de {info!.maxPerDay} messages groupés par 24 h atteinte.</Notice>}
         </div>
 
         {!!info?.history.length && (
@@ -162,7 +164,7 @@ export function BroadcastDialog({ open, onClose }: { open: boolean; onClose: () 
             <ul className="space-y-1 text-sm" data-testid="list-broadcast-history">
               {info.history.slice(0, 6).map((b) => (
                 <li key={b.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  <span className="min-w-0 max-w-full truncate">{new Date(b.createdAt).toLocaleDateString("fr-FR")} : {b.subject}</span>
+                  <span className="min-w-0 max-w-full truncate">{formatDateCourteCabinet(b.createdAt)} : {b.subject}</span>
                   <span className="flex items-center gap-2 text-muted-foreground">
                     {statusText(b)}
                     {b.interrupted && (

@@ -127,7 +127,7 @@ export function parseClientsCsv(csv: string): CsvParseResult {
     }
     let email: string | null = oneLine(cellsOf(cells, "email")[0]) || null;
     if (email && (email.length > 255 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
-      warn(`email invalide ignoré (${email.slice(0, 60)})`);
+      warn(`e-mail invalide ignoré (${email.slice(0, 60)})`);
       email = null;
     }
     const phone = oneLine(cellsOf(cells, "phone")[0]);

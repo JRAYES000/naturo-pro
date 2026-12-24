@@ -105,7 +105,7 @@ const fmtDay = (ms: number | null | undefined) => (ms ? formatDateNum(ms) : "");
 
 /** CSV « ; » (Excel FR) : coordonnées et RDV, jamais de donnée de santé. BOM pour les accents. */
 export function clientsToCsv(list: ListClient[], appts: Map<number, ApptInfo>): string {
-  const header = ["Prénom", "Nom", "Email", "Téléphone", "Entreprise", "Ville", "Dernier RDV", "Prochain RDV", "Fiche créée le"];
+  const header = ["Prénom", "Nom", "E-mail", "Téléphone", "Entreprise", "Ville", "Dernier RDV", "Prochain RDV", "Fiche créée le"];
   const rows = list.map((c) => [
     c.firstName, c.lastName, c.email, c.phone, c.companyName, c.city,
     fmtDay(appts.get(c.id)?.lastApptAt), fmtDay(appts.get(c.id)?.nextApptAt), fmtDay(c.createdAt),
@@ -114,7 +114,7 @@ export function clientsToCsv(list: ListClient[], appts: Map<number, ApptInfo>): 
 }
 
 /** Modèle d'import accepté par /api/clients/import. */
-export const IMPORT_TEMPLATE_CSV = "﻿Prénom;Nom;Email;Téléphone\r\nCamille;Durand;camille.durand@example.fr;06 12 34 56 78\r\n";
+export const IMPORT_TEMPLATE_CSV = "﻿Prénom;Nom;E-mail;Téléphone\r\nCamille;Durand;camille.durand@example.fr;06 12 34 56 78\r\n";
 
 /** « il y a 3 mois », « dans 2 jours » : lisible d'un coup d'œil. */
 export function relativeDay(ms: number, now = Date.now()): string {
