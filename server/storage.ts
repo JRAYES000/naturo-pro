@@ -288,6 +288,12 @@ export function serialiserParUser<T>(userId: number, tache: () => Promise<T>): P
 }
 
 // ── Interface ─────────────────────────────────────────────────────────────────
+/** Ligne de la liste des comptes, côté administration. */
+export type AdminUserRow = Pick<User, "id" | "email" | "name" | "slug" | "plan" | "trialEndsAt" | "stripeSubscriptionId"
+  | "emailVerifiedAt" | "onboardingCompletedAt" | "createdAt"> & {
+  _stats: { appointments: number; clients: number; invoices: number };
+};
+
 export interface IStorage {
   // Users
   getUserById(id: number): Promise<User | undefined>;
@@ -302,6 +308,7 @@ export interface IStorage {
   getSeoProfileBySlug(slug: string): Promise<SeoProfile | undefined>;
   // Phase 3 Lot 4 — admin
   listAllUsers(): Promise<User[]>;
+  listUsersForAdmin(limit: number, offset: number): Promise<AdminUserRow[]>;
   countAppointmentsForUser(userId: number): Promise<number>;
   countClientsForUser(userId: number): Promise<number>;
   countInvoicesForUser(userId: number): Promise<number>;
@@ -486,7 +493,8 @@ export interface IStorage {
   // Lot 1 (action 9) — analytics de conversion
   createAnalyticsEvent(userId: number, event: string, metadata?: Record<string, unknown>): Promise<void>;
   countAnalyticsByEvent(sinceMs?: number): Promise<Array<{ event: string; count: number }>>;
-  listRecentAnalyticsEvents(limit?: number): Promise<AnalyticsEvent[]>;
+  listRecentAnalyticsEvents(limit?: number): Promise<Array<AnalyticsEvent & { userName: string | null }>>;
+  purgeBlockedFeatureEvents(beforeMs: number): Promise<void>;
   listUserAnalyticsEvents(userId: number, event: string): Promise<AnalyticsEvent[]>;
   listAnalyticsEventsByName(event: string, limit?: number): Promise<AnalyticsEvent[]>;
   // Lot 1 (action 11) — purge des comptes gratuits inactifs
@@ -670,7 +678,8 @@ export class DatabaseStorage implements IStorage {
    * décider ce qui est indexable (cf. isIndexable dans server/seo-pages.ts).
    *
    * Deux requêtes, pas N+1 : les praticiens d'un côté, toutes leurs prestations
-   * actives de l'autre, recollées en mémoire.
+   * actives de l'autre, recollées en mémoire. Sans la photo : aucune de ces pages ne
+   * l'affiche, et une photo importée pèse 300 à 450 Ko en base.
    */
   async listPublicProfilesForSeo(): Promise<SeoProfile[]> {
     // Annotation explicite : `users` vient de schema-active, typé `any` pour
@@ -678,7 +687,7 @@ export class DatabaseStorage implements IStorage {
     // héritent d'un paramètre implicitement `any` (noImplicitAny).
     const rows: {
       id: number; slug: string; name: string; city: string | null; address: string | null;
-      bio: string | null; photoUrl: string | null; specialties: string | null;
+      bio: string | null; billingCountry: string | null; specialties: string | null;
       createdAt: number; publicPageUpdatedAt: number | null; isDemo: boolean | null;
     }[] = await db
       .select({
@@ -688,7 +697,7 @@ export class DatabaseStorage implements IStorage {
         city: users.city,
         address: users.address,
         bio: users.bio,
-        photoUrl: users.photoUrl,
+        billingCountry: users.billingCountry,
         specialties: users.specialties,
         createdAt: users.createdAt,
         publicPageUpdatedAt: users.publicPageUpdatedAt,
@@ -709,7 +718,7 @@ export class DatabaseStorage implements IStorage {
       })
       .from(appointmentCategories)
       .where(
-        inArray(appointmentCategories.userId, rows.map((r) => r.id)),
+        and(inArray(appointmentCategories.userId, rows.map((r) => r.id)), eq(appointmentCategories.isActive, true)),
       );
 
     const byUser = new Map<number, SeoProfile["services"]>();
@@ -730,7 +739,8 @@ export class DatabaseStorage implements IStorage {
       city: r.city ?? null,
       address: r.address ?? null,
       bio: r.bio ?? null,
-      photoUrl: r.photoUrl ?? null,
+      photoUrl: null,
+      country: r.billingCountry ?? null,
       specialties: parseSpecialties(r.specialties),
       createdAt: r.createdAt,
       publicPageUpdatedAt: r.publicPageUpdatedAt ?? null,
@@ -762,6 +772,7 @@ export class DatabaseStorage implements IStorage {
       address: u.address ?? null,
       bio: u.bio ?? null,
       photoUrl: u.photoUrl ?? null,
+      country: u.billingCountry ?? null,
       specialties: parseSpecialties(u.specialties),
       createdAt: u.createdAt,
       publicPageUpdatedAt: u.publicPageUpdatedAt ?? null,
@@ -773,6 +784,27 @@ export class DatabaseStorage implements IStorage {
   // Phase 3 Lot 4 — admin
   async listAllUsers(): Promise<User[]> {
     return db.select().from(users).orderBy(desc(users.createdAt));
+  }
+
+  /** Comptes pour l'administration : ni photo, ni logo, ni secret, et les compteurs en trois requêtes. */
+  async listUsersForAdmin(limit: number, offset: number): Promise<AdminUserRow[]> {
+    const rows: Omit<AdminUserRow, "_stats">[] = await db.select({
+      id: users.id, email: users.email, name: users.name, slug: users.slug, plan: users.plan,
+      trialEndsAt: users.trialEndsAt, stripeSubscriptionId: users.stripeSubscriptionId,
+      emailVerifiedAt: users.emailVerifiedAt, onboardingCompletedAt: users.onboardingCompletedAt, createdAt: users.createdAt,
+    }).from(users).orderBy(desc(users.createdAt), desc(users.id)).limit(limit).offset(offset);
+    if (!rows.length) return [];
+    const ids = rows.map((u) => u.id);
+    const countBy = async (table: any): Promise<Map<number, number>> => {
+      const counts: { userId: number; c: number }[] = await db.select({ userId: table.userId, c: sql<number>`count(*)` })
+        .from(table).where(inArray(table.userId, ids)).groupBy(table.userId);
+      return new Map(counts.map((r) => [r.userId, Number(r.c)]));
+    };
+    const [appts, cls, invs] = await Promise.all([countBy(appointments), countBy(clients), countBy(invoices)]);
+    return rows.map((u) => ({
+      ...u,
+      _stats: { appointments: appts.get(u.id) ?? 0, clients: cls.get(u.id) ?? 0, invoices: invs.get(u.id) ?? 0 },
+    }));
   }
 
   async countAppointmentsForUser(userId: number): Promise<number> {
@@ -2160,11 +2192,20 @@ export class DatabaseStorage implements IStorage {
     return rows as Array<{ event: string; count: number }>;
   }
 
-  async listRecentAnalyticsEvents(limit = 50): Promise<AnalyticsEvent[]> {
-    return db.select().from(analyticsEvents)
+  async listRecentAnalyticsEvents(limit = 50): Promise<Array<AnalyticsEvent & { userName: string | null }>> {
+    return db.select({
+      id: analyticsEvents.id, userId: analyticsEvents.userId, event: analyticsEvents.event,
+      metadata: analyticsEvents.metadata, createdAt: analyticsEvents.createdAt, userName: users.name,
+    }).from(analyticsEvents).leftJoin(users, eq(users.id, analyticsEvents.userId))
       .orderBy(desc(analyticsEvents.createdAt), desc(analyticsEvents.id))
       .limit(limit);
   }
+  /** Seuls ces événements s'accumulent sans servir : les autres gardent un envoi ou alimentent les totaux. */
+  async purgeBlockedFeatureEvents(beforeMs: number): Promise<void> {
+    await db.delete(analyticsEvents)
+      .where(and(eq(analyticsEvents.event, "paid_feature_blocked"), lte(analyticsEvents.createdAt, beforeMs)));
+  }
+
   async listUserAnalyticsEvents(userId: number, event: string): Promise<AnalyticsEvent[]> {
     return db.select().from(analyticsEvents)
       .where(and(eq(analyticsEvents.userId, userId), eq(analyticsEvents.event, event)))

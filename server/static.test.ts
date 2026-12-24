@@ -1,17 +1,23 @@
-import { test } from "node:test";
+import { test, after, before, describe, mock } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
 import express from "express";
+import { titleCase } from "@shared/display-name";
+import { TRIAL_DAYS } from "@shared/plan-access";
+import { storage } from "./storage";
 import {
   buildSitemapXml, buildRobotsTxt, buildMetaDescription, buildLlmsTxt,
-  applySeoHead, applySeoBody, applyNoindex, isSpaPath, registerSeoRoutes,
+  buildSeoHead, applySeoHead, applySeoBody, applyNoindex, isSpaPath, registerSeoRoutes, serveStatic,
 } from "./static";
 import {
-  citySlug, titleCase, isIndexable, missingForIndexing, groupByCity,
+  citySlug, isIndexable, missingForIndexing, groupByCity,
   MIN_PROFILES_PER_CITY, fitTitle, renderRegisterBody, renderHomeBody,
   renderDirectoryIndex, renderSoftwarePage, REGISTER_TITLE, renderLoginBody,
-  LOGIN_TITLE, LOGIN_DESCRIPTION, REGISTER_DESCRIPTION, type SeoProfile,
+  renderCityMissing, buildHomeJsonLd, buildProfileJsonLd, LOGIN_TITLE, LOGIN_DESCRIPTION, REGISTER_DESCRIPTION, type SeoProfile,
 } from "./seo-pages";
 
 /** Compte les mots d'un fragment HTML (balises et entités retirées). */
@@ -259,13 +265,13 @@ test("applyNoindex — respecte une directive robots déjà présente", () => {
 // ── A3 — 404 ──────────────────────────────────────────────────────────────────
 
 test("isSpaPath — les chemins réels de l'app sont servis en 200", () => {
-  for (const p of ["/", "/login", "/inscription", "/app", "/app/agenda", "/admin/users", "/manage/abc", "/anamnese/xyz", "/reset-password/tok", "/book/3"]) {
+  for (const p of ["/", "/login", "/inscription", "/app", "/app/agenda", "/admin/users", "/manage/abc", "/anamnese/xyz", "/reset-password/tok", "/book/3", "/espace", "/espace/acces/abc"]) {
     assert.equal(isSpaPath(p), true, `${p} devrait être servi par le SPA`);
   }
 });
 
 test("isSpaPath — tout le reste part en 404 (A3)", () => {
-  for (const p of ["/inexistant-abc123", "/annuaire", "/trouver-un-naturopathe", "/wp-admin", "/index.php"]) {
+  for (const p of ["/inexistant-abc123", "/annuaire", "/trouver-un-naturopathe", "/wp-admin", "/index.php", "/application", "/admin.php", "/appli/agenda"]) {
     assert.equal(isSpaPath(p), false, `${p} devrait répondre 404`);
   }
 });
@@ -287,9 +293,8 @@ test("fitTitle — troncature propre sur une frontière de mot si core seul dép
   const out = fitTitle(core);
   assert.ok(out.length <= 65, `longueur = ${out.length}`);
   assert.ok(out.endsWith("…"));
-  // Pas coupé au milieu d'un mot : le caractère juste avant l'ellipse n'est jamais
-  // collé à un fragment de mot tronqué (on a coupé sur un espace).
-  assert.ok(!/\S…$/.test(out) || core.startsWith(out.slice(0, -1)));
+  // Pas coupé au milieu d'un mot : la coupe tombe sur une espace du texte d'origine.
+  assert.equal(core[out.length - 1], " ");
 });
 
 test("fitTitle — respecte un max personnalisé", () => {
@@ -363,19 +368,202 @@ test("accueil, annuaire, inscription et login — aucun paragraphe recopié d'un
   assert.equal(new Set(all).size, all.length, "un même paragraphe apparaît sur plusieurs pages");
 });
 
-// ── /register → /inscription — redirection 301 (dev comme prod) ─────────────
+test("annuaire — phrase juste pour 0, 1 et 2 fiches", () => {
+  const page = (n: number) => renderDirectoryIndex("https://app.ecole-naturo.fr", Array.from({ length: n }, (_, i) => profile({ slug: `p${i}` })));
+  assert.match(page(0), /L'annuaire ouvre bientôt/);
+  assert.doesNotMatch(page(0), /\b0 naturopathe|Tous les naturopathes/);
+  assert.match(page(1), /1 naturopathe propose la réservation en ligne/);
+  assert.match(page(2), /2 naturopathes proposent la réservation en ligne/);
+});
 
-test("GET /register redirige en 301 vers /inscription", async () => {
-  const app = express();
-  registerSeoRoutes(app);
-  const server = app.listen(0);
-  try {
-    await new Promise<void>((resolve) => server.once("listening", resolve));
-    const { port } = server.address() as { port: number };
-    const res = await fetch(`http://127.0.0.1:${port}/register`, { redirect: "manual" });
-    assert.equal(res.status, 301);
-    assert.equal(res.headers.get("location"), "/inscription");
-  } finally {
-    server.close();
+test("ville sans page — nomme la ville, renvoie à l'annuaire, montre les fiches qui existent", () => {
+  const base = "https://app.ecole-naturo.fr";
+  const vide = renderCityMissing(base, "le-mans", [profile()]);
+  assert.match(vide, /Pas encore de naturopathe au Mans/);
+  assert.match(vide, /href="\/naturopathes"/);
+  assert.match(vide, /noindex/);
+  assert.match(renderCityMissing(base, "lyon", [profile()]), /Naturopathe à Lyon[\s\S]*\/p\/marie-dupont/);
+  assert.match(renderCityMissing(base, "appelez-le-0800-123", []), /dans cette ville/);
+});
+
+test("essai — la même durée partout, aucun prix à 0 € dans les données structurées", () => {
+  const base = "https://app.ecole-naturo.fr";
+  for (const html of [renderHomeBody(0), renderRegisterBody(), renderSoftwarePage(base)]) {
+    assert.match(html, new RegExp(`${TRIAL_DAYS} jours`));
   }
+  assert.doesNotMatch(renderSoftwarePage(base) + JSON.stringify(buildHomeJsonLd(base)), /"price":"0"/);
+});
+
+test("fiche — « $& » et « $' » dans une présentation ressortent tels quels", () => {
+  const bio = "Bilan à 60 $& puis $' et $$ : tout est dit.";
+  const html = applySeoBody(applySeoHead(TEMPLATE, buildSeoHead(profile({ bio }), "https://x.fr/p/m", "https://x.fr/p/m")), `<p>${bio}</p>`);
+  assert.ok(html.includes(`<div id="root"><p>${bio}</p></div>`));
+  assert.equal((html.match(/<\/html>/g) || []).length, 1);
+  assert.equal((html.match(/<meta charset/g) || []).length, 1);
+});
+
+test("fiche — image de partage : photo importée à son adresse, repli Naturo Pro, dimensions seulement si connues", () => {
+  const head = (photoUrl: string | null) => buildSeoHead(profile({ photoUrl }), "https://x.fr/p/m", "https://x.fr/p/m");
+  const importee = head("data:image/jpeg;base64,/9j/4AAQ");
+  assert.match(importee, /og:image" content="https:\/\/x\.fr\/p\/marie-dupont\/photo\?v=\d+"/);
+  assert.doesNotMatch(importee, /og:image:width|base64/);
+  assert.match(head(null), /og:image" content="https:\/\/x\.fr\/og-image\.png"/);
+  assert.match(head("data:image/svg+xml;base64,PHN2Zz4="), /og-image\.png/);
+  assert.match(head("https://images.unsplash.com/photo-1"), /og:image:width" content="1200"/);
+  assert.doesNotMatch(head("https://exemple.fr/moi.jpg"), /og:image:width/);
+});
+
+test("fiche — pays déclaré seulement s'il est sûr", () => {
+  const pays = (over: Partial<SeoProfile>) => JSON.stringify(buildProfileJsonLd(profile(over), "https://x.fr/p/m")).match(/"addressCountry":"(\w+)"/)?.[1];
+  assert.equal(pays({ country: "France" }), undefined, "« France » est la valeur par défaut du compte");
+  assert.equal(pays({ country: "France", address: "12 rue des Lilas, 69003 Lyon" }), "FR");
+  assert.equal(pays({ country: "Belgique", city: "Namur" }), "BE");
+});
+
+// ── Storage — ce que les listes publiques lisent en base ─────────────────────
+
+test("listPublicProfilesForSeo — ni photo, ni praticienne sans prestation active", async () => {
+  const slug = `seo-${Date.now()}`;
+  const u = await storage.createUser({
+    email: `${slug}@example.invalid`, passwordHash: "x", name: "Seo Test", slug, city: "Lyon", createdAt: Date.now(),
+    bio: "b".repeat(320), specialties: '["Sommeil"]', photoUrl: "data:image/png;base64,iVBORw0KGgo=", publicPageEnabled: true, plan: "trial",
+  } as any);
+  try {
+    const cat = await storage.createCategory({ userId: u.id, name: "Bilan", durationMinutes: 60, priceCents: 6000, isActive: true } as any);
+    const lire = async () => (await storage.listPublicProfilesForSeo()).find((p) => p.slug === slug)!;
+    const active = await lire();
+    assert.equal(active.photoUrl, null);
+    assert.equal(isIndexable(active), true);
+    assert.match((await storage.getSeoProfileBySlug(slug))!.photoUrl!, /^data:image\/png/);
+    await storage.updateCategory(cat.id, { isActive: false });
+    assert.equal(isIndexable(await lire()), false, "en pause : hors annuaire et plan du site");
+  } finally {
+    await storage.deleteUserCascade(u.id);
+  }
+});
+
+// ── Routes en mode production ────────────────────────────────────────────────
+
+describe("routes publiques en production", () => {
+  let server: Server;
+  let base = "";
+  let tenant: { tenantSlug?: string; tenantNotFound?: boolean } = {};
+  const get = (path: string) => fetch(base + path, { redirect: "manual" });
+  const envs = { NODE_ENV: process.env.NODE_ENV, PUBLIC_URL: process.env.PUBLIC_URL };
+  const PNG = "iVBORw0KGgo=";
+
+  before(async () => {
+    const dir = mkdtempSync(join(tmpdir(), "naturo-static-"));
+    writeFileSync(join(dir, "index.html"), TEMPLATE);
+    mkdirSync(join(dir, "fonts"));
+    writeFileSync(join(dir, "fonts", "nunito-400.woff2"), "police");
+    const fiches: Record<string, SeoProfile> = {
+      marie: profile({ slug: "marie", photoUrl: `data:image/png;base64,${PNG}`, bio: `Séance à 60 $& ${"x".repeat(320)}` }),
+      "ancien-nom": profile({ slug: "marie" }),
+      svg: profile({ slug: "svg", photoUrl: "data:image/svg+xml;base64,PHN2Zz4=" }),
+    };
+    mock.method(storage, "getSeoProfileBySlug", async (slug: string) => {
+      if (slug === "panne") throw new Error("base injoignable");
+      return fiches[slug];
+    });
+    mock.method(storage, "listPublicProfilesForSeo", async () => [profile()]);
+    mock.method(console, "error", () => {});
+    process.env.NODE_ENV = "production";
+    process.env.PUBLIC_URL = "https://app.ecole-naturo.fr";
+    const app = express();
+    app.use((req, _res, next) => { Object.assign(req, tenant); next(); });
+    registerSeoRoutes(app, dir);
+    serveStatic(app, dir);
+    server = app.listen(0);
+    await new Promise<void>((ok) => server.once("listening", ok));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(() => {
+    server.close();
+    mock.restoreAll();
+    for (const [k, v] of Object.entries(envs)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  });
+
+  test("réservation : 200 et hors index pour une fiche publiée, 404 sinon", async () => {
+    for (const path of ["/p/marie/book", "/p/marie/book/3"]) {
+      const res = await get(path);
+      const html = await res.text();
+      assert.equal(res.status, 200, path);
+      assert.match(html, /name="robots" content="noindex/);
+      assert.match(html, /<title>Marie Dupont/);
+      assert.match(html, /rel="canonical" href="https:\/\/app\.ecole-naturo\.fr\/p\/marie"/);
+    }
+    assert.equal((await get("/p/inconnue/book")).status, 404);
+    assert.equal((await get("/p/marie/book/abc")).status, 404);
+    assert.equal((await get("/p/inconnue")).status, 404);
+  });
+
+  test("ancienne adresse : 301 vers la nouvelle, réservation et paramètres compris", async () => {
+    for (const [from, to] of [["/p/ancien-nom", "/p/marie"], ["/p/ancien-nom/book/3?utm=insta", "/p/marie/book/3?utm=insta"]]) {
+      const res = await get(from);
+      assert.equal(res.status, 301);
+      assert.equal(res.headers.get("location"), to);
+    }
+  });
+
+  test("photo : servie telle quelle, jamais un SVG ni une fiche absente", async () => {
+    const res = await get("/p/marie/photo?v=1");
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "image/png");
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    assert.match(res.headers.get("cache-control")!, /max-age=86400/);
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString("base64"), PNG);
+    assert.equal((await get("/p/svg/photo")).status, 404);
+    assert.equal((await get("/p/inconnue/photo")).status, 404);
+  });
+
+  test("base injoignable : 503 à réessayer, sans noindex ; l'accueil reste servi", async () => {
+    const res = await get("/p/panne");
+    assert.equal(res.status, 503);
+    assert.ok(res.headers.get("retry-after"));
+    assert.doesNotMatch(await res.text(), /noindex/);
+  });
+
+  test("application hors index, adresses inventées en 404, une seule adresse d'accueil", async () => {
+    const espace = await get("/espace");
+    assert.equal(espace.status, 200);
+    assert.match(await espace.text(), /noindex/);
+    for (const path of ["/application", "/admin.php", "/annuaire"]) assert.equal((await get(path)).status, 404, path);
+    assert.equal((await get("/index.html")).headers.get("location"), "/");
+    const ville = await get("/naturopathes/nantes");
+    assert.equal(ville.status, 404);
+    assert.match(await ville.text(), /Pas encore de naturopathe à Nantes/);
+  });
+
+  test("accueil : texte dans le HTML, derrière un écran d'attente ; HTML revalidé, polices gardées un an", async () => {
+    const res = await get("/");
+    const html = await res.text();
+    assert.equal(res.headers.get("cache-control"), "no-cache");
+    assert.doesNotMatch(html, /noindex/);
+    assert.match(html, /<div id="root"><div aria-hidden="true" style="min-height:100vh/);
+    assert.match(html, /<h1[^>]*>Le logiciel des naturopathes/);
+    assert.match(html, /href="\/naturopathes"/);
+    assert.match((await get("/fonts/nunito-400.woff2")).headers.get("cache-control")!, /max-age=31536000, immutable/);
+  });
+
+  test("sous-domaine : la page de la praticienne, ou 404", async () => {
+    try {
+      tenant = { tenantSlug: "marie" };
+      const html = await (await get("/")).text();
+      assert.match(html, /<title>Marie Dupont/);
+      assert.match(html, /rel="canonical" href="https:\/\/app\.ecole-naturo\.fr\/p\/marie"/);
+      assert.ok(html.includes("Séance à 60 $&amp;"));
+      tenant = { tenantNotFound: true };
+      assert.equal((await get("/")).status, 404);
+    } finally {
+      tenant = {};
+    }
+  });
+
+  test("/register redirige en 301 vers /inscription, parrainage et suivi compris", async () => {
+    const res = await get("/register?parrain=ABCD2345&utm_source=ads");
+    assert.equal(res.status, 301);
+    assert.equal(res.headers.get("location"), "/inscription?parrain=ABCD2345&utm_source=ads");
+    assert.equal((await get("/register")).headers.get("location"), "/inscription");
+  });
 });

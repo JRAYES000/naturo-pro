@@ -12,7 +12,7 @@ import { brandThemeVars } from "@/lib/brand-theme";
 // Phase 3 Lot 2 — fallback sous-domaine
 import { getCurrentTenant, isOnTenantSubdomain } from "@/lib/tenant";
 // A4 — même normalisation de casse que le rendu serveur (shared/display-name.ts).
-import { titleCase } from "@shared/display-name";
+import { atCity, titleCase } from "@shared/display-name";
 
 interface PublicData {
   naturo: { name: string; slug: string; bio: string; photoUrl: string | null; city: string | null; address: string | null; specialties: string[]; primaryColor: string; accentColor: string; instagram?: string | null; facebook?: string | null; websiteUrl?: string | null; };
@@ -98,7 +98,7 @@ export default function PublicPage() {
   useEffect(() => {
     const naturo = data?.naturo;
     if (naturo?.name) {
-      document.title = `${titleCase(naturo.name)} — Naturopathe${naturo.city ? ` à ${titleCase(naturo.city)}` : ""} | Naturo Pro`;
+      document.title = `${titleCase(naturo.name)} — Naturopathe${naturo.city ? ` ${atCity(naturo.city)}` : ""} | Naturo Pro`;
     } else {
       document.title = "Naturo Pro";
     }

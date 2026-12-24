@@ -48,9 +48,9 @@ export function newToken() {
   return crypto.randomBytes(32).toString("hex");
 }
 
-export async function createSessionFor(userId: number) {
+export async function createSessionFor(userId: number, ttlMs = SESSION_TTL_MS) {
   const token = newToken();
-  await storage.createSession(userId, token, Date.now() + SESSION_TTL_MS);
+  await storage.createSession(userId, token, Date.now() + ttlMs);
   return token;
 }
 
@@ -113,7 +113,7 @@ export async function requireAdmin(req: AuthedRequest, res: Response, next: Next
   next();
 }
 
-export function setSessionCookie(res: Response, token: string) {
+export function setSessionCookie(res: Response, token: string, ttlMs = SESSION_TTL_MS) {
   const isProd = process.env.NODE_ENV === "production";
   const cookieName = SESSION_COOKIE;
 
@@ -125,7 +125,7 @@ export function setSessionCookie(res: Response, token: string) {
     httpOnly: true,
     sameSite: "lax",
     secure: isProd || hasHostPrefix, // always secure when __Host- prefix is used
-    maxAge: SESSION_TTL_MS,
+    maxAge: ttlMs,
     path: "/",
     // Do NOT set domain when using __Host- prefix (browser will reject the cookie)
     ...(hasHostPrefix ? {} : { domain: undefined }),

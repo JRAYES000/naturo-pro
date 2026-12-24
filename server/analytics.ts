@@ -23,6 +23,8 @@ export const ANALYTICS_EVENTS = [
   "relance_envoyee",
   // Lot 3c — inscription par le lien de parrainage d'une consœur
   "signup_referral",
+  // Administration : connexion à la place d'un compte (attachée à l'administrateur)
+  "impersonation",
 ] as const;
 
 export type AnalyticsEventName = (typeof ANALYTICS_EVENTS)[number];

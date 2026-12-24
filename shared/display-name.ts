@@ -25,3 +25,11 @@ export function titleCase(s: string): string {
   if (trimmed !== trimmed.toUpperCase() && trimmed !== trimmed.toLowerCase()) return trimmed;
   return trimmed.replace(/[^\s'-]+/g, (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
 }
+
+/** « à Lyon », « au Mans », « aux Sables-d'Olonne », « à La Rochelle ». Casse normalisée comme `titleCase`. */
+export function atCity(city: string): string {
+  const name = titleCase(city);
+  if (/^le\s/i.test(name)) return `au ${name.slice(3)}`;
+  if (/^les\s/i.test(name)) return `aux ${name.slice(4)}`;
+  return `à ${name}`;
+}

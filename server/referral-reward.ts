@@ -36,8 +36,10 @@ export async function grantFreeMonth(user: any, description: string, deps: Deps 
     return { mode: "credit" };
   }
   if (user.plan === "active") return { mode: "skipped" }; // abonnée sans client Stripe : à traiter à la main
+  // Essai sans date de fin : accès déjà illimité, une date le réduirait à 30 jours.
+  if (user.plan === "trial" && !user.trialEndsAt) return { mode: "skipped" };
   // Essai en cours prolongé, ou socle gratuit rouvert pour 30 jours d'accès complet.
-  const base = user.plan === "trial" && user.trialEndsAt && user.trialEndsAt > now ? user.trialEndsAt : now;
+  const base = user.plan === "trial" && user.trialEndsAt > now ? user.trialEndsAt : now;
   const until = base + REFERRAL_REWARD_DAYS * 86400000;
   await storage.updateUser(user.id, { plan: "trial", trialEndsAt: until } as any);
   return { mode: "trial", until };

@@ -1,294 +1,159 @@
 import { useMemo, useState } from "react";
-import { Link, useLocation } from "wouter";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Shield, Search, ExternalLink, Clock, Check, X } from "lucide-react";
+import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import { Shield, Search, CalendarPlus, Check, LogIn, Minus, MoreHorizontal, BadgeCheck, Ban } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
+import { EmptyState } from "@/components/EmptyState";
+import { Loading } from "@/components/Loading";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { useToast } from "@/hooks/use-toast";
-import { useConfirm } from "@/hooks/use-confirm";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
+import { AdminLoadError, PlanBadge, canExtendTrial, trialNote, useAccountActions, type AdminUser } from "./accounts";
 
-type AdminUser = {
-  id: number;
-  email: string;
-  name: string;
-  slug: string;
-  plan?: string;
-  trialEndsAt?: number | null;
-  emailVerifiedAt?: number | null;
-  onboardingCompletedAt?: number | null;
-  createdAt: number;
-  daysUntilTrialEnds?: number | null;
-  _stats: { appointments: number; clients: number; invoices: number };
-};
+const shortDate = (ts: number) => new Date(ts).toLocaleDateString("fr-FR");
 
-function planBadge(plan?: string) {
-  if (plan === "active") {
-    return <Badge style={{ background: "#186749", color: "#fff" }}>Actif</Badge>;
-  }
-  if (plan === "suspended") {
-    return <Badge style={{ background: "#b91c1c", color: "#fff" }}>Suspendu</Badge>;
-  }
-  return <Badge style={{ background: "#ea580c", color: "#fff" }}>Essai</Badge>;
-}
-
-function fmtDate(ts?: number | null) {
-  if (!ts) return "—";
-  return new Date(ts).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
-}
-
-function trialDays(u: AdminUser): string {
-  if (u.plan !== "trial") return "—";
-  if (typeof u.daysUntilTrialEnds === "number") return `${u.daysUntilTrialEnds} j`;
-  if (!u.trialEndsAt) return "—";
-  const ms = u.trialEndsAt - Date.now();
-  if (ms <= 0) return "0 j";
-  return `${Math.ceil(ms / 86400000)} j`;
+function YesNo({ yes }: { yes: boolean }) {
+  return yes
+    ? <><Check className="h-4 w-4 text-primary" aria-hidden="true" /><span className="sr-only">Oui</span></>
+    : <><Minus className="h-4 w-4 text-muted-foreground" aria-hidden="true" /><span className="sr-only">Non</span></>;
 }
 
 export default function AdminUsers() {
-  const { user } = useAuth();
-  const { toast } = useToast();
-  const confirm = useConfirm();
-  const qc = useQueryClient();
-  const [, navigate] = useLocation();
+  const { user: me } = useAuth();
+  const actions = useAccountActions();
   const [search, setSearch] = useState("");
 
-  const { data, isLoading, error } = useQuery<{ users: AdminUser[]; total: number }>({
+  const { data, isLoading, error, refetch } = useQuery<{ users: AdminUser[]; total: number }>({
     queryKey: ["/api/admin/users"],
     queryFn: async () => (await apiRequest("GET", "/api/admin/users?limit=500")).json(),
-    retry: false,
   });
 
   const filtered = useMemo(() => {
-    const list = data?.users || [];
+    const list = data?.users ?? [];
     const q = search.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (u) =>
-        u.email.toLowerCase().includes(q) ||
-        u.name.toLowerCase().includes(q) ||
-        u.slug.toLowerCase().includes(q),
-    );
+    return q ? list.filter((u) => [u.email, u.name, u.slug].some((v) => v.toLowerCase().includes(q))) : list;
   }, [data, search]);
-
-  const extendTrial = useMutation({
-    mutationFn: async ({ id, days }: { id: number; days: number }) => {
-      await apiRequest("POST", `/api/admin/users/${id}/extend-trial`, { days });
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["/api/admin/users"] });
-      toast({ title: "Trial prolongé", description: "Le compte a été mis à jour.", variant: "success" });
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "Action impossible", variant: "destructive" }),
-  });
-
-  const setPlan = useMutation({
-    mutationFn: async ({ id, plan }: { id: number; plan: "active" | "suspended" | "trial" }) => {
-      await apiRequest("PATCH", `/api/admin/users/${id}`, { plan });
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["/api/admin/users"] });
-      toast({ title: "Compte mis à jour", variant: "success" });
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "Action impossible", variant: "destructive" }),
-  });
-
-  const impersonate = useMutation({
-    mutationFn: async (id: number) => {
-      await apiRequest("POST", `/api/admin/users/${id}/impersonate`, {});
-    },
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ["/api/auth/me"] });
-      toast({ title: "Connecté en tant que cet utilisateur", variant: "success" });
-      window.location.hash = "#/app";
-      window.location.reload();
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "Impossible", variant: "destructive" }),
-  });
-
-  if (error) {
-    const msg = (error as any)?.message || "";
-    const denied = msg.includes("refus") || msg.includes("403") || msg.includes("Non auth");
-    return (
-      <AppLayout>
-        <div className="max-w-xl mx-auto card-naturo text-center py-10">
-          <Shield className="h-10 w-10 mx-auto mb-3 text-destructive" />
-          <h1 className="text-xl font-bold mb-2 text-heading">
-            {denied ? "Accès refusé" : "Erreur"}
-          </h1>
-          <p className="text-muted-foreground">
-            {denied ? "Vous n'avez pas les droits pour accéder à cette page." : msg}
-          </p>
-        </div>
-      </AppLayout>
-    );
-  }
 
   return (
     <AppLayout>
-      <div className="space-y-6">
-        <PageHeader
-          title="Utilisateurs"
-          subtitle="Administration des comptes."
-          icon={Shield}
-        />
+      <PageHeader title="Comptes" subtitle="Formule, essai et accès de chaque praticienne." icon={Shield} />
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px] max-w-md">
-            <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder="Rechercher par nom, email ou slug…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9"
-              data-testid="input-search-users"
+      {error ? (
+        <AdminLoadError what="les comptes" error={error} onRetry={refetch} />
+      ) : isLoading ? (
+        <Loading variant="list" count={6} label="Chargement des comptes…" />
+      ) : (
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="relative w-full sm:w-96">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input
+                type="search"
+                placeholder="Nom, e-mail ou adresse"
+                aria-label="Rechercher un compte"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-9"
+                data-testid="input-search-users"
+              />
+            </div>
+            <p className="text-sm text-muted-foreground" role="status">
+              {search.trim() ? `${filtered.length} sur ${data?.total ?? 0}` : `${data?.total ?? 0} compte${(data?.total ?? 0) > 1 ? "s" : ""}`}
+            </p>
+          </div>
+
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon={Search}
+              title="Aucun compte trouvé"
+              description="Vérifiez l'orthographe, ou cherchez par adresse e-mail."
+              action={search ? <Button variant="outline" onClick={() => setSearch("")}>Effacer la recherche</Button> : undefined}
             />
-          </div>
-          <div className="text-sm text-muted-foreground">
-            {filtered.length} / {data?.total ?? 0} utilisateurs
-          </div>
-        </div>
-
-        <div className="card-naturo overflow-x-auto p-0">
-          <table className="table-naturo" aria-busy={isLoading || undefined}>
-            <thead>
-              <tr>
-                <th>Nom</th>
-                <th>Email</th>
-                <th>Slug</th>
-                <th>Plan</th>
-                <th>Trial</th>
-                <th>Email</th>
-                <th>Onboard.</th>
-                <th>Inscription</th>
-                <th>Stats</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {isLoading && (
-                <tr>
-                  <td colSpan={10} className="py-8 text-center text-muted-foreground">Chargement…</td>
-                </tr>
-              )}
-              {!isLoading && filtered.length === 0 && (
-                <tr>
-                  <td colSpan={10} className="py-8 text-center text-muted-foreground">Aucun utilisateur.</td>
-                </tr>
-              )}
-              {filtered.map((u) => (
-                <tr
-                  key={u.id}
-                  data-testid={`row-user-${u.id}`}
-                >
-                  <td className="font-semibold">{u.name}</td>
-                  <td>{u.email}</td>
-                  <td className="font-mono text-xs">{u.slug}</td>
-                  <td>{planBadge(u.plan)}</td>
-                  <td>
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3 w-3" />
-                      {trialDays(u)}
-                    </span>
-                  </td>
-                  <td>
-                    {u.emailVerifiedAt ? <Check className="h-4 w-4 text-primary" /> : <X className="h-4 w-4 text-destructive" />}
-                  </td>
-                  <td>
-                    {u.onboardingCompletedAt ? <Check className="h-4 w-4 text-primary" /> : <X className="h-4 w-4 text-destructive" />}
-                  </td>
-                  <td className="whitespace-nowrap">{fmtDate(u.createdAt)}</td>
-                  <td className="whitespace-nowrap text-xs text-muted-foreground">
-                    {u._stats.appointments} RDV · {u._stats.clients} clients · {u._stats.invoices} factures
-                  </td>
-                  <td>
-                    <div className="flex flex-wrap gap-1">
-                      <Button asChild size="sm" variant="outline" className="h-7 px-2 text-xs" data-testid={`button-view-${u.id}`}><Link href={`/admin/users/${u.id}`}>
-                          Voir
-                        </Link></Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-xs"
-                        disabled={extendTrial.isPending}
-                        onClick={() => extendTrial.mutate({ id: u.id, days: 30 })}
-                        data-testid={`button-extend-trial-${u.id}`}
-                      >
-                        +30j
-                      </Button>
-                      {u.plan !== "active" && (
-                        <Button
-                          size="sm"
-                          className="h-7 px-2 text-xs"
-                          style={{ background: "#186749", color: "#fff" }}
-                          disabled={setPlan.isPending}
-                          onClick={() => setPlan.mutate({ id: u.id, plan: "active" })}
-                          data-testid={`button-activate-${u.id}`}
-                        >
-                          Activer
-                        </Button>
-                      )}
-                      {u.plan !== "suspended" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 px-2 text-xs text-destructive border-destructive/40 hover:bg-destructive/10"
-                          disabled={setPlan.isPending}
-                          onClick={async () => {
-                            if (
-                              !(await confirm({
-                                title: "Suspendre ce compte ?",
-                                description: `Le compte de ${u.email} sera suspendu et l'utilisateur perdra l'accès à l'application.`,
-                                confirmLabel: "Suspendre",
-                                cancelLabel: "Annuler",
-                                destructive: true,
-                              }))
-                            )
-                              return;
-                            setPlan.mutate({ id: u.id, plan: "suspended" });
-                          }}
-                          data-testid={`button-suspend-${u.id}`}
-                        >
-                          Suspendre
-                        </Button>
-                      )}
-                      {user?.id !== u.id && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 px-2 text-xs"
-                          disabled={impersonate.isPending}
-                          onClick={async () => {
-                            if (
-                              !(await confirm({
-                                title: "Se connecter en tant que cet utilisateur ?",
-                                description: `Vous allez vous connecter en tant que ${u.email}. Votre session admin sera remplacée.`,
-                                confirmLabel: "Se connecter",
-                                cancelLabel: "Annuler",
-                              }))
-                            )
-                              return;
-                            impersonate.mutate(u.id);
-                          }}
-                          data-testid={`button-impersonate-${u.id}`}
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                          Connecter
-                        </Button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+          ) : (
+            <div className="card-naturo overflow-hidden p-0">
+              <table className="table-naturo">
+                <thead>
+                  <tr>
+                    <th>Compte</th>
+                    <th>Formule</th>
+                    <th className="hidden lg:table-cell">E-mail vérifié</th>
+                    <th className="hidden xl:table-cell">Configuration terminée</th>
+                    <th className="hidden md:table-cell">Inscription</th>
+                    <th className="hidden xl:table-cell">Activité</th>
+                    <th><span className="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((u) => (
+                    <tr key={u.id} data-testid={`row-user-${u.id}`}>
+                      {/* max-w-0 : la colonne prend la place restante et coupe un nom ou un e-mail trop long. */}
+                      <td className="w-full max-w-0 md:w-[38%]">
+                        <Link href={`/admin/users/${u.id}`} className="block truncate font-semibold hover:text-primary tactile:py-1">{u.name}</Link>
+                        <p className="truncate text-muted-foreground">{u.email}</p>
+                        <p className="hidden truncate text-xs text-muted-foreground md:block">/p/{u.slug}</p>
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <PlanBadge user={u} />
+                        {trialNote(u) && <p className="mt-1 text-xs text-muted-foreground">{trialNote(u)}</p>}
+                      </td>
+                      <td className="hidden lg:table-cell"><YesNo yes={!!u.emailVerifiedAt} /></td>
+                      <td className="hidden xl:table-cell"><YesNo yes={!!u.onboardingCompletedAt} /></td>
+                      <td className="hidden whitespace-nowrap md:table-cell">{shortDate(u.createdAt)}</td>
+                      <td className="hidden whitespace-nowrap text-muted-foreground xl:table-cell">
+                        {u._stats.appointments} RDV · {u._stats.clients} clientes · {u._stats.invoices} factures
+                      </td>
+                      <td className="pl-0">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button asChild size="sm" variant="outline" className="hidden sm:inline-flex" data-testid={`button-view-${u.id}`}>
+                            <Link href={`/admin/users/${u.id}`} aria-label={`Voir ${u.name}`}>Voir</Link>
+                          </Button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button size="icon" variant="ghost" aria-label={`Plus d'actions pour ${u.name}`} disabled={actions.pending} data-testid={`button-more-${u.id}`}>
+                                <MoreHorizontal />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-64">
+                              {canExtendTrial(u) && (
+                                <DropdownMenuItem onSelect={() => void actions.extendTrial(u, 30)} data-testid={`button-extend-trial-${u.id}`}>
+                                  <CalendarPlus /> {u.plan === "free" ? "Offrir 30 jours d'essai" : "Prolonger l'essai de 30 jours"}
+                                </DropdownMenuItem>
+                              )}
+                              {u.plan !== "active" && (
+                                <DropdownMenuItem onSelect={() => void actions.activate(u)} data-testid={`button-activate-${u.id}`}>
+                                  <BadgeCheck /> Passer en abonnée
+                                </DropdownMenuItem>
+                              )}
+                              {me?.id !== u.id && (
+                                <DropdownMenuItem onSelect={() => void actions.enterAccount(u)} data-testid={`button-impersonate-${u.id}`}>
+                                  <LogIn /> Se connecter à sa place
+                                </DropdownMenuItem>
+                              )}
+                              {u.plan !== "suspended" && (
+                                <>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem onSelect={() => void actions.suspend(u)} className="text-destructive focus:text-destructive" data-testid={`button-suspend-${u.id}`}>
+                                    <Ban /> Suspendre
+                                  </DropdownMenuItem>
+                                </>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
     </AppLayout>
   );
 }
