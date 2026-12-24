@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { AppointmentPlace } from "@shared/appointment-place";
 import type { AppointmentPayment } from "@shared/appointment-payment";
+import { DEFAULT_HORIZON_DAYS } from "@shared/booking";
 import { dayKey } from "@shared/cabinet-period";
 import { Button } from "@/components/ui/button";
 import {
@@ -302,7 +303,7 @@ export default function BookingManage() {
           </Button>
           <h1 className="text-2xl text-heading">Choisissez un nouveau créneau</h1>
           <p className="mb-6 mt-1 text-muted-foreground">Rendez-vous actuel : {date} ({durationLabel(appt.duration)}).</p>
-          <ManageSlotPicker token={token} horizonDays={data.maxDaysAhead || 365} onSelect={setSlotMs} />
+          <ManageSlotPicker token={token} horizonDays={data.maxDaysAhead || DEFAULT_HORIZON_DAYS} onSelect={setSlotMs} />
         </main>
 
         <Dialog open={slotMs !== null} onOpenChange={(open) => { if (!open && !rescheduleMutation.isPending) setSlotMs(null); }}>

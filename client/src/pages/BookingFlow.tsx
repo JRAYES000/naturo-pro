@@ -7,6 +7,7 @@ import {
   ArrowLeft, ArrowRight, Calendar as CalIcon, CalendarOff, CalendarSearch, CloudOff, Info, Loader2, MapPin, WifiOff, X,
 } from "lucide-react";
 import { appointmentPlace } from "@shared/appointment-place";
+import { DEFAULT_HORIZON_DAYS } from "@shared/booking";
 import { BOOKING_LIMITS, bookingContactSchema, homeLocation, type BookingContact } from "@shared/booking-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,8 +34,6 @@ import { getCurrentTenant, isOnTenantSubdomain } from "@/lib/tenant";
 const DAY_MS = 86400000;
 /** Dates chargées par tranches : le serveur borne chaque demande de créneaux. */
 const TRANCHE_DAYS = 30;
-/** Horizon quand la praticienne n'en a pas fixé. */
-const DEFAULT_HORIZON_DAYS = 365;
 
 const EMPTY_CONTACT: BookingContact = { firstName: "", lastName: "", email: "", phone: "", address: "", notes: "" };
 

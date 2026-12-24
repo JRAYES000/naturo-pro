@@ -1,6 +1,9 @@
 /** Une demande de rendez-vous à valider retient le créneau 48 h, puis expire (server/routes/cron.ts). */
 export const PENDING_BOOKING_TTL_MS = 48 * 3600000;
 
+/** Jours ouverts à la réservation en ligne quand la praticienne n'a pas fixé de limite. */
+export const DEFAULT_HORIZON_DAYS = 365;
+
 /**
  * Moment où la demande cesse d'être validable : au bout de 48 h, ou à l'heure du rendez-vous. Un report
  * à valider repart pour 48 h (`pendingSince`), sans toucher à la date de création.

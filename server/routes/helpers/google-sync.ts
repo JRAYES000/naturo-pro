@@ -7,6 +7,7 @@
 
 import { storage } from "../../storage";
 import { APP_TZ } from "../../timezone";
+import { DEFAULT_HORIZON_DAYS } from "@shared/booking";
 import { appointmentPlace } from "@shared/appointment-place";
 import type { Appointment } from "@shared/schema-active";
 import {
@@ -115,11 +116,12 @@ export async function syncApptToGoogle(
       return (await deleteEventFromCalendar(tokens, appt.googleEventId, onRefresh)) ? null : undefined;
     }
     if (op === "update" && appt.googleEventId) {
-      const { meetLink, notFound } = await updateEventInCalendar(tokens, appt.googleEventId, ev, onRefresh, addMeet);
-      if (!notFound) {
+      const { ok, meetLink, notFound } = await updateEventInCalendar(tokens, appt.googleEventId, ev, onRefresh, addMeet);
+      if (ok) {
         await persistMeet(meetLink);
         return appt.googleEventId;
       }
+      if (!notFound) return undefined;
     }
     const { eventId, meetLink } = await pushEventToCalendar(tokens, ev, onRefresh, addMeet);
     await persistMeet(meetLink);
@@ -131,29 +133,39 @@ export async function syncApptToGoogle(
   return undefined;
 }
 
-/** Reporte dans Google, enregistre l'identifiant de l'événement et rend le rendez-vous à jour (lien visio compris). */
+/**
+ * Reporte dans Google, enregistre l'identifiant de l'événement et rend le rendez-vous à jour (lien visio compris).
+ * Une modification que Google n'a pas reçue est notée : la reprise la renvoie.
+ */
 export async function syncApptAndSave(op: "create" | "update", appt: Appointment): Promise<Appointment> {
   const eventId = await syncApptToGoogle(op, appt.userId, appt);
-  if (eventId === undefined) return appt;
-  return (eventId === appt.googleEventId
+  if (eventId === undefined) {
+    // Annulé, son statut suffit à la reprise ; en attente, rien ne part ; importé, Google fait foi.
+    const manque = op === "update" && isGoogleConfigured() && appt.googleEventId && appt.source !== "google"
+      && appt.status !== "cancelled" && appt.status !== "pending" && !appt.googleOutdated;
+    return (manque && await storage.updateAppointment(appt.id, { googleOutdated: true })) || appt;
+  }
+  return (eventId === appt.googleEventId && !appt.googleOutdated
     ? await storage.getAppointment(appt.id)
-    : await storage.updateAppointment(appt.id, { googleEventId: eventId })) ?? appt;
+    : await storage.updateAppointment(appt.id, { googleEventId: eventId, googleOutdated: null })) ?? appt;
 }
 
 /** Par passage : un compte qui vient de relier Google ne doit pas envoyer tout son agenda d'un coup. */
 const MAX_REPRISES = 20;
 
-/** Rattrape ce que Google a manqué : panne, événement resté après une annulation, agenda relié après coup. */
+/** Rattrape ce que Google a manqué : panne, déplacement non reçu, événement resté après une annulation, agenda relié après coup. */
 async function reprendreEnvois(userId: number): Promise<void> {
   if (!isGoogleConfigured()) return;
-  for (const a of (await storage.listAppointmentsToSyncToGoogle(userId, Date.now())).slice(0, MAX_REPRISES)) {
-    await syncApptAndSave("update", a);
+  for (const { id } of (await storage.listAppointmentsToSyncToGoogle(userId, Date.now())).slice(0, MAX_REPRISES)) {
+    // Relu : déplacé pendant les envois précédents, il repartirait à son ancienne heure.
+    const a = await storage.getAppointment(id);
+    if (a) await syncApptAndSave("update", a);
   }
 }
 
 // Google rend les événements du plus ancien au plus récent : à 250, un agenda chargé s'arrêtait
 // avant aujourd'hui, et les RDV à venir passaient pour supprimés.
-const MAX_EVENTS = 2500;
+const MAX_EVENTS = 5000;
 
 export type ImportStats = {
   created: number; updated: number; deleted: number; skipped: number; total: number;
@@ -182,9 +194,11 @@ export function importFromGoogleForUser(userId: number, lister = listEventsFromC
 }
 
 const HEURE = 3600000;
+const JOUR = 24 * HEURE;
 
 /**
- * Rapproche Google et l'application sur 90 jours de part et d'autre d'aujourd'hui.
+ * Rapproche Google et l'application, des 90 derniers jours jusqu'au bout de la réservation en ligne :
+ * au-delà de ce qui est importé, les congés notés dans Google seraient proposés aux clientes.
  * - Un événement avec une cliente déjà connue devient son rendez-vous ; tout autre bloque le créneau.
  *   Aucune fiche n'est créée : une collègue ou une proche invitée recevait les rappels du cabinet.
  * - Google fait foi pour l'horaire ; l'issue (terminé, annulé) appartient à l'application.
@@ -201,9 +215,9 @@ async function importer(userId: number, lister: typeof listEventsFromCalendar): 
   };
 
   const now = Date.now();
-  const THREE_MONTHS = 90 * 24 * 60 * 60 * 1000;
-  const rangeStart = now - THREE_MONTHS;
-  const rangeEnd = now + THREE_MONTHS;
+  const rangeStart = now - 90 * JOUR;
+  // Une semaine de marge : la page de report montre en entier la dernière semaine ouverte.
+  const rangeEnd = now + (Math.max(90, u.bookingMaxDaysAhead || DEFAULT_HORIZON_DAYS) + 7) * JOUR;
 
   let events: GoogleEventLite[] | null;
   try {
@@ -304,7 +318,8 @@ async function importer(userId: number, lister: typeof listEventsFromCalendar): 
     for (const a of await storage.listAppointmentsWithGoogleEventId(userId, rangeStart, rangeEnd)) {
       if (a.endAt <= now || a.source !== "google" || a.status === "cancelled" || remoteIds.has(a.googleEventId!)) continue;
       if (a.status === "blocked" && !(await storage.appointmentHasRecords(a.id))) await storage.deleteAppointment(a.id);
-      else await storage.updateAppointment(a.id, { status: "cancelled" });
+      // Identifiant effacé : restauré depuis la corbeille de Google, l'événement revient comme un nouveau rendez-vous.
+      else await storage.updateAppointment(a.id, { status: "cancelled", googleEventId: null });
       stats.deleted++;
     }
   } catch (e: any) {
@@ -322,6 +337,6 @@ export async function detacherAncienAgenda(userId: number): Promise<void> {
   const now = Date.now();
   for (const a of await storage.listAppointmentsWithGoogleEventId(userId, now, now + 10 * 365 * 86400000)) {
     if (a.status === "blocked") continue; // le nouvel import les retire
-    await storage.updateAppointment(a.id, { googleEventId: null, ...(a.source === "google" ? { source: "manual" } : {}) });
+    await storage.updateAppointment(a.id, { googleEventId: null, googleOutdated: null, ...(a.source === "google" ? { source: "manual" } : {}) });
   }
 }

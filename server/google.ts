@@ -77,11 +77,15 @@ function defaultRedirectUri() {
 
 export function getOAuth2Client(redirectUri?: string) {
   if (!isGoogleConfigured()) return null;
-  return new google.auth.OAuth2(
+  const client = new google.auth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
     process.env.GOOGLE_CLIENT_SECRET,
     redirectUri || defaultRedirectUri()
   );
+  // Accès retiré avant l'expiration du jeton : Google répond 401, pas invalid_grant. C'est le
+  // renouvellement du jeton qui dit si l'accès est perdu.
+  client.forceRefreshOnFailure = true;
+  return client;
 }
 
 // --- State signing (CSRF + carries userId across redirect) ---

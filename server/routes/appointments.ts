@@ -24,6 +24,7 @@ import { formatRdvDate } from "../email";
 import { appointmentIcs, sendBookingConfirmationEmail, sendBookingRefusedEmail } from "./helpers/email-sending";
 import { zodMessage } from "../zod-message";
 import { errorSummary } from "../errors";
+import { isGoogleConfigured } from "../google";
 
 // Mass-assignment whitelists (Phase 3 Lot 1 — security hardening).
 // Ces schémas Zod limitent les champs modifiables via PATCH/POST, empêchant
@@ -139,7 +140,8 @@ async function apresAcceptation(user: User | undefined, appt: Appointment): Prom
     const fiche = await ficheConcordante(a.userId, { email: a.clientEmail, firstName: a.clientFirstName, lastName: a.clientLastName });
     if (fiche) a = (await storage.updateAppointment(a.id, { clientId: fiche.id })) ?? a;
   }
-  a = await syncApptAndSave("create", a);
+  // Après un report, l'événement a pu rester dans Google : « create » en ajouterait un second.
+  a = await syncApptAndSave("update", a);
   if (!user || !a.clientEmail || isLockedDemoUser(user)) return { appt: a };
   const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
   const confirmation = sendBookingConfirmationEmail(user, a, cat).catch((e) => { console.error("[booking-accept]", errorSummary(e)); return false; });
@@ -282,12 +284,17 @@ export function registerAppointmentRoutes(app: Express): void {
     const a = await storage.getAppointment(id);
     if (!a || a.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const googleEventId = await syncApptToGoogle("delete", req.userId!, a);
-    const kept = (await storage.deleteAppointment(id)) === "cancelled";
+    const user = await storage.getUserById(req.userId!);
+    // Google n'a pas retiré l'événement : effacer le rendez-vous l'y laisserait pour toujours. Annulé, il est
+    // repris au passage suivant, qui n'a lieu qu'avec un abonnement.
+    const googlePending = googleEventId === undefined && !!a.googleEventId && a.source !== "google" && a.startAt > Date.now()
+      && isGoogleConfigured() && !!user?.googleCalendarToken && hasFullAccess(user);
+    if (googlePending) await storage.updateAppointment(id, { status: "cancelled" });
+    const kept = !googlePending && (await storage.deleteAppointment(id)) === "cancelled";
     if (kept && googleEventId === null) await storage.updateAppointment(id, { googleEventId: null });
-    const user = req.body?.notifyClient === true && a.status !== "cancelled" ? await storage.getUserById(req.userId!) : undefined;
-    const clientNotified = user ? await notifyClientOfChange("cancelled", user, a, a) : undefined;
+    const clientNotified = user && req.body?.notifyClient === true && a.status !== "cancelled" ? await notifyClientOfChange("cancelled", user, a, a) : undefined;
     // kept : une note de consultation y est attachée, le rendez-vous est annulé au lieu d'être effacé.
-    res.json({ ok: true, kept, clientNotified });
+    res.json({ ok: true, kept, googlePending, clientNotified });
   });
 
   // ---------- DEMANDES À VALIDER (validation manuelle des réservations) ----------

@@ -145,11 +145,15 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
 
   const deleteMut = useMutation({
     mutationFn: async (notifyClient: boolean) => (await apiRequest("DELETE", `/api/appointments/${appt.id}`, { notifyClient })).json(),
-    onSuccess: (r: { kept?: boolean; clientNotified?: boolean }) => {
+    onSuccess: (r: { kept?: boolean; googlePending?: boolean; clientNotified?: boolean }) => {
       refreshAppointments();
       toast({
-        title: r.kept ? "Rendez-vous annulé" : "Rendez-vous supprimé",
-        description: [r.kept && "Sa note de consultation est conservée.", noticeText(r.clientNotified)].filter(Boolean).join(" ") || undefined,
+        title: r.kept || r.googlePending ? "Rendez-vous annulé" : "Rendez-vous supprimé",
+        description: [
+          r.kept && "Sa note de consultation est conservée.",
+          r.googlePending && "Google ne répond pas : l'événement en partira au prochain passage, dans le quart d'heure.",
+          noticeText(r.clientNotified),
+        ].filter(Boolean).join(" ") || undefined,
         variant: r.clientNotified === false ? "destructive" : "success",
       });
       onClose();

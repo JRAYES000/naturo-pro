@@ -169,8 +169,11 @@ test("demande d'avis : une par cliente, une fois pour toutes, sur les séances r
   await seance(4, "annulee@example.invalid", { status: "cancelled" });
   await seance(90, "deja@example.invalid", { reviewEmailSentAt: 1 });
   await seance(3, "deja@example.invalid");
+  // Ancienne note reprise : sa marque ne veut pas dire que la cliente a déjà été sollicitée.
+  await seance(90, "reprise@example.invalid", { source: "import", reviewEmailSentAt: 1 });
+  const revenue = await seance(6, "reprise@example.invalid");
   const cibles = await storage.listAppointmentsForReviewRequest(userId, Date.now() - 2 * J);
-  assert.deepEqual(cibles.map((c) => c.id), [recente.id]);
+  assert.deepEqual(cibles.map((c) => c.id), [recente.id, revenue.id]);
 });
 
 test("les notes écrites avant le rattachement rejoignent la fiche", async () => {
