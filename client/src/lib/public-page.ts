@@ -29,6 +29,15 @@ export function parseSpecialties(raw: unknown): string[] {
   }
 }
 
+/**
+ * Brouillon repris après un rechargement : un champ encore égal à `base` prend la valeur
+ * enregistrée, un champ touché depuis garde la saisie.
+ */
+export function mergeDraft<T extends object>(draft: T, base: T, saved: T): T {
+  const same = (key: keyof T) => JSON.stringify(draft[key]) === JSON.stringify(base[key]);
+  return Object.fromEntries((Object.keys(saved) as Array<keyof T>).map((key) => [key, same(key) ? saved[key] : draft[key]])) as T;
+}
+
 /** Validation de format du slug (la disponibilité est vérifiée par le serveur, 409). */
 export function slugError(slug: string): string | null {
   if (!slug) return "L'adresse ne peut pas être vide.";

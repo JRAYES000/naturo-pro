@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  COLOR_PRESETS, completeness, contrastRatio, displayBio, slugError, slugify, socialHref, typeSlug,
+  COLOR_PRESETS, completeness, contrastRatio, displayBio, mergeDraft, slugError, slugify, socialHref, typeSlug,
 } from "./public-page";
 import { brandThemeVars, hexToHsl, isPrimaryDarkened, readablePrimary } from "./brand-theme";
 
@@ -23,6 +23,21 @@ test("slugify et slugError", () => {
   assert.equal(typeSlug("Zoé Lé-"), "zoe-le-");
   assert.equal(slugError("ab"), "Au moins 3 caractères.");
   assert.equal(slugError("-abc"), "Ne doit pas commencer ni finir par un tiret.");
+});
+
+test("mergeDraft — un champ intact suit le serveur, une saisie en cours reste", () => {
+  const before = { bio: "ancienne", city: "", color: "vert", specialties: ["Sommeil"] };
+  // Présentation réécrite au téléphone, couleur changée ici : l'ancienne présentation ne revient pas.
+  assert.deepEqual(
+    mergeDraft({ ...before, specialties: ["Sommeil"], color: "bleu" }, before, { ...before, bio: "nouvelle" }),
+    { ...before, bio: "nouvelle", color: "bleu" },
+  );
+  // Après l'enregistrement, la base est ce qui est parti : le serveur a retiré l'espace, la page est à jour.
+  const sent = { ...before, city: "Lyon " };
+  const saved = { ...before, city: "Lyon" };
+  assert.deepEqual(mergeDraft(sent, sent, saved), saved);
+  // Un mot ajouté pendant l'envoi reste à enregistrer.
+  assert.deepEqual(mergeDraft({ ...sent, city: "Lyon 3", bio: "autre" }, sent, saved), { ...saved, city: "Lyon 3", bio: "autre" });
 });
 
 test("completeness — la bio compte à partir de la longueur recommandée", () => {

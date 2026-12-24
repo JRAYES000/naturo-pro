@@ -56,7 +56,12 @@ export default function VerifyEmail() {
   async function resend() {
     setResending(true);
     try {
-      await apiRequest("POST", "/api/auth/resend-verification");
+      const r = await (await apiRequest("POST", "/api/auth/resend-verification")).json();
+      if (r.alreadyVerified) {
+        await refetch();
+        setStatus("already");
+        return;
+      }
       toast({ title: "E-mail envoyé", description: "Un nouveau lien vient de partir. Pensez aux indésirables." });
     } catch (e: any) {
       toast({ title: "E-mail non envoyé", description: e?.message || "Réessayez dans quelques minutes.", variant: "destructive" });
