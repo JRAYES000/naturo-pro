@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
-  Bold, Code2, Eye, Italic, Link2, List, ListOrdered, Loader2, MailOpen, Plus, Redo2, RemoveFormatting, RotateCcw,
+  Bold, Code2, Italic, Link2, List, ListOrdered, Loader2, MailOpen, Plus, Redo2, RemoveFormatting, RotateCcw,
   Type, Underline, Undo2,
 } from "lucide-react";
 import { createButton, Editor, EditorProvider, Separator, Toolbar } from "react-simple-wysiwyg";
@@ -31,6 +31,7 @@ import { Field } from "@/components/Field";
 import { HelpNote, HelpTip } from "@/components/HelpNote";
 import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
+import { Notice } from "@/components/Notice";
 import { PageHeader } from "@/components/PageHeader";
 import { SaveBar } from "@/components/SaveBar";
 import { FeatureGate } from "@/components/FeatureGate";
@@ -99,7 +100,7 @@ const BtnLink = createButton("Lien", <Link2 className={ICON} />, ({ $selection }
 
 const EDITOR_CLASS = "overflow-hidden rounded-md border border-input bg-card [overflow-wrap:anywhere] "
   + "[&_.rsw-editor]:rounded-none [&_.rsw-editor]:border-0 [&_.rsw-ce]:min-h-[300px] [&_.rsw-ce]:p-4 [&_.rsw-ce:focus]:outline-none focus-within:ring-2 focus-within:ring-ring "
-  + "[&_.rsw-toolbar]:flex-wrap [&_.rsw-toolbar]:border-border [&_.rsw-toolbar]:bg-muted [&_.rsw-btn]:h-9 [&_.rsw-btn]:w-9 [&_.rsw-btn]:text-foreground tactile:[&_.rsw-btn]:h-11 tactile:[&_.rsw-btn]:w-11 [&_.rsw-btn:hover]:bg-secondary "
+  + "[&_.rsw-toolbar]:flex-wrap [&_.rsw-toolbar]:border-border [&_.rsw-toolbar]:bg-muted [&_.rsw-separator]:border-border [&_.rsw-btn]:h-9 [&_.rsw-btn]:w-9 [&_.rsw-btn]:text-foreground tactile:[&_.rsw-btn]:h-11 tactile:[&_.rsw-btn]:w-11 [&_.rsw-btn:hover]:bg-secondary "
   + "[&_.rsw-ce_p]:mb-3 [&_.rsw-ce_h1]:mb-3 [&_.rsw-ce_h1]:text-xl [&_.rsw-ce_ul]:list-disc [&_.rsw-ce_ul]:pl-5 [&_.rsw-ce_ol]:list-decimal [&_.rsw-ce_ol]:pl-5 "
   + "[&_.info]:mb-3 [&_.info]:rounded-md [&_.info]:border [&_.info]:border-border [&_.info]:px-3 [&_.info]:pt-3 [&_a]:text-primary [&_a]:underline "
   + "[&_.btn-row]:mb-3 [&_.btn]:my-1 [&_.btn]:inline-block [&_.btn]:rounded-md [&_.btn]:border [&_.btn]:border-primary [&_.btn]:px-3 [&_.btn]:py-2.5 [&_.btn]:font-bold [&_.btn]:no-underline "
@@ -179,6 +180,28 @@ function usePreview(kind: EmailKind, subject: string | undefined, bodyHtml: stri
   return { result: result?.kind === kind ? result : null, pending, error, reload: () => setRefresh((n) => n + 1) };
 }
 
+/** L'e-mail en entier, sans second défilement au téléphone ; sur ordinateur, il reste à côté du texte qu'on écrit. */
+function PreviewFrame({ html }: { html: string }) {
+  const [height, setHeight] = useState(320);
+  return (
+    <iframe
+      data-testid="preview-iframe"
+      title="Aperçu de l'e-mail"
+      sandbox="allow-same-origin"
+      srcDoc={html}
+      className="block w-full border-0"
+      style={{ height }}
+      onLoad={(e) => {
+        const doc = e.currentTarget.contentDocument;
+        if (!doc) return;
+        // Les liens sont des exemples : les suivre remplacerait l'aperçu.
+        doc.addEventListener("click", (ev) => ev.preventDefault());
+        new ResizeObserver(([entry]) => setHeight(Math.max(320, Math.ceil(entry.contentRect.height)))).observe(doc.documentElement);
+      }}
+    />
+  );
+}
+
 function EmailTemplates() {
   const { toast } = useToast();
   const confirm = useConfirm();
@@ -237,6 +260,7 @@ function EmailTemplates() {
       description: `${unknown.join(", ")} : la cliente verrait ce texte tel quel, accolades comprises. Enregistrer quand même ?`,
       confirmLabel: "Enregistrer quand même",
       cancelLabel: "Corriger",
+      destructive: true,
     }))) return;
     save.mutate(dirtyKinds);
   }
@@ -248,6 +272,16 @@ function EmailTemplates() {
       confirmLabel: "Revenir au modèle d'origine",
       destructive: true,
     })) reset.mutate(kind);
+  }
+
+  async function onDiscard() {
+    if (await confirm({
+      title: "Abandonner vos modifications ?",
+      description: `Le dernier texte enregistré revient pour : ${dirtyKinds.map((k) => KIND_LABELS[k]).join(", ")}.`,
+      confirmLabel: "Abandonner",
+      cancelLabel: "Continuer à écrire",
+      destructive: true,
+    })) setDrafts({});
   }
 
   function insert(v: TemplateVariable) {
@@ -310,8 +344,16 @@ function EmailTemplates() {
       </HelpNote>
 
       <Tabs value={kind} onValueChange={(k) => { setKind(k as EmailKind); caret.current = null; lastField.current = "body"; }} className="mb-6">
-        <TabsList>
-          {KINDS.map((k) => <TabsTrigger key={k} value={k} data-testid={`tab-${k}`}>{KIND_LABELS[k]}</TabsTrigger>)}
+        <TabsList className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto">
+          {KINDS.map((k) => (
+            <TabsTrigger key={k} value={k} data-testid={`tab-${k}`}>
+              {KIND_LABELS[k]}
+              {dirtyKinds.includes(k) && <>
+                <span className="ml-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+                <span className="sr-only">, modifié, non enregistré</span>
+              </>}
+            </TabsTrigger>
+          ))}
         </TabsList>
       </Tabs>
 
@@ -331,7 +373,7 @@ function EmailTemplates() {
                     {template.isDefault && <Badge variant="secondary">Modèle d'origine</Badge>}
                   </CardTitle>
                   <Button
-                    type="button" variant="ghost" size="sm" className="text-muted-foreground"
+                    type="button" variant="ghost" size="sm" className="-ml-3 text-muted-foreground sm:ml-0"
                     onClick={() => edit({ advanced: !draft.advanced, html: draft.advanced ? withChips(draft.html) : withoutChips(draft.html) })}
                     data-testid="button-toggle-advanced"
                   >
@@ -350,12 +392,17 @@ function EmailTemplates() {
                   <p className="text-sm text-muted-foreground">Ce modèle est écrit en code HTML complet. « Revenir au modèle d'origine » rend l'éditeur simple.</p>
                 )}
                 {missesConfirm && (
-                  <div className="space-y-2 rounded-md bg-amber-100 px-3 py-2.5 text-sm text-amber-900 dark:bg-amber-500/15 dark:text-amber-200" data-testid="notice-confirm-button">
-                    <p>Votre rappel n'a pas de bouton pour confirmer la venue.</p>
-                    <Button type="button" size="sm" variant="outline" onClick={() => edit({ html: draft.advanced ? addConfirmButton(body) : withChips(addConfirmButton(body)) })} data-testid="button-add-confirm">
-                      Ajouter le bouton de confirmation
-                    </Button>
-                  </div>
+                  <Notice
+                    tone="warning"
+                    testid="notice-confirm-button"
+                    action={
+                      <Button type="button" size="sm" variant="outline" onClick={() => edit({ html: draft.advanced ? addConfirmButton(body) : withChips(addConfirmButton(body)) })} data-testid="button-add-confirm">
+                        Ajouter le bouton de confirmation
+                      </Button>
+                    }
+                  >
+                    Votre rappel n'a pas de bouton pour confirmer la venue.
+                  </Notice>
                 )}
 
                 {draft.advanced ? (
@@ -418,7 +465,7 @@ function EmailTemplates() {
               </CardContent>
             </Card>
 
-            <Card className="min-w-0 self-start">
+            <Card className="min-w-0 self-start lg:sticky lg:top-6">
               <CardHeader className="pb-3">
                 <CardTitle>Aperçu</CardTitle>
                 <p className="text-sm text-muted-foreground" aria-live="polite">
@@ -426,26 +473,30 @@ function EmailTemplates() {
                 </p>
               </CardHeader>
               <CardContent className="space-y-3">
-                {preview.error && <p role="alert" className="text-sm text-destructive">Aperçu indisponible. {preview.error}</p>}
-                {preview.result && (
-                  <p className="text-sm"><span className="text-muted-foreground">Objet : </span><span className="font-semibold [overflow-wrap:anywhere]" data-testid="preview-subject">{preview.result.subject}</span></p>
+                {preview.error && (
+                  <Notice
+                    tone="danger"
+                    role="alert"
+                    title="Aperçu indisponible"
+                    action={<Button type="button" variant="outline" size="sm" onClick={preview.reload} disabled={preview.pending} data-testid="button-preview">Réessayer</Button>}
+                  >
+                    {preview.error}
+                  </Notice>
                 )}
-                <div className="h-[560px] overflow-hidden rounded-md border border-border">
-                  {preview.result
-                    ? <iframe data-testid="preview-iframe" title="Aperçu de l'e-mail" sandbox="allow-same-origin" srcDoc={preview.result.html} className="h-full w-full border-0" />
-                    : <div className="flex h-full items-center justify-center"><Loading variant="inline" /></div>}
-                </div>
-                <div className="flex justify-end">
-                  <Button type="button" variant="outline" size="sm" onClick={preview.reload} disabled={preview.pending} data-testid="button-preview">
-                    <Eye /> Actualiser l'aperçu
-                  </Button>
-                </div>
+                {preview.result ? (
+                  <>
+                    <p className="text-sm"><span className="text-muted-foreground">Objet : </span><span className="font-semibold [overflow-wrap:anywhere]" data-testid="preview-subject">{preview.result.subject}</span></p>
+                    <div className="overflow-hidden rounded-md border border-border lg:max-h-[calc(100vh-12rem)] lg:overflow-y-auto">
+                      <PreviewFrame html={preview.result.html} />
+                    </div>
+                  </>
+                ) : !preview.error && <div className="flex h-80 items-center justify-center"><Loading variant="inline" /></div>}
               </CardContent>
             </Card>
           </div>
         </>
       )}
-      <SaveBar dirty={dirtyKinds.length > 0} saving={save.isPending} onSave={onSave} onDiscard={() => setDrafts({})} />
+      <SaveBar dirty={dirtyKinds.length > 0} saving={save.isPending} onSave={onSave} onDiscard={onDiscard} />
     </AppLayout>
   );
 }
