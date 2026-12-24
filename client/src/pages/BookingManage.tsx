@@ -21,7 +21,7 @@ import { PublicMessage } from "@/components/PublicMessage";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/hooks/use-toast";
 import { brandThemeVars } from "@/lib/brand-theme";
-import { durationLabel, formatDateHeureCabinet, formatPrice } from "@/lib/format";
+import { durationLabel, formatDateHeureCabinet, publicPrice } from "@/lib/format";
 import { retryTransient } from "@/lib/public-data";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -246,7 +246,7 @@ export default function BookingManage() {
   if (appt.status === "cancelled") {
     return (
       <PublicMessage
-        icon={CalendarX} style={theme} title={appt.cancelledBy === "client" ? "Votre rendez-vous est annulé" : "Ce rendez-vous n'est plus prévu"} testid="manage-page-cancelled"
+        icon={CalendarX} style={theme} title={appt.cancelledBy === "client" ? "Rendez-vous annulé" : "Ce rendez-vous n'est plus prévu"} testid="manage-page-cancelled"
         action={page && (
           <>
             {linkButton(`${page}/book`, "Reprendre rendez-vous", "default", "button-book-again")}
@@ -264,7 +264,7 @@ export default function BookingManage() {
             : `${practitioner} l'a annulé ou n'a pas pu accepter votre demande.`}
         </p>
         {deposit > 0 && (
-          <p data-testid="text-deposit">Vous aviez versé {formatPrice(deposit)}. Pour savoir ce que devient cette somme, contactez {practitioner}.</p>
+          <p data-testid="text-deposit">Vous aviez versé {publicPrice(deposit)}. Pour savoir ce que devient cette somme, contactez {practitioner}.</p>
         )}
       </PublicMessage>
     );
@@ -408,7 +408,7 @@ export default function BookingManage() {
             <span className="block first-letter:uppercase">{date}</span>
           </p>
           {deposit > 0 && (
-            <p className="text-sm" data-testid="text-cancel-deposit">Vous avez versé {formatPrice(deposit)}. Pour savoir ce que devient cette somme, contactez {practitioner}.</p>
+            <p className="text-sm" data-testid="text-cancel-deposit">Vous avez versé {publicPrice(deposit)}. Pour savoir ce que devient cette somme, contactez {practitioner}.</p>
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCancelDialog(false)} disabled={cancelMutation.isPending}>Garder le rendez-vous</Button>
