@@ -86,7 +86,7 @@ export function NotesImportDialog({ clientId, open, onClose }: { clientId: numbe
             <div className="flex flex-wrap items-center gap-2">
               <input ref={fileRef} type="file" accept=".txt,.md,.pdf,text/plain,application/pdf" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
               <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} data-testid="button-import-file">
-                <Upload className="h-4 w-4 mr-1" /> Ou choisir un fichier (.txt, PDF)
+                <Upload /> Ou choisir un fichier (.txt, PDF)
               </Button>
               {file && <span className="text-sm text-muted-foreground">{file.filename}</span>}
             </div>
@@ -95,7 +95,7 @@ export function NotesImportDialog({ clientId, open, onClose }: { clientId: numbe
             </p>
             <div className="flex justify-end">
               <Button onClick={() => analyse.mutate()} disabled={analyse.isPending || (!file && text.trim().length < 20)} data-testid="button-import-analyse">
-                {analyse.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Sparkles className="h-4 w-4 mr-1" />}
+                {analyse.isPending ? <Loader2 className="animate-spin" /> : <Sparkles />}
                 {analyse.isPending ? "Analyse en cours…" : "Analyser"}
               </Button>
             </div>

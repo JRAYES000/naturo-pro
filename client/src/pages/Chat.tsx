@@ -524,7 +524,7 @@ function Chat() {
   }
 
   return (
-    <AppLayout>
+    <AppLayout wide>
       <NaturobotTabs />
       <PageHeader title="Naturobot" subtitle="Votre formateur en naturopathie, disponible à tout moment." icon={Sparkles} />
 
@@ -567,7 +567,7 @@ function Chat() {
           aria-label="Nouvelle discussion"
           data-testid="button-new-discussion-mobile"
         >
-          <Plus className="h-4 w-4" />
+          <Plus />
         </Button>
       </div>
 
@@ -629,7 +629,7 @@ function Chat() {
                 disabled={createProgrammeMut.isPending || messages.every((m) => m.role !== "assistant")}
                 data-testid="button-create-programme"
               >
-                <FileText className="h-4 w-4 xl:mr-1" />
+                <FileText className="xl:mr-1" />
                 <span className="hidden xl:inline">{createProgrammeMut.isPending ? "Création…" : "Créer un programme"}</span>
               </Button>
               <button onClick={copyDiscussion} disabled={messages.length === 0} className="h-9 w-9 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10 disabled:opacity-40" aria-label="Copier toute la discussion" title="Copier toute la discussion" data-testid="button-copy-discussion"><ClipboardCopy className="h-4 w-4" /></button>
@@ -673,7 +673,7 @@ function Chat() {
                   title="Prêt à discuter avec Naturobot"
                   description="Naturobot est votre formateur virtuel en naturopathie. Posez vos questions sur les protocoles, plantes, cas cliniques…"
                   card={false}
-                  action={<Button onClick={() => setDialogOpen(true)} data-testid="button-new-discussion-empty"><Plus className="h-4 w-4 mr-1" /> Nouvelle discussion</Button>}
+                  action={<Button onClick={() => setDialogOpen(true)} data-testid="button-new-discussion-empty"><Plus /> Nouvelle discussion</Button>}
                   testid="empty-state-no-discussion"
                 />
               </div>
@@ -781,13 +781,13 @@ function Chat() {
                     title={dictation.listening ? "Arrêter la dictée" : "Dicter la question"}
                     data-testid="button-dictation"
                   >
-                    {dictation.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                    {dictation.listening ? <MicOff /> : <Mic />}
                   </Button>
                 )}
                 {sendMut.isPending ? (
-                  <Button onClick={() => abortRef.current?.abort()} variant="outline" className="shrink-0" aria-label="Arrêter la réponse" title="Arrêter la réponse" data-testid="button-stop-message"><Square className="h-4 w-4 fill-current" /></Button>
+                  <Button onClick={() => abortRef.current?.abort()} variant="outline" className="shrink-0" aria-label="Arrêter la réponse" title="Arrêter la réponse" data-testid="button-stop-message"><Square className="fill-current" /></Button>
                 ) : (
-                  <Button onClick={() => submit()} disabled={!input.trim()} className="shrink-0" aria-label="Envoyer" data-testid="button-send-message"><Send className="h-4 w-4" /></Button>
+                  <Button onClick={() => submit()} disabled={!input.trim()} className="shrink-0" aria-label="Envoyer" data-testid="button-send-message"><Send /></Button>
                 )}
               </div>
               {/* Lot 5 (N9) — coût affiché sur l'action, au moment de décider */}

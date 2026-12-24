@@ -16,18 +16,28 @@ import { useToast } from "@/hooks/use-toast";
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from "@/components/ui/sheet";
 import { DOMAIN_TONES, type DomainTone } from "@/components/SubNav";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; exact?: boolean; match?: string[]; tone?: DomainTone; testId?: string };
+type NavItem = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  exact?: boolean;
+  match?: string[];
+  tone?: DomainTone;
+  testId?: string;
+  /** Page de la rubrique ouverte à un compte gratuit, quand la principale est réservée à l'abonnement. */
+  freeHref?: string;
+};
 
 // Les pages regroupées gardent leur adresse et s'atteignent par la sous-navigation (SubNav) en
 // tête de page ; `match` liste les pages sœurs, pour que l'entrée reste allumée.
 const NAV_ITEMS: NavItem[] = [
   { href: "/app", label: "Tableau de bord", icon: LayoutDashboard, exact: true, tone: "brand" },
   { href: "/app/agenda", label: "Agenda", icon: Calendar, tone: "agenda" },
-  { href: "/app/clients", label: "Clients", icon: Users, match: ["/app/notes"], tone: "clients" },
+  { href: "/app/clients", label: "Clientes", icon: Users, match: ["/app/notes"], tone: "clients", testId: "nav-clients" },
   { href: "/app/invoices", label: "Factures", icon: Receipt, tone: "factures" },
   { href: "/app/anamnese", label: "Suivi", icon: ClipboardList, match: ["/app/programmes", "/app/forfaits"], tone: "suivi" },
   { href: "/app/chat", label: "Naturobot", icon: Sparkles, match: ["/app/studio-contenu", "/app/naturobot-bibliotheque"], tone: "naturobot" },
-  { href: "/app/solutions", label: "Ressources", icon: Leaf, match: ["/app/cadre-legal"], tone: "ressources" },
+  { href: "/app/solutions", label: "Ressources", icon: Leaf, match: ["/app/cadre-legal"], tone: "ressources", freeHref: "/app/cadre-legal" },
   { href: "/app/public-page", label: "Ma page publique", icon: Globe, match: ["/app/categories", "/app/availability"], tone: "page-publique" },
   { href: "/app/settings", label: "Paramètres", icon: Settings, match: ["/app/reminders", "/app/email-templates"], tone: "parametres" },
 ];
@@ -56,17 +66,18 @@ function initials(name?: string) {
 const rowClass =
   "flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11";
 
-function NavLinks({ items, location, onNavigate }: { items: NavItem[]; location: string; onNavigate?: () => void }) {
+function NavLinks({ items, location, free = false, onNavigate }: { items: NavItem[]; location: string; free?: boolean; onNavigate?: () => void }) {
   return (
     <ul className="space-y-1">
       {items.map((item) => {
         const active = isActive(item, location);
         const Icon = item.icon;
-        const preload = () => preloadRoute(item.href);
+        const href = free && item.freeHref ? item.freeHref : item.href;
+        const preload = () => preloadRoute(href);
         return (
           <li key={item.href}>
             <Link
-              href={item.href}
+              href={href}
               onClick={onNavigate}
               onPointerEnter={preload}
               onPointerDown={preload}
@@ -100,7 +111,7 @@ function Navigation({ user, location, onNavigate, onLogout }: {
   return (
     <>
       <nav aria-label="Menu principal" className="flex-1 overflow-y-auto px-3 py-4">
-        <NavLinks items={NAV_ITEMS} location={location} onNavigate={onNavigate} />
+        <NavLinks items={NAV_ITEMS} location={location} free={user?.hasFullAccess === false} onNavigate={onNavigate} />
         {user?.isAdmin && (
           <div className="mt-4 border-t border-sidebar-border pt-4">
             <NavLinks items={ADMIN_ITEMS} location={location} onNavigate={onNavigate} />
@@ -146,7 +157,15 @@ function Navigation({ user, location, onNavigate, onLogout }: {
   );
 }
 
-export function AppLayout({ children }: { children: ReactNode }) {
+interface AppLayoutProps {
+  children: ReactNode;
+  /** Agenda, discussion : toute la largeur de l'écran. Les autres pages partagent le même gabarit. */
+  wide?: boolean;
+  /** Page réservée à l'abonnement, affichée à un compte qui ne l'a pas. */
+  locked?: boolean;
+}
+
+export function AppLayout({ children, wide = false, locked = false }: AppLayoutProps) {
   const { user } = useAuth();
   const { toast } = useToast();
   const [location] = useLocation();
@@ -222,8 +241,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
         </header>
 
         <main id={MAIN_ID} ref={main} tabIndex={-1} className="px-4 py-6 focus:outline-none sm:px-6 lg:px-10 lg:py-8">
-          <div className="mx-auto w-full max-w-[1400px]">
-            <TrialBanner />
+          <div className={`mx-auto w-full ${wide ? "max-w-[1400px]" : "max-w-6xl"}`}>
+            <TrialBanner locked={locked} />
             {children}
           </div>
         </main>

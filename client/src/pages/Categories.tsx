@@ -67,7 +67,7 @@ export default function CategoriesPage() {
           subtitle="Les types de séances que vous proposez."
           actions={
             <Button onClick={() => setEditing("new")} data-testid="button-new-category">
-              <Plus className="h-4 w-4 mr-1" /> Nouvelle
+              <Plus /> Nouvelle
             </Button>
           }
         />

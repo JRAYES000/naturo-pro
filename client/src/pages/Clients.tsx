@@ -144,13 +144,13 @@ export default function Clients() {
               />
               {user?.hasFullAccess && (
                 <Button variant="outline" onClick={() => setBroadcasting(true)} className="hidden sm:inline-flex" data-testid="button-broadcast">
-                  <Send className="h-4 w-4 mr-1" /> Écrire à toutes
+                  <Send /> Écrire à toutes
                 </Button>
               )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" aria-label="Importer, exporter" data-testid="button-clients-more">
-                    {importMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
+                    {importMut.isPending ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64">
@@ -177,7 +177,7 @@ export default function Clients() {
                 </DropdownMenuContent>
               </DropdownMenu>
               <Button onClick={() => setCreating(true)} data-testid="button-new-client">
-                <Plus className="h-4 w-4 mr-1" /> Nouveau client
+                <Plus /> Nouveau client
               </Button>
             </div>
           }
@@ -272,13 +272,13 @@ export default function Clients() {
             action={
               <div className="flex flex-wrap justify-center gap-2">
                 <Button onClick={() => setCreating(true)} data-testid="button-empty-create">
-                  <Plus className="h-4 w-4 mr-1" /> Nouveau client
+                  <Plus /> Nouveau client
                 </Button>
                 <Button variant="outline" onClick={() => fileRef.current?.click()} data-testid="button-empty-import">
-                  <Upload className="h-4 w-4 mr-1" /> Importer un CSV
+                  <Upload /> Importer un CSV
                 </Button>
                 <Button variant="ghost" onClick={() => downloadText("modele-import-clients.csv", IMPORT_TEMPLATE_CSV)}>
-                  <FileSpreadsheet className="h-4 w-4 mr-1" /> Modèle CSV
+                  <FileSpreadsheet /> Modèle CSV
                 </Button>
               </div>
             }

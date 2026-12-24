@@ -42,7 +42,7 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
         <Button variant="outline" size="sm" onClick={async () => {
           try { await navigator.clipboard.writeText(text); toast({ title: "Codes copiés" }); } catch { toast({ title: "Copie impossible", variant: "destructive" }); }
         }}>
-          <Copy className="h-4 w-4 mr-1" /> Copier
+          <Copy /> Copier
         </Button>
         <Button variant="outline" size="sm" onClick={() => {
           const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
@@ -50,7 +50,7 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
           a.href = url; a.download = "naturo-pro-codes-de-secours.txt"; a.click();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         }}>
-          <Download className="h-4 w-4 mr-1" /> Télécharger
+          <Download /> Télécharger
         </Button>
         <Button size="sm" onClick={onDone} data-testid="button-backup-codes-done">J'ai noté mes codes</Button>
       </div>
@@ -121,10 +121,10 @@ export function TwoFactorSettings() {
           {mode === "idle" ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" onClick={() => setMode("regenerate")} data-testid="button-2fa-regenerate">
-                <KeyRound className="h-4 w-4 mr-1" /> Nouveaux codes de secours
+                <KeyRound /> Nouveaux codes de secours
               </Button>
               <Button variant="outline" size="sm" className="text-destructive border-destructive/30 hover:bg-destructive/10" onClick={() => setMode("disable")} data-testid="button-2fa-disable">
-                <ShieldOff className="h-4 w-4 mr-1" /> Désactiver
+                <ShieldOff /> Désactiver
               </Button>
             </div>
           ) : (
@@ -183,7 +183,7 @@ export function TwoFactorSettings() {
             une application sur votre téléphone vous sera demandé à chaque connexion.
           </p>
           <Button size="sm" onClick={() => setupMut.mutate()} disabled={setupMut.isPending || !state} data-testid="button-2fa-setup">
-            <ShieldCheck className="h-4 w-4 mr-1" /> Activer la double authentification
+            <ShieldCheck /> Activer la double authentification
           </Button>
         </div>
       )}

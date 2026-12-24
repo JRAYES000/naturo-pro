@@ -228,7 +228,7 @@ export default function Agenda() {
   });
 
   return (
-    <AppLayout>
+    <AppLayout wide>
       <div className="max-w-7xl">
         <PageHeader
           title="Agenda"
@@ -249,7 +249,7 @@ export default function Agenda() {
                 </Button>
               )}
               <Button onClick={() => setDialogState({ mode: "create", start: new Date(), end: new Date(Date.now() + 60 * 60000) })} className="w-full sm:w-auto" data-testid="button-new-appointment">
-                <Plus className="h-4 w-4 mr-1" /> Nouveau RDV
+                <Plus /> Nouveau RDV
               </Button>
             </div>
           }
@@ -369,11 +369,11 @@ export default function Agenda() {
                         setSelectedId(null);
                       }}
                     >
-                      <Pencil className="h-4 w-4 mr-1" /> Modifier
+                      <Pencil /> Modifier
                     </Button>
                   )}
                   {selected.clientId && (
-                    <Button asChild size="sm" data-testid="button-open-note"><Link href={`/app/notes/${selected.id}`}><FileText className="h-4 w-4 mr-1" /> Note de consultation</Link></Button>
+                    <Button asChild size="sm" data-testid="button-open-note"><Link href={`/app/notes/${selected.id}`}><FileText /> Note de consultation</Link></Button>
                   )}
                   <Button
                     size="sm"
@@ -384,7 +384,7 @@ export default function Agenda() {
                       navigate(`/app/invoices/new?fromAppointment=${selected.id}`);
                     }}
                   >
-                    <Receipt className="h-4 w-4 mr-1" /> Créer une facture
+                    <Receipt /> Créer une facture
                   </Button>
                   {selected.clientEmail && selected.startAt > Date.now() && (
                     <div className="flex items-center gap-1">
@@ -402,7 +402,7 @@ export default function Agenda() {
                           }
                         }}
                       >
-                        <Send className="h-4 w-4 mr-1" />
+                        <Send />
                         {sendReminderMut.isPending ? "Envoi…" : "Envoyer le rappel"}
                       </Button>
                       {(selected as any).reminderSent && (
@@ -413,7 +413,7 @@ export default function Agenda() {
                   <Button asChild size="sm" variant="outline"><a href={`/api/appointments/${selected.id}/ics`}
                     download={`rdv-${selected.id}.ics`}
                     data-testid="button-ics">
-                      <CalendarArrowDown className="h-4 w-4 mr-1" /> Ajouter à mon agenda (.ics)
+                      <CalendarArrowDown /> Ajouter à mon agenda (.ics)
                     </a></Button>
                   <Button size="sm" variant="destructive" onClick={async () => {
                     const ok = await confirm({
@@ -424,7 +424,7 @@ export default function Agenda() {
                     });
                     if (ok) deleteMut.mutate(selected.id);
                   }} data-testid="button-delete-appointment">
-                    <Trash2 className="h-4 w-4 mr-1" /> Supprimer
+                    <Trash2 /> Supprimer
                   </Button>
                 </div>
               </div>
@@ -493,7 +493,7 @@ function ClientCombobox({ clients, value, onChange }: {
           data-testid="select-client"
         >
           {selected ? `${selected.firstName} ${selected.lastName}` : "— Aucun (nouveau) —"}
-          <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
+          <ChevronsUpDown className="shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
       <PopoverContent className="p-0 w-[--radix-popover-trigger-width]" align="start">

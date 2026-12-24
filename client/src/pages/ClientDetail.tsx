@@ -147,7 +147,7 @@ function ClientSummaryCard({ client, cid, apptsCount, notesCount, lastApptAt, an
 
         <div className="flex items-center gap-2 shrink-0">
           <Button asChild size="sm" style={{ minHeight: 44 }}><Link href="/app/agenda" data-testid="button-summary-new-appt">
-              <CalendarPlus className="h-4 w-4 mr-1" /> Nouveau RDV
+              <CalendarPlus /> Nouveau RDV
             </Link></Button>
           <Button
             size="sm"
@@ -165,7 +165,7 @@ function ClientSummaryCard({ client, cid, apptsCount, notesCount, lastApptAt, an
               el?.scrollIntoView({ behavior: "smooth", block: "start" });
             }}
           >
-            <NotebookPen className="h-4 w-4 mr-1" /> Note de consultation
+            <NotebookPen /> Note de consultation
           </Button>
         </div>
       </div>
@@ -390,19 +390,19 @@ export default function ClientDetail() {
               <Button variant="outline" size="sm" onClick={() => portalMut.mutate()} disabled={portalMut.isPending}
                 title={(client as any).portalLastSeenAt ? `Dernière visite de son espace : ${new Date((client as any).portalLastSeenAt).toLocaleDateString("fr-FR")}` : "Envoie à la cliente un lien vers son espace personnel"}
                 data-testid="button-portal-invite">
-                <DoorOpen className="h-4 w-4 mr-1" /> Inviter dans son espace
+                <DoorOpen /> Inviter dans son espace
               </Button>
             )}
             <Button variant="outline" size="sm" onClick={() => archiveMut.mutate(!(client as any).archivedAt)}
               disabled={archiveMut.isPending} data-testid="button-archive-client">
-              {(client as any).archivedAt ? <><ArchiveRestore className="h-4 w-4 mr-1" /> Désarchiver</> : <><Archive className="h-4 w-4 mr-1" /> Archiver</>}
+              {(client as any).archivedAt ? <><ArchiveRestore /> Désarchiver</> : <><Archive /> Archiver</>}
             </Button>
             <Button variant="outline" size="sm" className="text-destructive border-destructive/30 hover:bg-destructive/10"
               onClick={async () => {
                 if (!(await confirm({ title: "Supprimer cette fiche client ?", description: "Notes, documents, anamnèses, programmes et forfaits de ce client seront définitivement supprimés. Ses rendez-vous passés sont conservés anonymisés dans l'agenda ; ses rendez-vous futurs sont annulés.", confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true }))) return;
                 delMut.mutate();
               }} data-testid="button-delete-client">
-              <Trash2 className="h-4 w-4 mr-1" /> Supprimer
+              <Trash2 /> Supprimer
             </Button>
             </div>
           }
@@ -442,7 +442,7 @@ export default function ClientDetail() {
                 description="Créez un rendez-vous pour commencer à suivre son parcours."
                 action={
                   <Button asChild size="sm" data-testid="button-timeline-new-appt"><Link href="/app/agenda">
-                      <CalendarPlus className="h-4 w-4 mr-1" /> Nouveau RDV
+                      <CalendarPlus /> Nouveau RDV
                     </Link></Button>
                 }
               />
@@ -658,7 +658,7 @@ export default function ClientDetail() {
                 />
               )}
               <Button onClick={() => saveMut.mutate()} disabled={saveMut.isPending} data-testid="button-save-client">
-                <Save className="h-4 w-4 mr-1" /> {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
+                <Save /> {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
               </Button>
             </div>
 
@@ -666,7 +666,7 @@ export default function ClientDetail() {
               <div className="flex items-center justify-between mb-3">
                 <h2 className="font-bold text-heading">Discussions avec l'assistant</h2>
                 <Button size="sm" onClick={() => askMut.mutate()} disabled={askMut.isPending} data-testid="button-ask-assistant">
-                  <Sparkles className="h-4 w-4 mr-1" /> Demander à l'assistant
+                  <Sparkles /> Demander à l'assistant
                 </Button>
               </div>
               {clientDiscussions.length === 0 ? (
@@ -690,7 +690,7 @@ export default function ClientDetail() {
             {fullAccess && (
               <div className="flex justify-end mb-3">
                 <Button variant="outline" size="sm" onClick={() => setImporting(true)} data-testid="button-import-notes">
-                  <Sparkles className="h-4 w-4 mr-1" /> Importer d'anciennes notes
+                  <Sparkles /> Importer d'anciennes notes
                 </Button>
               </div>
             )}
@@ -748,7 +748,7 @@ export default function ClientDetail() {
                 description="Envoyez un questionnaire depuis le module Anamnèses en l'associant à cette fiche."
                 action={
                   <Button asChild size="sm" data-testid="button-go-anamnese"><Link href="/app/anamnese">
-                      <ClipboardList className="h-4 w-4 mr-1" /> Ouvrir les anamnèses
+                      <ClipboardList /> Ouvrir les anamnèses
                     </Link></Button>
                 }
               />
@@ -789,7 +789,7 @@ export default function ClientDetail() {
                 description="Créez un programme d'hygiène de vie depuis le module Programmes, ou générez-en un depuis une anamnèse reçue."
                 action={
                   <Button asChild size="sm" data-testid="button-go-programmes"><Link href="/app/programmes">
-                      <FileText className="h-4 w-4 mr-1" /> Ouvrir les programmes
+                      <FileText /> Ouvrir les programmes
                     </Link></Button>
                 }
               />
@@ -885,7 +885,7 @@ export default function ClientDetail() {
                     title="Rattacher un questionnaire rempli ailleurs (PDF, export Google Forms…)"
                     data-testid="button-upload-external-form"
                   >
-                    <ClipboardList className="h-4 w-4 mr-2" /> Formulaire externe
+                    <ClipboardList /> Formulaire externe
                   </Button>
                   <Button
                     type="button"
@@ -894,7 +894,7 @@ export default function ClientDetail() {
 
                     data-testid="button-upload-document"
                   >
-                    <Upload className="h-4 w-4 mr-2" />
+                    <Upload />
                     {uploading ? "Envoi en cours…" : "Ajouter un fichier"}
                   </Button>
                 </div>
@@ -952,7 +952,7 @@ export default function ClientDetail() {
                       title="Supprimer"
                       aria-label="Supprimer le document"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 />
                     </Button>
                   </div>
                 </div>

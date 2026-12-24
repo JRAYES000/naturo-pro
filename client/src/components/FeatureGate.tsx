@@ -11,11 +11,15 @@
  */
 
 import { useState } from "react";
-import { Lock, Sparkles } from "lucide-react";
+import { Link, useLocation } from "wouter";
+import { Lock } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
+import { SubNav, subNavForRoute } from "@/components/SubNav";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+
+export const SUBSCRIBE_LABEL = "Passer à Naturo Pro (19 €/mois)";
 
 /**
  * Démarre la souscription : trace le clic (analytics, action 9) puis redirige
@@ -34,7 +38,7 @@ export function useSubscribe(source: string) {
       if (data?.url) window.location.href = data.url;
     } catch (e: any) {
       toast({
-        title: "Abonnement bientôt disponible",
+        title: e?.status === 501 ? "Abonnement bientôt disponible" : "Abonnement impossible pour l'instant",
         description: e?.message || "Le paiement en ligne n'est pas encore ouvert. Réessayez plus tard.",
         variant: e?.status === 501 ? "default" : "destructive",
       });
@@ -45,40 +49,31 @@ export function useSubscribe(source: string) {
   return { subscribe, pending };
 }
 
-function GateCard({ title, description, source }: { title: string; description: string; source: string }) {
-  const { subscribe, pending } = useSubscribe(source);
-  return (
-    <div className="card-naturo max-w-xl mx-auto text-center py-10 px-6" data-testid={`feature-gate-${source}`}>
-      <div className="mx-auto mb-4 h-14 w-14 rounded-full bg-secondary text-primary flex items-center justify-center">
-        <Lock className="h-6 w-6" />
-      </div>
-      <h2 className="text-xl font-bold mb-2">{title}</h2>
-      <p className="text-sm text-muted-foreground mb-6">{description}</p>
-      <Button
-        onClick={subscribe}
-        disabled={pending}
-        size="lg" className="px-6"
-        data-testid="button-subscribe"
-      >
-        <Sparkles className="h-4 w-4 mr-2" />
-        {pending ? "Redirection…" : "Passer à Naturo Pro — 19 €/mois"}
-      </Button>
-      <p className="text-xs text-muted-foreground mt-4">
-        Votre socle gratuit reste actif : agenda, page de réservation, une prestation et vos fiches clients (coordonnées).
-      </p>
-    </div>
-  );
-}
-
 export function FeatureGate({ feature, description }: { feature: string; description?: string }) {
+  const [location] = useLocation();
+  const source = feature.toLowerCase().replace(/\s+/g, "-").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const { subscribe, pending } = useSubscribe(source);
+  const subNav = subNavForRoute(location);
   return (
-    <AppLayout>
-      <div className="max-w-4xl pt-8">
-        <GateCard
-          title={`${feature} — abonnement Naturo Pro`}
-          description={description || "Cette fonctionnalité est réservée à l'abonnement Naturo Pro : un seul palier, 19 €/mois, sans engagement."}
-          source={feature.toLowerCase().replace(/\s+/g, "-").normalize("NFD").replace(/[̀-ͯ]/g, "")}
-        />
+    <AppLayout locked>
+      {subNav && <SubNav {...subNav} />}
+      <div className="card-naturo mx-auto mt-4 max-w-xl px-6 py-10 text-center" data-testid={`feature-gate-${source}`}>
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-secondary text-primary">
+          <Lock className="h-6 w-6" aria-hidden="true" />
+        </div>
+        <h1 className="text-2xl">{feature}</h1>
+        <p className="mx-auto mb-6 mt-2 max-w-[52ch] text-muted-foreground">
+          {description || "Cette fonctionnalité fait partie de l'abonnement Naturo Pro : 19 €/mois, sans engagement."}
+        </p>
+        <div className="flex flex-col items-stretch justify-center gap-2 sm:flex-row sm:items-center">
+          <Button onClick={subscribe} disabled={pending} size="lg" data-testid="button-subscribe">
+            {pending ? "Redirection…" : SUBSCRIBE_LABEL}
+          </Button>
+          <Button asChild variant="outline" size="lg"><Link href="/app/agenda">Ouvrir mon agenda</Link></Button>
+        </div>
+        <p className="mx-auto mt-6 max-w-[52ch] text-sm text-muted-foreground">
+          Votre compte gratuit garde l'agenda, la page de réservation, une prestation et les coordonnées de vos clientes.
+        </p>
       </div>
     </AppLayout>
   );
@@ -91,13 +86,13 @@ export function FeatureGateInline({ title, description, source }: { title: strin
       className="rounded-lg border border-dashed border-primary/40 bg-secondary/40 px-4 py-5 text-center"
       data-testid={`feature-gate-inline-${source}`}
     >
-      <div className="flex items-center justify-center gap-2 mb-1 text-primary">
-        <Lock className="h-4 w-4" />
-        <span className="font-bold text-sm">{title}</span>
-      </div>
-      <p className="text-xs text-muted-foreground mb-3">{description}</p>
-      <Button size="sm" variant="outline" onClick={subscribe} disabled={pending} data-testid="button-subscribe-inline">
-        {pending ? "Redirection…" : "Passer à Naturo Pro — 19 €/mois"}
+      <p className="mb-1 flex items-center justify-center gap-2 text-sm font-bold text-primary">
+        <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {title}
+      </p>
+      <p className="mx-auto mb-3 max-w-[52ch] text-sm text-muted-foreground">{description}</p>
+      <Button size="sm" variant="outline" className="bg-card" onClick={subscribe} disabled={pending} data-testid="button-subscribe-inline">
+        {pending ? "Redirection…" : SUBSCRIBE_LABEL}
       </Button>
     </div>
   );

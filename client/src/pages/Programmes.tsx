@@ -475,7 +475,7 @@ function ProgramEditor({ initial, template, clients, onClose, registerRequestClo
                   className="h-10 w-8"
                   data-testid={`button-up-section-${sIdx}`}
                 >
-                  <ChevronUp className="h-4 w-4" />
+                  <ChevronUp />
                 </Button>
                 <Button
                   type="button" variant="ghost" size="icon"
@@ -485,7 +485,7 @@ function ProgramEditor({ initial, template, clients, onClose, registerRequestClo
                   className="h-10 w-8"
                   data-testid={`button-down-section-${sIdx}`}
                 >
-                  <ChevronDown className="h-4 w-4" />
+                  <ChevronDown />
                 </Button>
               </div>
               <Button
@@ -498,7 +498,7 @@ function ProgramEditor({ initial, template, clients, onClose, registerRequestClo
                 title="Supprimer la section"
                 className="h-10 w-10 shrink-0 text-destructive hover:text-destructive"
               >
-                <X className="h-4 w-4" />
+                <X />
               </Button>
             </div>
             {missingTitle && (
@@ -552,7 +552,7 @@ function ProgramEditor({ initial, template, clients, onClose, registerRequestClo
                   data-testid={`button-add-item-${sIdx}`}
                   className="text-primary hover:text-primary/80 px-2"
                 >
-                  <Plus className="h-3.5 w-3.5 mr-1" /> Ajouter un conseil
+                  <Plus className="h-3.5 w-3.5" /> Ajouter un conseil
                 </Button>
                 <Button
                   type="button"
@@ -562,7 +562,7 @@ function ProgramEditor({ initial, template, clients, onClose, registerRequestClo
                   data-testid={`button-pick-solution-${sIdx}`}
                   className="text-primary hover:text-primary/80 px-2"
                 >
-                  <Leaf className="h-3.5 w-3.5 mr-1" /> Piocher dans la base
+                  <Leaf className="h-3.5 w-3.5" /> Piocher dans la base
                 </Button>
               </div>
             </div>
@@ -577,7 +577,7 @@ function ProgramEditor({ initial, template, clients, onClose, registerRequestClo
           data-testid="button-add-section"
           className="w-full border-dashed"
         >
-          <Plus className="h-4 w-4 mr-1" /> Ajouter une section
+          <Plus /> Ajouter une section
         </Button>
       </div>
 
@@ -809,7 +809,7 @@ function ProgrammesPage() {
 
               data-testid="button-new-programme"
             >
-              <Plus className="h-4 w-4 mr-1" /> Nouveau programme
+              <Plus /> Nouveau programme
             </Button>
           }
         />
@@ -848,7 +848,7 @@ function ProgrammesPage() {
 
                 data-testid="button-new-programme-empty"
               >
-                <Plus className="h-4 w-4 mr-1" /> Créer un programme
+                <Plus /> Créer un programme
               </Button>
             }
           />
@@ -911,7 +911,7 @@ function ProgrammesPage() {
                 })}
                 {filtersActive && (
                   <Button variant="ghost" size="sm" onClick={resetFilters} data-testid="button-reset-filters">
-                    <X className="h-3.5 w-3.5 mr-1" /> Réinitialiser
+                    <X className="h-3.5 w-3.5" /> Réinitialiser
                   </Button>
                 )}
               </div>
@@ -1089,7 +1089,7 @@ function ProgrammesPage() {
                   aria-label="Revenir au choix du modèle" title="Revenir au choix du modèle"
                   data-testid="button-back-templates"
                 >
-                  <ArrowLeft className="h-4 w-4" />
+                  <ArrowLeft />
                 </Button>
               )}
               {editorTitle}

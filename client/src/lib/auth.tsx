@@ -109,8 +109,9 @@ export function needsOnboarding(user: AuthUser): boolean {
 /** Page demandée avant la connexion, rouverte juste après. En mémoire : rien ne reste dans le navigateur. */
 let requestedRoute: string | null = null;
 
-export function takeRequestedRoute(): string {
-  const route = requestedRoute ?? "/app";
+export function takeRequestedRoute(user: AuthUser): string {
+  // Le tableau de bord fait partie de l'abonnement : un compte gratuit arrive sur son agenda.
+  const route = requestedRoute ?? (user.hasFullAccess === false ? "/app/agenda" : "/app");
   requestedRoute = null;
   return route;
 }

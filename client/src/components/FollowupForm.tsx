@@ -71,7 +71,7 @@ export function FollowupForm({ clientId }: { clientId: number }) {
       </div>
       <div className="flex justify-end mt-2">
         <Button size="sm" onClick={() => addMut.mutate()} disabled={!content.trim() || addMut.isPending} data-testid="button-add-followup">
-          <Plus className="h-4 w-4 mr-1" /> Ajouter
+          <Plus /> Ajouter
         </Button>
       </div>
     </div>

@@ -57,7 +57,7 @@ export default function PortalLogin() {
                 <p className="text-xs text-muted-foreground mt-1">Celle que vous avez donnée à votre praticienne.</p>
               </div>
               <Button type="submit" disabled={loading || !email.trim()} size="lg" className="w-full" data-testid="button-portal-request">
-                <Mail className="h-4 w-4 mr-1" /> {loading ? "Envoi…" : "Recevoir mon lien de connexion"}
+                <Mail /> {loading ? "Envoi…" : "Recevoir mon lien de connexion"}
               </Button>
             </form>
           )}

@@ -225,7 +225,7 @@ function InvoicesPage() {
                 </Link>
               )}
               <Button asChild data-testid="button-new-invoice"><Link href="/app/invoices/new">
-                  <Plus className="h-4 w-4 mr-1" /> Nouvelle facture
+                  <Plus /> Nouvelle facture
                 </Link></Button>
             </div>
           }
@@ -327,7 +327,7 @@ function InvoicesPage() {
             action={
               invoices.length === 0 ? (
                 <Button asChild><Link href="/app/invoices/new">
-                    <Plus className="h-4 w-4 mr-1" /> Nouvelle facture
+                    <Plus /> Nouvelle facture
                   </Link></Button>
               ) : undefined
             }

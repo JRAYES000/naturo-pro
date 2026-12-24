@@ -44,7 +44,7 @@ export function ReferralCard() {
       <div className="flex gap-2">
         <Input readOnly value={data.link} onFocus={(e) => e.currentTarget.select()} className="font-mono text-sm" aria-label="Votre lien de parrainage" data-testid="input-referral-link" />
         <Button variant="outline" onClick={copy} className="shrink-0" data-testid="button-copy-referral">
-          {copied ? <Check className="h-4 w-4 mr-1" /> : <Copy className="h-4 w-4 mr-1" />} {copied ? "Copié" : "Copier"}
+          {copied ? <Check /> : <Copy />} {copied ? "Copié" : "Copier"}
         </Button>
       </div>
       {data.referrals.length > 0 ? (

@@ -90,10 +90,10 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
         {p.lastError && <p className="text-xs text-destructive">Dernière erreur : {p.lastError}</p>}
         <div className="flex flex-wrap gap-2">
           <Button asChild variant="outline" size="sm" data-testid="link-received-invoices"><Link href="/app/invoices/received">
-              <Inbox className="h-4 w-4 mr-1" /> Factures reçues
+              <Inbox /> Factures reçues
             </Link></Button>
           <Button variant="outline" size="sm" onClick={() => syncMut.mutate()} disabled={syncMut.isPending} data-testid="button-einvoicing-sync">
-            <RefreshCw className="h-4 w-4 mr-1" /> Synchroniser
+            <RefreshCw /> Synchroniser
           </Button>
           <Button
             variant="ghost"
@@ -111,7 +111,7 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
             }}
             data-testid="button-einvoicing-disconnect"
           >
-            <Unlink className="h-4 w-4 mr-1" /> Déconnecter
+            <Unlink /> Déconnecter
           </Button>
         </div>
       </div>
@@ -132,7 +132,7 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
             inscription à l'annuaire se font chez eux, puis Naturo Pro transmet vos factures et affiche celles que vous recevez.
           </p>
           <Button asChild size="sm"><a href="/api/einvoicing/superpdp/connect" data-testid="button-einvoicing-connect">
-              <Link2 className="h-4 w-4 mr-1" /> Connecter mon compte Super PDP
+              <Link2 /> Connecter mon compte Super PDP
             </a></Button>
         </>
       ) : (

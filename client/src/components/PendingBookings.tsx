@@ -69,10 +69,10 @@ export function PendingBookings() {
             </div>
             <div className="flex gap-2">
               <Button size="sm" onClick={() => acceptMut.mutate(a.id)} disabled={acceptMut.isPending} data-testid={`button-accept-${a.id}`}>
-                <Check className="h-4 w-4 mr-1" /> Accepter
+                <Check /> Accepter
               </Button>
               <Button size="sm" variant="outline" onClick={() => setRefusing(a)} data-testid={`button-refuse-${a.id}`}>
-                <X className="h-4 w-4 mr-1" /> Refuser
+                <X /> Refuser
               </Button>
             </div>
           </li>

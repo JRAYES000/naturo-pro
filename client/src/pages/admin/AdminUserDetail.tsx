@@ -317,7 +317,7 @@ export default function AdminUserDetail() {
               size="lg"
               data-testid="button-impersonate"
             >
-              <ExternalLink className="h-4 w-4 mr-2" />
+              <ExternalLink />
               Se connecter en tant que cet utilisateur
             </Button>
           </div>

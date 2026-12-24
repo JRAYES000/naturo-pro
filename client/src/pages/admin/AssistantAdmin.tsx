@@ -279,7 +279,7 @@ export default function AssistantAdmin() {
                         className="text-muted-foreground hover:text-destructive"
                         data-testid={`button-delete-doc-${d.id}`}
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 />
                       </Button>
                     </li>
                   ))}

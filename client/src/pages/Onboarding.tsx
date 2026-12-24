@@ -336,7 +336,7 @@ export default function Onboarding() {
               size="lg"
               data-testid="button-prev"
             >
-              <ChevronLeft className="h-4 w-4 mr-1" />
+              <ChevronLeft />
               Précédent
             </Button>
             {step < totalSteps ? (
@@ -348,7 +348,7 @@ export default function Onboarding() {
                 data-testid="button-next"
               >
                 Suivant
-                <ChevronRight className="h-4 w-4 ml-1" />
+                <ChevronRight />
               </Button>
             ) : (
               <Button

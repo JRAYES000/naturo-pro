@@ -82,7 +82,7 @@ export default function PortalHome() {
             </div>
           </div>
           <Button variant="ghost" size="sm" onClick={() => logout.mutate()} data-testid="button-portal-logout">
-            <LogOut className="h-4 w-4 mr-1" /> Se déconnecter
+            <LogOut /> Se déconnecter
           </Button>
         </header>
 

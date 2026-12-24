@@ -10,7 +10,7 @@ Neutres teintés vers le vert, jamais de #000 / #fff purs.
 - Vert primaire (marque) : `#186749` — texte de marque, boutons, liens
 - Vert profond : `#1b4332` (titres) ; very-dark `#013F27` (sections immersives, dégradé CTA)
 - Accent menthe : `#17EC9B` — réservé aux détails (≤ 10 % de surface) : coches, filets, focus, petits signaux
-- Texte : gris-vert foncé `#33373d` ; secondaire vert-gris `#5a7a6a`
+- Texte : gris-vert foncé `#33373d` ; secondaire vert-gris `#526f5d` (au moins 4,5:1 sur crème, carte et fond atténué ; ne jamais l'éclaircir avec une opacité)
 - Bordures : vert pâle (hsl 138 56% 85%)
 
 Stratégie : Restrained sur le crème (neutres teintés + accent menthe rare), avec une section Committed en vert profond pour le contraste (CTA finale).
@@ -33,3 +33,25 @@ Stratégie : Restrained sur le crème (neutres teintés + accent menthe rare), a
 - Compositions éditoriales : colonnes label / contenu, filets de séparation, alignements à gauche dans les blocs structurés (le hero peut rester centré et affirmé).
 - Largeur de contenu max-w-6xl ; texte long ≤ 65–70ch.
 - Motion minimale et utilitaire (hover, accordéon). prefers-reduced-motion respecté. Pas de chorégraphie au scroll.
+
+## Application (espace privé et pages publiques)
+Tout vient de `tailwind.config.ts`, `client/src/index.css` et `components/ui/` : corriger là, pas dans la page.
+- **Gabarit** : `AppLayout` pose la largeur (max-w-6xl, `wide` pour l'agenda et la discussion). Aucune page n'ajoute son propre `max-w-*` d'enveloppe, sinon titre et onglets se déplacent d'une page à l'autre. À l'intérieur : texte ≤ 75ch, formulaire ≤ max-w-3xl, deux colonnes à partir de `lg` plutôt qu'une colonne étroite et du vide.
+- **En-tête** : `PageHeader` (un seul h1 par page, actions qui se replient). Titres de carte en `h2` `text-lg`.
+- **Boutons** : un seul bouton plein par zone ; le reste en `outline` ou `ghost`. Suppression en `ghost` rouge ou dans un menu « Plus d'actions », toujours confirmée par `useConfirm`. Ni taille, ni gras, ni rayon ajoutés à la main ; `size="lg"` pour l'action principale d'une page publique. Les icônes d'un `Button` ne portent ni marge ni taille.
+- **Sous le doigt** : 44 px au moins, variante Tailwind `tactile:` (écran tactile seulement).
+- **Champs** : `Field` relie libellé, aide et erreur. Une erreur nomme le champ et la façon de corriger.
+- **Quatre états par écran** : chargement (`Loading`), panne (`LoadError`, testée avant l'état vide), vide (`EmptyState` avec une action), contenu.
+- **Saisie en cours** : `useUnsavedGuard(dirty)` ; page longue : `SaveBar`.
+- **Statuts** : `StatusBadge` et `lib/status.ts`, seule source des libellés et des couleurs.
+- **Pages publiques à message unique** (lien expiré, introuvable, merci) : `PublicMessage`, toujours avec une issue.
+- **Ce qui flotte** : `surface-overlay` (ombre seule, sans filet).
+- **Dates, durées, prix, lieu** : `shared/format.ts` et `shared/appointment-place.ts`, à l'écran, dans les e-mails et sur les pages du serveur.
+
+## Vocabulaire
+- **cliente(s)** pour les personnes suivies ; « client » seulement dans les mentions comptables et légales.
+- **praticienne** dans l'application ; côté cliente, le nom de la praticienne ou « votre naturopathe ». Jamais « certifiée » d'office.
+- **rendez-vous** en toutes lettres pour la cliente ; « RDV » toléré dans l'espace privé quand la place manque.
+- **Mon espace cliente**, **Paramètres**, **Google Agenda**, **Modèles d'e-mails**, **e-mail** (jamais « email », « mail » ni « Réglages »).
+- **compte gratuit** (jamais « socle gratuit »), **essai gratuit**.
+- Vouvoiement partout.

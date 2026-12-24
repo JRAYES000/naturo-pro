@@ -165,7 +165,7 @@ function EInvoiceCard({ invoice, platformConnected, canTransmit }: {
       {failed && <p className="text-xs text-destructive">{failed}</p>}
       {canSend && platformConnected && (
         <Button onClick={() => transmitMut.mutate()} disabled={transmitMut.isPending} className="w-full" data-testid="button-einvoice-transmit">
-          <Send className="h-4 w-4 mr-1" /> {transmitMut.isPending ? "Transmission…" : "Transmettre via Super PDP"}
+          <Send /> {transmitMut.isPending ? "Transmission…" : "Transmettre via Super PDP"}
         </Button>
       )}
     </div>
@@ -560,7 +560,7 @@ function InvoiceEditor() {
               )}
               {isDraft && !isDevis && (
                 <Button onClick={() => issue(false)} disabled={busy} data-testid="button-issue">
-                  <Stamp className="h-4 w-4 mr-1" /> Émettre
+                  <Stamp /> Émettre
                 </Button>
               )}
               <a
@@ -592,7 +592,7 @@ function InvoiceEditor() {
                   title={isDevis ? "Lien où la cliente accepte le devis en ligne" : "Lien où la cliente consulte la facture et la règle en ligne"}
                   data-testid="button-share-link"
                 >
-                  <Link2 className="h-4 w-4 mr-1" /> Copier le lien
+                  <Link2 /> Copier le lien
                 </Button>
               )}
               <Button
@@ -602,7 +602,7 @@ function InvoiceEditor() {
 
                 data-testid="button-send-email"
               >
-                <Mail className="h-4 w-4 mr-1" /> Envoyer
+                <Mail /> Envoyer
               </Button>
             </>
           ) : undefined}
@@ -876,7 +876,7 @@ function InvoiceEditor() {
                   disabled={isLocked}
                   data-testid="button-add-item"
                 >
-                  <Plus className="h-4 w-4 mr-1" /> Ajouter une ligne
+                  <Plus /> Ajouter une ligne
                 </Button>
               </div>
 
@@ -964,7 +964,7 @@ function InvoiceEditor() {
                       et devient un Factur-X non modifiable.
                     </p>
                     <Button onClick={() => issue(false)} disabled={busy} className="w-full" data-testid="button-issue-side">
-                      <Stamp className="h-4 w-4 mr-1" /> Émettre
+                      <Stamp /> Émettre
                     </Button>
                     {!isAvoir && (
                       <Button variant="outline" onClick={() => issue(true)} disabled={busy} className="w-full" data-testid="button-issue-paid">
@@ -1033,7 +1033,7 @@ function InvoiceEditor() {
 
             <div className="space-y-2">
               <Button onClick={saveAll} className="w-full" disabled={busy} data-testid="button-save">
-                <Save className="h-4 w-4 mr-1" /> {isNew ? (docType === "devis" ? "Créer le devis" : "Créer le brouillon") : "Enregistrer"}
+                <Save /> {isNew ? (docType === "devis" ? "Créer le devis" : "Créer le brouillon") : "Enregistrer"}
               </Button>
               {!isNew && invoice?.status === "draft" && (
                 <Button
@@ -1051,7 +1051,7 @@ function InvoiceEditor() {
                   className="w-full text-destructive border-destructive/30 hover:bg-destructive/10"
                   data-testid="button-delete"
                 >
-                  <Trash2 className="h-4 w-4 mr-1" /> Supprimer
+                  <Trash2 /> Supprimer
                 </Button>
               )}
             </div>
@@ -1070,7 +1070,7 @@ function InvoiceEditor() {
             className="min-h-[44px]"
             data-testid="button-save-sticky"
           >
-            <Save className="h-4 w-4 mr-1" /> {isNew ? "Créer" : "Enregistrer"}
+            <Save /> {isNew ? "Créer" : "Enregistrer"}
           </Button>
         </div>
       </div>

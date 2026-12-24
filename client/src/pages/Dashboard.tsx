@@ -147,17 +147,17 @@ function QuickActions({ slug }: { slug?: string }) {
   return (
     <div className="flex flex-wrap gap-2 mb-6" data-testid="row-quick-actions">
       <Button asChild data-testid="button-quick-new-appointment">
-        <Link href="/app/agenda?new=1"><Plus className="h-4 w-4 mr-1" />Nouveau rendez-vous</Link>
+        <Link href="/app/agenda?new=1"><Plus />Nouveau rendez-vous</Link>
       </Button>
       <Button asChild variant="outline" data-testid="button-quick-new-client">
-        <Link href="/app/clients"><UserPlus className="h-4 w-4 mr-1" />Nouveau client</Link>
+        <Link href="/app/clients"><UserPlus />Nouveau client</Link>
       </Button>
       <Button asChild variant="outline" data-testid="button-quick-new-invoice">
-        <Link href="/app/invoices/new"><FileText className="h-4 w-4 mr-1" />Nouvelle facture</Link>
+        <Link href="/app/invoices/new"><FileText />Nouvelle facture</Link>
       </Button>
       {slug && (
         <Button variant="outline" onClick={copyBookingLink} data-testid="button-copy-booking-link">
-          <Link2 className="h-4 w-4 mr-1" />Copier mon lien de réservation
+          <Link2 />Copier mon lien de réservation
         </Button>
       )}
     </div>
@@ -242,7 +242,7 @@ function ApptPlace({ appt }: { appt: Appointment }) {
   if (appt.googleMeetLink) {
     return (
       <Button asChild size="sm" variant="outline" className="shrink-0" data-testid={`button-join-${appt.id}`}>
-        <a href={appt.googleMeetLink} target="_blank" rel="noreferrer"><Video className="h-4 w-4 mr-1" />Visio</a>
+        <a href={appt.googleMeetLink} target="_blank" rel="noreferrer"><Video />Visio</a>
       </Button>
     );
   }
@@ -307,7 +307,7 @@ function TodoCard({ toClose, overdue, drafts, loading, className = "" }: {
                       title="Marquer la consultation comme terminée"
                       data-testid={`button-close-appt-${a.id}`}
                     >
-                      <Check className="h-4 w-4 mr-1" />Terminé
+                      <Check />Terminé
                     </Button>
                   </li>
                 ))}
@@ -510,7 +510,7 @@ function FinancesSection() {
           className="ml-auto"
           data-testid="button-export-csv"
         >
-          <Download className="h-4 w-4 mr-1" />
+          <Download />
           {downloading ? "Téléchargement…" : "Exporter les recettes (CSV)"}
         </Button>
       </div>

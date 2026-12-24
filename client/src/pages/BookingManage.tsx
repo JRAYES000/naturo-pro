@@ -187,7 +187,7 @@ function ManageSlotPicker({
           disabled={weekOffset === 0}
 
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft />
         </Button>
         <span className="text-sm text-muted-foreground font-medium">
           {from.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}
@@ -200,7 +200,7 @@ function ManageSlotPicker({
           onClick={() => { setWeekOffset(w => w + 1); setSelectedDay(null); }}
 
         >
-          <ChevronRight className="h-4 w-4" />
+          <ChevronRight />
         </Button>
       </div>
 
@@ -423,7 +423,7 @@ export default function BookingManage() {
                 size="lg" className="mt-2"
                 onClick={() => navigate(`/p/${appt.practitionerSlug}`)}
               >
-                <ArrowLeft className="h-4 w-4 mr-2" />
+                <ArrowLeft />
                 Retour à la page du cabinet
               </Button>
             )}
@@ -486,7 +486,7 @@ export default function BookingManage() {
               onClick={() => { setStep("main"); setSelectedSlotMs(null); setShowRescheduleConfirm(false); }}
 
             >
-              <ArrowLeft className="h-4 w-4 mr-1" />
+              <ArrowLeft />
               Retour
             </Button>
             <span className="font-bold text-foreground">Reporter le RDV</span>
@@ -559,7 +559,7 @@ export default function BookingManage() {
                 size="lg" className="bg-primary hover:bg-primary/90 text-primary-foreground"
               >
                 {rescheduleMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                  <Loader2 className="animate-spin" />
                 ) : null}
                 Confirmer le report
               </Button>
@@ -583,7 +583,7 @@ export default function BookingManage() {
               onClick={() => navigate(`/p/${appt.practitionerSlug}`)}
               className="text-muted-foreground"
             >
-              <ArrowLeft className="h-4 w-4 mr-1" />
+              <ArrowLeft />
               Retour
             </Button>
           )}
@@ -652,7 +652,7 @@ export default function BookingManage() {
                 size="lg" className="flex-1 border-primary text-primary hover:bg-primary hover:text-primary-foreground"
                 onClick={() => setStep("reschedule")}
               >
-                <Clock className="h-4 w-4 mr-2" />
+                <Clock />
                 Reporter à une autre date
               </Button>
             )}
@@ -663,7 +663,7 @@ export default function BookingManage() {
                 size="lg" className="flex-1 border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground"
                 onClick={() => setShowCancelDialog(true)}
               >
-                <XCircle className="h-4 w-4 mr-2" />
+                <XCircle />
                 Annuler le RDV
               </Button>
             )}
@@ -716,7 +716,7 @@ export default function BookingManage() {
               size="lg"
             >
               {cancelMutation.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                <Loader2 className="animate-spin" />
               ) : null}
               Confirmer l'annulation
             </Button>

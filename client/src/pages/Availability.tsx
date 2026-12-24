@@ -183,7 +183,7 @@ export default function Availability() {
 
                 data-testid="button-preset-standard"
               >
-                <CalendarCheck className="h-4 w-4 mr-1" /> Appliquer « Lun-Ven 9h-18h »
+                <CalendarCheck /> Appliquer « Lun-Ven 9h-18h »
               </Button>
               <Button onClick={() => saveMut.mutate()} disabled={saveDisabled} data-testid="button-save-availability">
                 {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
@@ -546,7 +546,7 @@ function BlockedDatesSection() {
 
           data-testid="button-add-blocked"
         >
-          <Plus className="h-4 w-4 mr-1" /> Bloquer
+          <Plus /> Bloquer
         </Button>
       </div>
 
@@ -571,7 +571,7 @@ function BlockedDatesSection() {
                 aria-label="Retirer l'indisponibilité"
                 data-testid={`button-delete-blocked-${b.id}`}
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash2 />
               </Button>
             </li>
           ))}

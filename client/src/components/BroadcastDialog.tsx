@@ -119,10 +119,10 @@ export function BroadcastDialog({ open, onClose }: { open: boolean; onClose: () 
           </div>
           <div className="flex flex-wrap gap-2 justify-end">
             <Button variant="outline" onClick={() => testMut.mutate()} disabled={!pret || testMut.isPending || !info?.emailReady} data-testid="button-broadcast-test">
-              {testMut.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <FlaskConical className="h-4 w-4 mr-1" />} M'envoyer un essai
+              {testMut.isPending ? <Loader2 className="animate-spin" /> : <FlaskConical />} M'envoyer un essai
             </Button>
             <Button onClick={envoyer} disabled={!pret || sendMut.isPending || quotaAtteint || !info?.recipients || !info?.emailReady} data-testid="button-broadcast-send">
-              {sendMut.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Send className="h-4 w-4 mr-1" />}
+              {sendMut.isPending ? <Loader2 className="animate-spin" /> : <Send />}
               {info ? `Envoyer à ${info.recipients} cliente${info.recipients > 1 ? "s" : ""}` : "Envoyer"}
             </Button>
           </div>

@@ -216,7 +216,7 @@ function Solutions() {
 
               data-testid="button-new-solution"
             >
-              <Plus className="h-4 w-4 mr-1" /> Ajouter une solution
+              <Plus /> Ajouter une solution
             </Button>
           }
         />
@@ -404,10 +404,10 @@ function Solutions() {
                           {s.userId !== null ? (
                             <>
                               <Button variant="outline" size="sm" className="text-destructive" onClick={() => remove(s)} data-testid={`button-delete-solution-${s.id}`}>
-                                <Trash2 className="h-4 w-4 mr-1" /> Supprimer
+                                <Trash2 /> Supprimer
                               </Button>
                               <Button size="sm" onClick={() => setEditing({ id: s.id, title: "Modifier la solution", init: draftOf(s) })} data-testid={`button-edit-solution-${s.id}`}>
-                                <Pencil className="h-4 w-4 mr-1" /> Modifier
+                                <Pencil /> Modifier
                               </Button>
                             </>
                           ) : (
@@ -417,7 +417,7 @@ function Solutions() {
                               onClick={() => setEditing({ id: null, title: "Dupliquer la fiche", init: { ...draftOf(s), name: `${s.name} (ma version)` } })}
                               data-testid={`button-duplicate-solution-${s.id}`}
                             >
-                              <Copy className="h-4 w-4 mr-1" /> Dupliquer pour l'adapter
+                              <Copy /> Dupliquer pour l'adapter
                             </Button>
                           )}
                         </div>
@@ -513,7 +513,7 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
               disabled={d.name.trim().length < 2 || aiMut.isPending}
               data-testid="button-ai-draft-solution"
             >
-              {aiMut.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Sparkles className="h-4 w-4 mr-1" />}
+              {aiMut.isPending ? <Loader2 className="animate-spin" /> : <Sparkles />}
               {aiMut.isPending ? "Proposition en cours…" : "Pré-remplir avec l'IA"}
             </Button>
             <span className="text-xs text-muted-foreground">À partir du nom et de la catégorie.</span>

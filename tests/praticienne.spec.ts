@@ -54,7 +54,7 @@ test.describe("Navigation authentifiée", () => {
    */
   test("passer d'une page à l'autre n'affiche pas d'écran de chargement bloquant", async ({ page }) => {
     for (const [lien, attendu] of [
-      ["/#/app/clients", /Clients/i],
+      ["/#/app/clients", /Client/i],
       ["/#/app/agenda", /Agenda|Rendez-vous/i],
       ["/#/app/invoices", /Factures/i],
       ["/#/app/settings", /Réglages|Paramètres/i],

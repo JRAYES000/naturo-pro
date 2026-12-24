@@ -281,7 +281,7 @@ function ScoringEditor({ scoring, onChange }: { scoring: Scoring | null; onChang
             ))}
             {scoring.bands.length < 6 && (
               <Button type="button" size="sm" variant="outline" onClick={() => onChange({ ...scoring, bands: [...scoring.bands, { upTo: 100, label: "" }] })}>
-                <Plus className="h-4 w-4 mr-1" /> Ajouter un palier
+                <Plus /> Ajouter un palier
               </Button>
             )}
           </div>
@@ -404,7 +404,7 @@ function AnamnesePage() {
 
               data-testid="button-new-template"
             >
-              <Plus className="h-4 w-4 mr-1" /> Nouveau modèle
+              <Plus /> Nouveau modèle
             </Button>
           }
         />
@@ -778,7 +778,7 @@ function TemplateDialog({ open, editing, onClose }: {
 
                 data-testid="button-add-question"
               >
-                <Plus className="h-4 w-4 mr-1" /> Ajouter une question
+                <Plus /> Ajouter une question
               </Button>
             </div>
 
@@ -916,7 +916,7 @@ function QuestionEditor({ question, index, total, scored, onChange, onRemove, on
                   data-testid={`input-option-${index}`}
                 />
                 <Button type="button" size="sm" variant="outline" onClick={addOption} aria-label="Ajouter l'option">
-                  <Plus className="h-4 w-4" />
+                  <Plus />
                 </Button>
               </div>
             </div>
@@ -1074,7 +1074,7 @@ function ShareDialog({ open, templateId, clients, onClose }: {
                   size="lg" className="w-full"
                   data-testid="button-send-anamnese-email"
                 >
-                  <Send className="h-4 w-4 mr-2" />
+                  <Send />
                   {sendMut.isPending ? "Envoi…" : `Envoyer par email à ${selectedClient.firstName} (${selectedClient.email})`}
                 </Button>
               )}

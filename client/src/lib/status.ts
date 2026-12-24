@@ -49,11 +49,34 @@ export const PROGRAM_STATUS: Record<string, StatusMeta> = {
   sent: { label: "Envoyé", className: EMERALD },
 };
 
+/** Rappel de la veille, tel que le tableau des rappels le montre. */
+export const REMINDER_STATUS: Record<string, StatusMeta> = {
+  sent: { label: "Envoyé", className: EMERALD },
+  pending: { label: "À envoyer", className: AMBER },
+  disabled: { label: "Sans e-mail", className: NEUTRAL },
+  past: { label: "Passé", className: NEUTRAL },
+};
+
+/** Questionnaire envoyé à une cliente. */
+export const QUESTIONNAIRE_STATUS: Record<string, StatusMeta> = {
+  pending: { label: "En attente", className: AMBER },
+  received: { label: "Reçu", className: EMERALD },
+};
+
+/** Élément que la praticienne active ou met de côté (modèle, prestation, forfait). */
+export const AVAILABILITY_STATUS: Record<string, StatusMeta> = {
+  active: { label: "Actif", className: EMERALD },
+  inactive: { label: "Inactif", className: NEUTRAL },
+};
+
 export const STATUS_DOMAINS = {
   invoice: INVOICE_STATUS,
   quote: QUOTE_STATUS,
   appointment: APPOINTMENT_STATUS,
   program: PROGRAM_STATUS,
+  reminder: REMINDER_STATUS,
+  questionnaire: QUESTIONNAIRE_STATUS,
+  availability: AVAILABILITY_STATUS,
 } as const;
 
 export type StatusDomain = keyof typeof STATUS_DOMAINS;

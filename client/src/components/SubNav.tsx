@@ -111,8 +111,15 @@ export const PAGE_PUBLIQUE_TABS: SubNavTab[] = [
 export const PARAMETRES_TABS: SubNavTab[] = [
   { href: "/app/settings", label: "Paramètres", icon: Settings, id: "parametres" },
   { href: "/app/reminders", label: "Rappels", icon: Bell, id: "rappels" },
-  { href: "/app/email-templates", label: "Templates email", icon: MailOpen, id: "templates-email" },
+  { href: "/app/email-templates", label: "Modèles d'e-mails", icon: MailOpen, id: "templates-email" },
 ];
+
+/** Sous-navigation de la page ouverte, s'il y en a une. */
+export function subNavForRoute(location: string): { group: DomainTone; tabs: SubNavTab[] } | null {
+  const tabs = [SUIVI_TABS, RESSOURCES_TABS, PAGE_PUBLIQUE_TABS, PARAMETRES_TABS]
+    .find((group) => group.some((t) => location.startsWith(t.href)));
+  return tabs ? { group: toneForRoute(location), tabs } : null;
+}
 
 export function SubNav({ group, tabs }: { group: string; tabs: SubNavTab[] }) {
   const [location] = useLocation();

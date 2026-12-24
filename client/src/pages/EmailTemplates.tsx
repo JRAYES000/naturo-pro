@@ -333,7 +333,7 @@ function EmailTemplates() {
                       onClick={() => setAdvanced((p) => ({ ...p, [activeKind]: !p[activeKind] }))}
                       data-testid="button-toggle-advanced"
                     >
-                      {isAdvanced ? <Type className="h-3.5 w-3.5 mr-1.5" /> : <Code2 className="h-3.5 w-3.5 mr-1.5" />}
+                      {isAdvanced ? <Type className="h-3.5 w-3.5" /> : <Code2 className="h-3.5 w-3.5" />}
                       {isAdvanced ? "Éditeur simple" : "Avancé (HTML)"}
                     </Button>
                   </div>
@@ -446,9 +446,9 @@ function EmailTemplates() {
                       className="text-muted-foreground hover:text-foreground"
                     >
                       {resetMutation.isPending ? (
-                        <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
+                        <Loader2 className="animate-spin" />
                       ) : (
-                        <RotateCcw className="h-4 w-4 mr-1.5" />
+                        <RotateCcw />
                       )}
                       Réinitialiser au modèle par défaut
                     </Button>
@@ -472,7 +472,7 @@ function EmailTemplates() {
                       data-testid="button-save"
                       className="bg-primary hover:bg-primary/90 text-primary-foreground"
                     >
-                      {saveMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : null}
+                      {saveMutation.isPending ? <Loader2 className="animate-spin" /> : null}
                       Enregistrer
                     </Button>
                   </div>
@@ -527,7 +527,7 @@ function EmailTemplates() {
                       disabled={previewLoading}
                       data-testid="button-preview"
                     >
-                      {previewLoading ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : <Eye className="h-4 w-4 mr-1.5" />}
+                      {previewLoading ? <Loader2 className="animate-spin" /> : <Eye />}
                       Actualiser l'aperçu
                     </Button>
                   </div>

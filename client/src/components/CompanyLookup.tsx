@@ -73,7 +73,7 @@ export function CompanyLookup({
         }}
         data-testid={testid}
       >
-        <Search className="h-4 w-4 mr-1" /> {label}
+        <Search /> {label}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-lg">
@@ -98,7 +98,7 @@ export function CompanyLookup({
               data-testid="input-company-lookup"
             />
             <Button type="submit" disabled={pending} data-testid="button-company-lookup-search">
-              {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+              {pending ? <Loader2 className="animate-spin" /> : <Search />}
             </Button>
           </form>
           {error && <p className="text-sm text-destructive">{error}</p>}

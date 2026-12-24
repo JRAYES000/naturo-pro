@@ -388,7 +388,7 @@ export default function Settings() {
                 Connectez votre compte Google pour que chaque RDV créé soit automatiquement ajouté à votre agenda Google Calendar (et synchronisé en cas de modification ou d'annulation).
               </p>
               <Button onClick={handleConnectGoogle} data-testid="button-connect-google">
-                <CalendarIcon className="h-4 w-4 mr-1" /> Connecter Google Calendar
+                <CalendarIcon /> Connecter Google Calendar
               </Button>
             </>
           )}
@@ -421,7 +421,7 @@ export default function Settings() {
 
                   data-testid="button-disconnect-google"
                 >
-                  <LogOut className="h-4 w-4 mr-1" /> Déconnecter
+                  <LogOut /> Déconnecter
                 </Button>
                 <Button
                   variant="outline"
@@ -813,7 +813,7 @@ export default function Settings() {
         </div>
 
         <Button onClick={() => saveMut.mutate()} disabled={saveMut.isPending} data-testid="button-save-settings">
-          <Save className="h-4 w-4 mr-1" /> {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
+          <Save /> {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
         </Button>
 
         {/* Lot 5 — Confidentialité (RGPD) */}
@@ -909,7 +909,7 @@ function PrivacySection({ isProtected }: { isProtected: boolean }) {
 
           data-testid="button-export-data"
         >
-          <Download className="h-4 w-4 mr-1" />
+          <Download />
           {exporting ? "Préparation…" : "Télécharger mes données"}
         </Button>
       </div>
@@ -930,7 +930,7 @@ function PrivacySection({ isProtected }: { isProtected: boolean }) {
           <Dialog open={deleteOpen} onOpenChange={(open) => { setDeleteOpen(open); if (!open) { setPwd(""); setConfirmed(false); } }}>
             <DialogTrigger asChild>
               <Button variant="destructive" data-testid="button-delete-account">
-                <Trash2 className="h-4 w-4 mr-1" />
+                <Trash2 />
                 Supprimer définitivement mon compte
               </Button>
             </DialogTrigger>
@@ -980,7 +980,7 @@ function PrivacySection({ isProtected }: { isProtected: boolean }) {
 
                   data-testid="button-confirm-delete"
                 >
-                  <Trash2 className="h-4 w-4 mr-1" />
+                  <Trash2 />
                   {deleting ? "Suppression…" : "Supprimer définitivement"}
                 </Button>
               </DialogFooter>

@@ -290,7 +290,7 @@ export default function BookingFlow() {
             </p>
             <div className="flex flex-col gap-3">
               <Button asChild variant="outline" size="lg" className="w-full min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-error"><Link href="/">
-                  <ArrowLeft className="h-4 w-4 mr-1" /> Retour à l'accueil
+                  <ArrowLeft /> Retour à l'accueil
                 </Link></Button>
             </div>
           </div>
@@ -318,7 +318,7 @@ export default function BookingFlow() {
               Réessayer
             </Button>
             <Button asChild variant="outline" size="lg" className="w-full min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-error"><Link href={onSub ? "/" : `/p/${slug}`}>
-                <ArrowLeft className="h-4 w-4 mr-1" /> Retour
+                <ArrowLeft /> Retour
               </Link></Button>
           </div>
         </div>
@@ -373,7 +373,7 @@ export default function BookingFlow() {
                   {data.naturo.name} n'a pas encore configuré ses prestations.
                 </p>
                 <Button asChild variant="outline" className="min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-no-services"><Link href={backHref}>
-                    <ArrowLeft className="h-4 w-4 mr-1" /> Retour à la page
+                    <ArrowLeft /> Retour à la page
                   </Link></Button>
               </div>
             ) : (
@@ -461,7 +461,7 @@ export default function BookingFlow() {
                   className="min-h-[44px] active:motion-safe:scale-[0.98]"
                   data-testid="button-back-no-slots"
                 >
-                  <ArrowLeft className="h-4 w-4 mr-1" /> Changer de prestation
+                  <ArrowLeft /> Changer de prestation
                 </Button>
               </div>
             )}
@@ -560,7 +560,7 @@ export default function BookingFlow() {
                   className="min-h-[44px] active:motion-safe:scale-[0.98]"
                   data-testid="button-back-no-time-slots"
                 >
-                  <ArrowLeft className="h-4 w-4 mr-1" /> Choisir une autre date
+                  <ArrowLeft /> Choisir une autre date
                 </Button>
               </div>
             ) : (
@@ -707,9 +707,9 @@ export default function BookingFlow() {
                 data-testid="button-confirm-booking"
               >
                 {bookMut.isPending ? (
-                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Réservation en cours…</>
+                  <><Loader2 className="animate-spin" /> Réservation en cours…</>
                 ) : (
-                  <>Confirmer le rendez-vous <ArrowRight className="h-4 w-4 ml-1" /></>
+                  <>Confirmer le rendez-vous <ArrowRight /></>
                 )}
               </Button>
               <p className="text-xs text-center text-muted-foreground">

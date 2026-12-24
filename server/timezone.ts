@@ -17,7 +17,9 @@
  * passer en argument — tous les helpers ci-dessous acceptent déjà un `tz`.
  */
 
-export const APP_TZ = "Europe/Paris";
+import { CABINET_TZ } from "@shared/format";
+
+export const APP_TZ = CABINET_TZ;
 
 // Intl.DateTimeFormat est coûteux à construire : un formateur par fuseau, réutilisé.
 const formatters = new Map<string, Intl.DateTimeFormat>();

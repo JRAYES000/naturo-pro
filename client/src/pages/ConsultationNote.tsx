@@ -142,7 +142,7 @@ function ConsultationNotePage() {
                 onClick={() => window.open(`/api/notes/${existing.id}/compte-rendu.pdf`, "_blank")}
                 data-testid="button-compte-rendu-pdf"
               >
-                <Download className="h-4 w-4 mr-2" /> Compte-rendu PDF
+                <Download /> Compte-rendu PDF
               </Button>
               <Button
                 onClick={onSendCompteRendu}
@@ -150,8 +150,8 @@ function ConsultationNotePage() {
                 data-testid="button-envoyer-compte-rendu"
               >
                 {sendCompteRendu.isPending
-                  ? <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  : <Send className="h-4 w-4 mr-2" />}
+                  ? <Loader2 className="animate-spin" />
+                  : <Send />}
                 Envoyer au client
               </Button>
               <p className="text-xs text-muted-foreground w-full">

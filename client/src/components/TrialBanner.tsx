@@ -1,13 +1,34 @@
-import { useState } from "react";
-import { Link } from "wouter";
-import { Sparkles, AlertTriangle, Mail } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
+import { AlertTriangle, Mail, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { useSubscribe } from "@/components/FeatureGate";
+import { SUBSCRIBE_LABEL, useSubscribe } from "@/components/FeatureGate";
 
-export function TrialBanner() {
+const TONES = {
+  warning: "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100",
+  info: "border-primary/25 bg-accent/10 text-heading",
+};
+
+/** Message d'un bandeau, bouton à droite ; sur téléphone le bouton passe dessous, sur toute la largeur. */
+function Banner({ icon: Icon, tone, action, children, testid }: {
+  icon: LucideIcon; tone: keyof typeof TONES; action?: ReactNode; children: ReactNode; testid: string;
+}) {
+  return (
+    <div className={`mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border px-4 py-3 ${TONES[tone]}`} data-testid={testid}>
+      <p className="flex min-w-0 flex-[1_1_16rem] items-start gap-2.5 text-sm font-semibold">
+        <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <span className="min-w-0">{children}</span>
+      </p>
+      {action}
+    </div>
+  );
+}
+
+/** Une page verrouillée (`locked`) porte déjà l'offre au centre de l'écran : le bandeau ne la répète pas. */
+export function TrialBanner({ locked = false }: { locked?: boolean }) {
   const { user } = useAuth();
   const { toast } = useToast();
   const [resending, setResending] = useState(false);
@@ -17,109 +38,65 @@ export function TrialBanner() {
 
   const isTrial = user.plan === "trial";
   const days = typeof user.daysUntilTrialEnds === "number" ? user.daysUntilTrialEnds : null;
-  const emailVerified = !!user.emailVerifiedAt;
+  const left = `${days} jour${(days ?? 0) > 1 ? "s" : ""}`;
+  const subscribeButton = (label: string, variant: "default" | "outline") => (
+    <Button size="sm" variant={variant} className={`w-full sm:w-auto ${variant === "outline" ? "bg-card" : ""}`} onClick={subscribe} disabled={pending} data-testid="button-activate-trial">
+      {pending ? "Redirection…" : label}
+    </Button>
+  );
 
-  let trialBanner: React.ReactNode = null;
+  let trialBanner: ReactNode = null;
   // Lot 1 — essai expiré ou plan gratuit : le compte reste utilisable (socle
   // gratuit, décision 5) ; la bannière l'explique et mène à l'abonnement 19 €.
   if ((isTrial && days === 0) || user.plan === "free") {
+    trialBanner = locked ? null : (
+      <Banner icon={AlertTriangle} tone="warning" testid="trial-banner-expired" action={subscribeButton(SUBSCRIBE_LABEL, "default")}>
+        {isTrial ? "Votre essai est terminé. " : ""}Compte gratuit : agenda, réservation en ligne et une prestation.
+      </Banner>
+    );
+  } else if (isTrial && days !== null && days <= 3) {
     trialBanner = (
-      <div
-        className="rounded-lg px-4 py-3 flex flex-wrap items-center gap-3 mb-4"
-        style={{ background: "rgba(234, 88, 12, 0.10)", border: "1px solid rgba(234, 88, 12, 0.35)" }}
-        data-testid="trial-banner-expired"
-      >
-        <AlertTriangle className="h-5 w-5 flex-shrink-0" style={{ color: "#c2410c" }} />
-        <p className="text-sm font-semibold flex-1 min-w-0" style={{ color: "#7c2d12" }}>
-          {isTrial ? "Votre essai est terminé · " : ""}Vous êtes sur le socle gratuit (agenda, réservation, 1 prestation).
-          Passez à Naturo Pro pour retrouver toutes les fonctionnalités.
-        </p>
-        <Button size="sm" onClick={subscribe} disabled={pending} data-testid="button-activate-trial">
-          {pending ? "Redirection…" : "Passer à Naturo Pro — 19 €/mois"}
-        </Button>
-      </div>
+      <Banner icon={AlertTriangle} tone="warning" testid="trial-banner-warning" action={subscribeButton("M'abonner", "default")}>
+        Plus que {left} d'essai. Abonnez-vous pour garder toutes les fonctionnalités.
+      </Banner>
     );
   } else if (isTrial && days !== null) {
-    if (days <= 3) {
-      trialBanner = (
-        <div
-          className="rounded-lg px-4 py-3 flex flex-wrap items-center gap-3 mb-4"
-          style={{ background: "rgba(234, 88, 12, 0.10)", border: "1px solid rgba(234, 88, 12, 0.35)" }}
-          data-testid="trial-banner-warning"
-        >
-          <AlertTriangle className="h-5 w-5 flex-shrink-0" style={{ color: "#c2410c" }} />
-          <p className="text-sm font-semibold flex-1 min-w-0" style={{ color: "#7c2d12" }}>
-            Plus que {days} jour{days > 1 ? "s" : ""} d'essai · Activez votre abonnement.
-          </p>
-          <Button asChild size="sm" data-testid="button-activate-trial"><Link href="/app/settings">
-              Activer maintenant
-            </Link></Button>
-        </div>
-      );
-    } else {
-      trialBanner = (
-        <div
-          className="rounded-lg px-4 py-3 flex flex-wrap items-center gap-3 mb-4"
-          style={{ background: "rgba(23, 236, 155, 0.12)", border: "1px solid rgba(24, 103, 73, 0.25)" }}
-          data-testid="trial-banner-info"
-        >
-          <Sparkles className="h-5 w-5 flex-shrink-0" style={{ color: "#186749" }} />
-          <p className="text-sm font-semibold flex-1 min-w-0 text-heading">
-            Vous êtes en essai gratuit · {days} jour{days > 1 ? "s" : ""} restant{days > 1 ? "s" : ""}
-          </p>
-          <Button asChild size="sm" variant="outline" data-testid="button-activate-trial"><Link href="/app/settings">
-              Activer maintenant
-            </Link></Button>
-        </div>
-      );
-    }
+    trialBanner = (
+      <Banner icon={Sparkles} tone="info" testid="trial-banner-info" action={subscribeButton("M'abonner", "outline")}>
+        Essai gratuit : encore {left}.
+      </Banner>
+    );
   }
 
   async function resend() {
     setResending(true);
     try {
       await apiRequest("POST", "/api/auth/resend-verification");
-      toast({ title: "Email envoyé", description: "Vérifiez votre boîte mail." });
+      toast({ title: "E-mail envoyé", description: "Vérifiez votre boîte de réception." });
     } catch (e: any) {
-      toast({
-        title: "Erreur",
-        description: e?.message || "Impossible de renvoyer l'email.",
-        variant: "destructive",
-      });
+      toast({ title: "E-mail non envoyé", description: e?.message || "Réessayez dans quelques minutes.", variant: "destructive" });
     } finally {
       setResending(false);
     }
   }
 
-  const verifyBanner = !emailVerified ? (
-    <div
-      className="rounded-lg px-4 py-3 flex flex-wrap items-center gap-3 mb-4"
-      style={{ background: "rgba(250, 204, 21, 0.12)", border: "1px solid rgba(202, 138, 4, 0.35)" }}
-      data-testid="email-verify-banner"
-    >
-      <Mail className="h-5 w-5 flex-shrink-0" style={{ color: "#a16207" }} />
-      <p className="text-sm font-semibold flex-1 min-w-0" style={{ color: "#713f12" }}>
-        Vérifiez votre email pour sécuriser votre compte.
-      </p>
-      <Button
-        size="sm"
-        variant="outline"
-        onClick={resend}
-        disabled={resending}
-
-        data-testid="button-resend-verification-banner"
-      >
-        {resending ? "Envoi…" : "Renvoyer le lien"}
-      </Button>
-    </div>
-  ) : null;
-
-  if (!trialBanner && !verifyBanner) return null;
-
   return (
     <>
       {trialBanner}
-      {verifyBanner}
+      {!user.emailVerifiedAt && (
+        <Banner
+          icon={Mail}
+          tone="warning"
+          testid="email-verify-banner"
+          action={
+            <Button size="sm" variant="outline" className="w-full bg-card sm:w-auto" onClick={resend} disabled={resending} data-testid="button-resend-verification-banner">
+              {resending ? "Envoi…" : "Renvoyer le lien"}
+            </Button>
+          }
+        >
+          Confirmez votre adresse e-mail pour sécuriser votre compte.
+        </Banner>
+      )}
     </>
   );
 }

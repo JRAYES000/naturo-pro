@@ -168,7 +168,7 @@ function Packages() {
 
               data-testid="button-new-package"
             >
-              <Plus className="h-4 w-4 mr-1" /> Nouveau forfait
+              <Plus /> Nouveau forfait
             </Button>
           }
         />
@@ -268,7 +268,7 @@ function Packages() {
                       onClick={() => useMut.mutate(pkg)}
                       data-testid={`button-use-package-${pkg.id}`}
                     >
-                      <PlusCircle className="h-3.5 w-3.5 mr-1" />
+                      <PlusCircle className="h-3.5 w-3.5" />
                       Utiliser une séance
                     </Button>
                     <Button
@@ -279,7 +279,7 @@ function Packages() {
                       onClick={() => setEditing(pkg)}
                       data-testid={`button-edit-package-${pkg.id}`}
                     >
-                      <Pencil className="h-4 w-4" />
+                      <Pencil />
                     </Button>
                     <Button
                       size="icon"
@@ -298,7 +298,7 @@ function Packages() {
                       }}
                       data-testid={`button-delete-package-${pkg.id}`}
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 />
                     </Button>
                   </div>
                 </div>

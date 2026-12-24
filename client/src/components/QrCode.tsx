@@ -62,11 +62,11 @@ export function QrCodeCard({ url, fileName, compact = false }: { url: string; fi
           <div className={`flex flex-wrap gap-2 ${compact ? "justify-center" : ""}`}>
             <Button variant="outline" size="sm" data-testid="button-qr-png"
               onClick={async () => { const b = await pngBlob(qr); if (b) download(`${fileName}.png`, b); }}>
-              <Download className="h-4 w-4 mr-1" /> PNG
+              <Download /> PNG
             </Button>
             <Button variant="outline" size="sm" data-testid="button-qr-svg"
               onClick={() => download(`${fileName}.svg`, new Blob([qrToSvg(qr)], { type: "image/svg+xml" }))}>
-              <Download className="h-4 w-4 mr-1" /> SVG (imprimeur)
+              <Download /> SVG (imprimeur)
             </Button>
           </div>
         </div>

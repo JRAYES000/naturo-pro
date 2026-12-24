@@ -94,7 +94,7 @@ export function BrevoSettings() {
               {data.account?.smsCredits != null ? ` · ${data.account.smsCredits} crédit(s) SMS` : ""}
             </span>
             <Button variant="ghost" size="sm" onClick={() => disconnect.mutate()} className="text-destructive" data-testid="button-brevo-disconnect">
-              <Unplug className="h-4 w-4 mr-1" /> Déconnecter
+              <Unplug /> Déconnecter
             </Button>
           </div>
           {data.error && <p className="text-sm text-destructive">{data.error}</p>}
