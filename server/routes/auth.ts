@@ -171,7 +171,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
   // ---------- PHASE 3 LOT 1 — EMAIL VERIFICATION & PASSWORD RESET ----------
   app.post("/api/auth/verify-email/:token", signupLimiter, async (req, res) => {
     const tk = String(req.params.token || "");
-    if (!tk || tk.length < 16) return res.status(400).json({ message: "Token invalide" });
+    if (!tk || tk.length < 16) return res.status(400).json({ message: "Ce lien n'est pas valable ou a expiré." });
     const u = await storage.getUserByEmailVerifyToken(tk);
     if (!u) return res.status(404).json({ message: "Lien invalide ou remplacé par un lien plus récent." });
     // Le jeton reste en place après usage : rouvrir l'e-mail confirme, au lieu d'annoncer un lien invalide.

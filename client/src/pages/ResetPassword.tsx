@@ -75,7 +75,7 @@ export default function ResetPassword() {
                     <FormControl>
                       <PasswordInput autoComplete="new-password" {...field} data-testid="input-password" />
                     </FormControl>
-                    <FormDescription>{MIN_PASSWORD_LENGTH} caractères au minimum.</FormDescription>
+                    {!form.formState.errors.password && <FormDescription>{MIN_PASSWORD_LENGTH} caractères au minimum.</FormDescription>}
                     <FormMessage />
                   </FormItem>
                 )} />

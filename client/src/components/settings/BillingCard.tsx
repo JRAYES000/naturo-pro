@@ -37,7 +37,7 @@ export function BillingCard({ form, toggle }: { form: DraftProps; toggle: Toggle
           label="Forme juridique"
           className="sm:col-span-2"
           error={form.errorOf("billingLegalForm")}
-          help={draft.billingLegalForm === "EI" ? "Vos factures porteront votre nom suivi de la mention « EI », obligatoire pour une entreprise individuelle." : undefined}
+          help={draft.billingLegalForm === "EI" ? "Vos factures porteront votre nom suivi de la mention « EI », obligatoire pour une entreprise individuelle." : undefined}
         >
           <LegalFormSelect id={fieldId("billingLegalForm")} value={draft.billingLegalForm} onChange={(v) => edit({ billingLegalForm: v })} />
         </Field>
@@ -130,7 +130,7 @@ export function BillingCard({ form, toggle }: { form: DraftProps; toggle: Toggle
         <SettingSwitch
           id="switch-auto-invoice"
           title="Facturation automatique"
-          description="Crée une facture en brouillon dès qu'un rendez-vous passe en « terminé »."
+          description="Crée une facture en brouillon dès qu'un rendez-vous passe en « terminé »."
           checked={toggle.value("autoInvoiceOnCompleted")}
           disabled={toggle.pending}
           onChange={(v) => toggle.set("autoInvoiceOnCompleted", v)}

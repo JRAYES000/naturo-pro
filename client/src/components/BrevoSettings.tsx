@@ -70,7 +70,7 @@ export function BrevoSettings() {
   return (
     <div className="card-naturo space-y-4" data-testid="section-brevo">
       <div className="flex items-center gap-2">
-        <MessageSquareText className="h-5 w-5 text-heading" />
+        <MessageSquareText className="h-5 w-5 shrink-0 text-heading" />
         <h3 className="text-lg">Rappels par SMS et newsletter (Brevo)</h3>
       </div>
       {!data?.connected ? (
@@ -81,8 +81,9 @@ export function BrevoSettings() {
             Clé à créer dans Brevo : Paramètres → SMTP &amp; API → Clés API.
           </p>
           {data?.error && <p className="text-sm text-destructive">{data.error}</p>}
-          <div className="flex gap-2">
-            <Input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="xkeysib-…" autoComplete="off" data-testid="input-brevo-key" />
+          <Label htmlFor="brevo-key">Clé Brevo</Label>
+          <div className="flex flex-wrap gap-2">
+            <Input id="brevo-key" className="min-w-0 flex-[1_1_12rem]" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="xkeysib-…" autoComplete="off" data-testid="input-brevo-key" />
             <Button onClick={() => connect.mutate()} disabled={apiKey.trim().length < 20 || connect.isPending} className="shrink-0" data-testid="button-brevo-connect">
               Connecter
             </Button>
@@ -112,17 +113,17 @@ export function BrevoSettings() {
             <p className="font-semibold text-sm">Liste de contacts</p>
             <div className="flex flex-wrap gap-2 items-center">
               <Select value={data.listId ? String(data.listId) : ""} onValueChange={(v) => patch.mutate({ listId: Number(v) })}>
-                <SelectTrigger className="w-64" data-testid="select-brevo-list"><SelectValue placeholder="Choisir une liste Brevo" /></SelectTrigger>
+                <SelectTrigger className="w-64 max-w-full" aria-label="Liste de contacts Brevo" data-testid="select-brevo-list"><SelectValue placeholder="Choisir une liste Brevo" /></SelectTrigger>
                 <SelectContent>
                   {data.lists.map((l) => <SelectItem key={l.id} value={String(l.id)}>{l.name}{l.totalSubscribers != null ? ` (${l.totalSubscribers})` : ""}</SelectItem>)}
                 </SelectContent>
               </Select>
               <Button variant="outline" onClick={() => sync.mutate()} disabled={!data.listId || sync.isPending} data-testid="button-brevo-sync">
-                <RefreshCw className={`h-4 w-4 mr-1 ${sync.isPending ? "animate-spin" : ""}`} /> Synchroniser mes clientes
+                <RefreshCw className={sync.isPending ? "animate-spin" : ""} /> Synchroniser mes clientes
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Fiches avec email, hors archivées et désinscrites des messages groupés.
+              Fiches avec e-mail, hors archivées et désinscrites des messages groupés.
               {data.lastSyncAt ? ` Dernière synchronisation le ${new Date(data.lastSyncAt).toLocaleDateString("fr-FR")} (${data.lastSyncCount} contacts).` : ""}
             </p>
           </div>
@@ -140,10 +141,10 @@ export function BrevoSettings() {
             </div>
             <label className="flex items-center gap-3 text-sm">
               <Switch checked={data.smsRemindersEnabled} onCheckedChange={(v) => patch.mutate({ smsRemindersEnabled: v })} disabled={!data.smsSender} data-testid="switch-sms-reminders" />
-              Envoyer un SMS de rappel la veille de chaque rendez-vous (à l'heure de vos rappels email)
+              Envoyer un SMS de rappel la veille de chaque rendez-vous (à l'heure de vos rappels par e-mail)
             </label>
             <div className="flex flex-wrap gap-2 items-center">
-              <Input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="Votre mobile (06…)" className="w-48" data-testid="input-sms-test-phone" />
+              <Input aria-label="Votre mobile, pour le SMS d'essai" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="Votre mobile (06…)" className="w-48" data-testid="input-sms-test-phone" />
               <Button variant="outline" size="sm" onClick={() => testSms.mutate()} disabled={!data.smsSender || testSms.isPending} data-testid="button-sms-test">
                 M'envoyer un SMS d'essai
               </Button>

@@ -41,7 +41,7 @@ export default function ForgotPassword() {
         <div className="text-center mb-8">
           <Link href="/" className="inline-block mb-6"><Logo /></Link>
           <h1 className="mb-2 text-3xl">Mot de passe oublié</h1>
-          <p className="text-muted-foreground">Indiquez votre adresse : nous vous enverrons un lien.</p>
+          <p className="text-muted-foreground">Indiquez votre adresse : nous vous enverrons un lien.</p>
         </div>
         <div className="card-naturo">
           {submitted ? (

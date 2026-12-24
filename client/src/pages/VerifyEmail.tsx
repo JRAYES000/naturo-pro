@@ -96,7 +96,7 @@ export default function VerifyEmail() {
                 </Button>
               ) : (
                 <Button asChild size="lg" className="w-full">
-                  <Link href="/login" data-testid="button-resend-verification">Se connecter pour recevoir un nouveau lien</Link>
+                  <Link href="/login" data-testid="button-resend-verification">Demander un nouveau lien</Link>
                 </Button>
               )}
             </>
