@@ -22,7 +22,7 @@
 // Normalisation de casse partagée avec le client (A4) : les deux côtés doivent
 // produire exactement le même nom, sinon Google — qui indexe le DOM après
 // exécution du JS — retient la version client, non normalisée.
-import { atCity, titleCase } from "@shared/display-name";
+import { atCity, fitTitle, practitionerTitle, titleCase } from "@shared/display-name";
 import { durationLabel, formatTarif } from "@shared/format";
 import { TRIAL_DAYS } from "@shared/plan-access";
 import { escapeHtml as esc, SHELL_CSS } from "./html-shell";
@@ -91,25 +91,6 @@ export function profilePhotoUrl(p: SeoProfile, base: string): string | null {
   if (/^https?:\/\//.test(p.photoUrl)) return p.photoUrl;
   if (!PHOTO_DATA_URL.test(p.photoUrl)) return null;
   return `${base.replace(/\/$/, "")}/p/${p.slug}/photo?v=${p.publicPageUpdatedAt ?? p.createdAt}`;
-}
-
-/**
- * Ajuste un `<title>` à `max` caractères (audit Ubersuggest du 15/09/2026 : trois
- * titres dépassaient 65 caractères).
- *
- * `core` + `suffix` si ça tient, sinon `core` seul, et si `core` seul dépasse
- * encore `max`, une troncature propre sur une frontière de mot avec « … ». Sert
- * aux DEUX gabarits dont le dépassement dépend d'une donnée variable (nom de
- * ville, nom de praticien) : renderCityPage ici, et buildSeoHead dans static.ts.
- */
-export function fitTitle(core: string, suffix = " | Naturo Pro", max = 65): string {
-  const withSuffix = `${core}${suffix}`;
-  if (withSuffix.length <= max) return withSuffix;
-  if (core.length <= max) return core;
-  const truncated = core.slice(0, max - 1);
-  const lastSpace = truncated.lastIndexOf(" ");
-  const base = lastSpace > 0 ? truncated.slice(0, lastSpace) : truncated;
-  return `${base}…`;
 }
 
 /**
@@ -552,9 +533,9 @@ export function renderProfileBody(p: SeoProfile): string {
 
   return `<div style="max-width:760px;margin:0 auto;padding:28px 20px;font-family:'Nunito',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1a1a1a;line-height:1.65">
   <h1 style="font-size:1.9rem;margin:0 0 4px;color:${BRAND.dark}">${esc(name)}</h1>
-  <p style="margin:0 0 14px;font-weight:700;color:${BRAND.primary}">Naturopathe${p.city ? ` ${esc(atCity(p.city))}` : ""}</p>
+  <p style="margin:0 0 14px;font-weight:700;color:${BRAND.primary}">${esc(practitionerTitle(p.city))}</p>
   ${where ? `<p>${esc(where)}</p>` : ""}
-  ${bio ? `<p>${esc(bio)}</p>` : ""}
+  ${bio.split(/\n\s*\n/).filter(Boolean).map((para) => `<p>${esc(para.trim())}</p>`).join("\n  ")}
   ${specialties}
   ${services}
   <p><a href="/naturopathes">Annuaire des naturopathes</a></p>

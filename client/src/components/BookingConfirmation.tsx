@@ -1,159 +1,103 @@
 import { Link } from "wouter";
-import { Check, Calendar, Clock, MapPin, User, Euro, ArrowLeft, Mail, AlertTriangle } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { AlertTriangle, ArrowLeft, Calendar, CalendarCog, CalendarPlus, Check, Clock, Mail, MapPin, User } from "lucide-react";
+import { appointmentPlace } from "@shared/appointment-place";
 import { Button } from "@/components/ui/button";
-import { formatPrice, durationLabel, formatJourCabinet, formatHeureCabinet } from "@/lib/format";
-
-interface ConfirmationData {
-  when: Date;
-  cat: {
-    name: string;
-    durationMinutes: number;
-    priceCents: number;
-    location: string;
-    description?: string | null;
-  };
-}
-
-interface NaturoInfo {
-  name: string;
-  address?: string | null;
-  city?: string | null;
-  photoUrl?: string | null;
-}
+import { durationLabel, formatHeureCabinet, formatJourCabinet, publicPrice } from "@/lib/format";
 
 interface BookingConfirmationProps {
-  confirmed: ConfirmationData;
-  naturo: NaturoInfo;
+  confirmed: {
+    when: Date;
+    cat: { name: string; durationMinutes: number; priceCents: number; location: string | null; description?: string | null };
+    /** Lieu enregistré sur le rendez-vous : l'adresse de la cliente à domicile. */
+    location?: string | null;
+  };
+  naturo: { name: string; address?: string | null; city?: string | null };
   email: string;
   backHref: string;
-  // Lot 5 (QC Page publique) — état réel de l'envoi d'email, renvoyé par /book :
-  // on n'affirme l'envoi que s'il est effectivement possible.
+  /** Le serveur dit si un e-mail peut vraiment partir. */
   emailConfigured?: boolean;
   /** Demande soumise à validation de la praticienne (pas encore confirmée). */
   pending?: boolean;
+  /** Page de gestion du rendez-vous, utile surtout quand aucun e-mail ne part. */
+  manageUrl?: string | null;
 }
 
-// Heure du CABINET (Europe/Paris), pas celle du navigateur de la visiteuse :
-// la confirmation à l'écran doit dire la même chose que l'email qu'elle va recevoir.
-const formatDayFr = (date: Date): string => formatJourCabinet(date);
-const formatTimeFr = (date: Date): string => formatHeureCabinet(date);
-
-export function BookingConfirmation({ confirmed, naturo, email, backHref, emailConfigured, pending }: BookingConfirmationProps) {
+export function BookingConfirmation({ confirmed, naturo, email, backHref, emailConfigured, pending, manageUrl }: BookingConfirmationProps) {
   const { when, cat } = confirmed;
+  const place = appointmentPlace(confirmed.location || cat.location, naturo);
+  const token = manageUrl?.split("/").pop();
 
   return (
-    <div className="text-center py-8 px-4" data-testid="booking-confirmation">
-      {/* Success badge */}
-      <div className="relative inline-flex mb-6">
-        <div className="h-24 w-24 mx-auto rounded-full bg-primary/10 border-4 border-primary/20 flex items-center justify-center">
-          <div className="h-16 w-16 rounded-full bg-primary flex items-center justify-center">
-            <Check className="h-9 w-9 text-primary-foreground" strokeWidth={3} />
-          </div>
-        </div>
+    <div className="mx-auto max-w-md py-6 text-center sm:py-8" data-testid="booking-confirmation">
+      <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-primary text-primary-foreground">
+        <Check className="h-8 w-8" strokeWidth={3} aria-hidden="true" />
       </div>
 
-      <h1 className="text-3xl sm:text-4xl font-bold mb-3 text-heading" data-testid="text-confirmation-title">
+      <h1 id="booking-step-title" tabIndex={-1} className="mb-3 text-3xl text-heading outline-none" data-testid="text-confirmation-title">
         {pending ? <>Demande envoyée&nbsp;!</> : <>C'est confirmé&nbsp;!</>}
       </h1>
-      <p className="text-muted-foreground mb-2 max-w-sm mx-auto">
+      <p className="mb-2 text-muted-foreground">
         {pending
-          ? <><strong>{naturo.name}</strong> valide chaque demande : vous recevrez un email dès qu'elle aura accepté ce créneau, retenu pour vous en attendant.</>
-          : <>Votre rendez-vous avec <strong>{naturo.name}</strong> est bien enregistré.</>}
+          ? <><strong className="text-foreground">{naturo.name}</strong> valide chaque demande et vous répond sous 48&nbsp;h. En attendant, ce créneau est retenu pour vous.</>
+          : <>Votre rendez-vous avec <strong className="text-foreground">{naturo.name}</strong> est enregistré.</>}
       </p>
       {emailConfigured === false ? (
-        <p className="text-sm text-amber-700 mb-8 max-w-sm mx-auto" data-testid="text-confirmation-no-email">
-          <AlertTriangle className="inline-block h-4 w-4 align-[-3px] mr-1.5" aria-hidden="true" />Notez bien la date et l'heure : votre praticienne n'a pas activé l'envoi d'emails,
-          vous ne recevrez <strong>pas</strong> d'email de confirmation.
+        <p className="mb-8 text-sm text-foreground" data-testid="text-confirmation-no-email">
+          <AlertTriangle className="mr-1.5 inline-block h-4 w-4 align-[-3px] text-destructive" aria-hidden="true" />
+          Notez la date et l'heure : vous ne recevrez <strong>pas</strong> d'e-mail de confirmation.
         </p>
       ) : (
-        <p className="text-sm text-muted-foreground mb-8 flex items-center justify-center gap-1.5">
-          <Mail className="h-3.5 w-3.5 shrink-0" />
-          {emailConfigured
-            ? <>Une confirmation par email vous a été envoyée à{" "}</>
-            : <>Vous recevrez une confirmation par email à{" "}</>}
-          <span className="font-bold text-foreground" data-testid="text-confirmation-email">{email}</span>
-          {emailConfigured ? "" : ", si votre praticienne a activé l'envoi automatique"}
+        <p className="mb-8 text-sm text-muted-foreground">
+          <Mail className="mr-1.5 inline-block h-3.5 w-3.5 align-[-2px]" aria-hidden="true" />
+          {pending ? "Un récapitulatif de votre demande vous a été envoyé à " : "Une confirmation vous a été envoyée par e-mail à "}
+          <strong className="text-foreground [overflow-wrap:anywhere]" data-testid="text-confirmation-email">{email}</strong>.
         </p>
       )}
 
-      {/* Recap card */}
-      <div className="card-naturo max-w-sm mx-auto text-left mb-6 space-y-3" data-testid="card-booking-recap">
-        {/* Service name + badge */}
-        <div className="flex items-start justify-between gap-3">
-          <h2 className="font-bold text-lg leading-tight" data-testid="text-recap-service">{cat.name}</h2>
-          <Badge
-            variant="secondary"
-            className="shrink-0 bg-primary/10 text-primary border-0 font-bold text-xs"
-            data-testid="badge-recap-duration"
-          >
-            {durationLabel(cat.durationMinutes)}
-          </Badge>
-        </div>
-
-        {cat.description && (
-          <p className="text-sm text-muted-foreground">{cat.description}</p>
-        )}
-
-        <hr className="border-border" />
-
-        {/* Date + time */}
-        <div className="flex items-start gap-3">
-          <Calendar className="h-4 w-4 text-primary mt-0.5 shrink-0" />
-          <div>
-            <p className="text-sm font-bold capitalize" data-testid="text-recap-day">{formatDayFr(when)}</p>
-            <p className="text-sm text-muted-foreground" data-testid="text-recap-time">à {formatTimeFr(when)}</p>
-          </div>
-        </div>
-
-        {/* Duration */}
-        <div className="flex items-center gap-3">
-          <Clock className="h-4 w-4 text-primary shrink-0" />
-          <span className="text-sm" data-testid="text-recap-duration">{durationLabel(cat.durationMinutes)}</span>
-        </div>
-
-        {/* Practitioner */}
-        <div className="flex items-center gap-3">
-          <User className="h-4 w-4 text-primary shrink-0" />
-          <span className="text-sm font-bold" data-testid="text-recap-practitioner">{naturo.name}</span>
-        </div>
-
-        {/* Address if available */}
-        {(naturo.address || naturo.city) && (
-          <div className="flex items-start gap-3">
-            <MapPin className="h-4 w-4 text-primary mt-0.5 shrink-0" />
-            <span className="text-sm" data-testid="text-recap-address">
-              {[naturo.address, naturo.city].filter(Boolean).join(", ")}
+      <div className="card-naturo mb-6 text-left" data-testid="card-booking-recap">
+        <h2 className="text-lg" data-testid="text-recap-service">{cat.name}</h2>
+        {cat.description && <p className="mt-1 text-sm text-muted-foreground">{cat.description}</p>}
+        <ul className="mt-4 space-y-3 border-t border-border pt-4 text-sm">
+          <li className="flex gap-3">
+            <Calendar className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <span>
+              <strong className="block first-letter:uppercase" data-testid="text-recap-day">{formatJourCabinet(when)}</strong>
+              <span data-testid="text-recap-time">à {formatHeureCabinet(when)}</span>
             </span>
-          </div>
-        )}
-
-        {/* Location type */}
-        <div className="flex items-center gap-3">
-          <MapPin className="h-4 w-4 text-muted-foreground shrink-0" />
-          <span className="text-sm text-muted-foreground capitalize" data-testid="text-recap-location">{cat.location}</span>
-        </div>
-
-        {/* Price if > 0 */}
-        {cat.priceCents > 0 && (
-          <>
-            <hr className="border-border" />
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-muted-foreground">Total</span>
-              <span className="font-bold text-primary text-lg" data-testid="text-recap-price">
-                {formatPrice(cat.priceCents)}
-              </span>
-            </div>
-          </>
-        )}
+          </li>
+          <li className="flex gap-3">
+            <Clock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <span data-testid="text-recap-duration">{durationLabel(cat.durationMinutes)}</span>
+          </li>
+          <li className="flex gap-3">
+            <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <span data-testid={place.kind === "cabinet" ? "text-recap-address" : "text-recap-location"}>{place.label}</span>
+          </li>
+          <li className="flex gap-3">
+            <User className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            <span data-testid="text-recap-practitioner">{naturo.name}</span>
+          </li>
+        </ul>
+        <p className="mt-4 flex items-baseline justify-between border-t border-border pt-4 text-sm">
+          Tarif <strong className="text-base" data-testid="text-recap-price">{publicPrice(cat.priceCents)}</strong>
+        </p>
       </div>
 
-      {/* Back button — pleine largeur sur mobile pour rester le CTA dominant, largeur naturelle dès sm */}
-      <Button asChild variant="outline"
-          size="lg" className="w-full max-w-sm sm:w-auto sm:max-w-none"><Link href={backHref} data-testid="button-back-public">
-          <ArrowLeft />
-          Retour à la page de la praticienne
-        </Link></Button>
+      <div className="flex flex-col gap-2">
+        {manageUrl && (
+          <Button asChild size="lg" data-testid="link-manage-booking">
+            <a href={manageUrl}><CalendarCog aria-hidden="true" /> Déplacer ou annuler ce rendez-vous</a>
+          </Button>
+        )}
+        {token && !pending && (
+          <Button asChild size="lg" variant="outline" data-testid="link-add-to-calendar">
+            <a href={`/api/public/manage/${token}/rendez-vous.ics`}><CalendarPlus aria-hidden="true" /> Ajouter à mon agenda</a>
+          </Button>
+        )}
+        <Button asChild size="lg" variant="ghost" data-testid="button-back-public">
+          <Link href={backHref}><ArrowLeft aria-hidden="true" /> Revenir à la page de {naturo.name}</Link>
+        </Button>
+      </div>
     </div>
   );
 }

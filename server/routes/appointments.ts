@@ -107,14 +107,7 @@ async function referencesValides(userId: number, clientId?: number | null, categ
 export async function trouverConflit(
   userId: number, startAt: number, endAt: number, excludeApptId?: number,
 ): Promise<{ id: number; clientFirstName: string | null; clientLastName: string | null; startAt: number; endAt: number } | null> {
-  // Fenêtre large (±1 jour) comme creneauProposable : startAt seul est indexé,
-  // on filtre l'overlap précis ensuite en mémoire.
-  const fenetre = await storage.listAppointments(userId, startAt - 86400000, endAt + 86400000);
-  const conflit = fenetre.find((a: any) =>
-    a.id !== excludeApptId &&
-    a.status !== "cancelled" &&
-    startAt < a.endAt && endAt > a.startAt,
-  );
+  const conflit = (await storage.listOverlapping(userId, startAt, endAt)).find((a) => a.id !== excludeApptId);
   return conflit
     ? { id: conflit.id, clientFirstName: conflit.clientFirstName, clientLastName: conflit.clientLastName, startAt: conflit.startAt, endAt: conflit.endAt }
     : null;

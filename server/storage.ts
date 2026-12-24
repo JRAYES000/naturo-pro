@@ -38,7 +38,7 @@ import type {
   ClientPortalToken, ProgramCheckin, Medication,
 } from "@shared/schema-active";
 import type { AiDiscussion } from "@shared/schema";
-import { eq, ne, and, gte, lte, desc, like, or, sql, isNull, isNotNull, inArray, getTableColumns } from "drizzle-orm";
+import { eq, ne, and, gt, gte, lt, lte, desc, like, or, sql, isNull, isNotNull, inArray, notInArray, getTableColumns } from "drizzle-orm";
 import { db, DB_DRIVER } from "./db";
 import { errorSummary, isDuplicateKeyError } from "./errors";
 import type { SeoProfile } from "./seo-pages";
@@ -93,6 +93,9 @@ export type AppointmentListRow = Pick<Appointment,
   // /api/appointments — laisser ces 2 colonnes dans la projection.
   | "confirmToken" | "cancelToken"
 >;
+
+/** Créneau occupé d'un agenda (`listOverlapping`). */
+export type BusyAppointment = Pick<Appointment, "id" | "startAt" | "endAt" | "status" | "clientFirstName" | "clientLastName">;
 
 // listAppointmentsForReminder alimente uniquement le cron de rappel J-1
 // (server/routes/helpers/reminders.ts : sendRemindersForUser + buildReminderContext).
@@ -312,7 +315,10 @@ export function serialiserParUser<T>(userId: number, tache: () => Promise<T>): P
   // .catch() sur le maillon précédent : un échec ne doit pas bloquer la file.
   const suivant = precedent.then(tache, tache);
   // On mémorise une version « neutralisée » pour ne pas propager d'unhandled rejection.
-  filesParUser.set(userId, suivant.catch(() => undefined));
+  const file = suivant.then(() => undefined, () => undefined);
+  filesParUser.set(userId, file);
+  // La file vide est oubliée, sauf si une autre tâche s'y est ajoutée entre-temps.
+  void file.then(() => { if (filesParUser.get(userId) === file) filesParUser.delete(userId); });
   return suivant;
 }
 
@@ -400,6 +406,7 @@ export interface IStorage {
   listAppointments(userId: number, from?: number, to?: number): Promise<AppointmentListRow[]>;
   listAllAppointments(userId: number): Promise<Appointment[]>;
   listAppointmentCategories(userId: number, ids: number[]): Promise<Array<{ id: number; categoryId: number | null }>>;
+  listOverlapping(userId: number, from: number, to: number): Promise<BusyAppointment[]>;
   getAppointment(id: number): Promise<Appointment | undefined>;
   // Consommateur unique : server/routes/helpers/google-sync.ts (import Google Calendar).
   // N'utilise que id/source/location/notesBefore/status sur le RDV existant.
@@ -948,10 +955,13 @@ export class DatabaseStorage implements IStorage {
    * une coupure au milieu laisse un planning entier, jamais une semaine vide.
    */
   async replaceAvailability(userId: number, slots: InsertAvailability[]): Promise<AvailabilitySlot[]> {
-    const old = (await this.listAvailability(userId)).map((s) => s.id);
-    if (slots.length) await db.insert(availabilitySlots).values(slots.map((s) => ({ ...s, userId })));
-    if (old.length) await db.delete(availabilitySlots).where(inArray(availabilitySlots.id, old));
-    return this.listAvailability(userId);
+    // En file : deux onglets qui enregistrent en même temps mélangeraient leurs plages.
+    return serialiserParUser(userId, async () => {
+      const old = (await this.listAvailability(userId)).map((s) => s.id);
+      if (slots.length) await db.insert(availabilitySlots).values(slots.map((s) => ({ ...s, userId })));
+      if (old.length) await db.delete(availabilitySlots).where(inArray(availabilitySlots.id, old));
+      return this.listAvailability(userId);
+    });
   }
 
   // ── Clients ────────────────────────────────────────────────────────────────
@@ -989,7 +999,8 @@ export class DatabaseStorage implements IStorage {
       db
         .select()
         .from(clients)
-        .where(and(eq(clients.userId, userId), eq(clients.email, email.toLowerCase()))),
+        // La casse saisie dans la fiche ne compte pas : « Marie@… » et « marie@… » sont la même cliente.
+        .where(and(eq(clients.userId, userId), sql`lower(${clients.email}) = ${email.trim().toLowerCase()}`)),
     );
   }
 
@@ -1012,12 +1023,26 @@ export class DatabaseStorage implements IStorage {
    * une cliente, pas seulement au compte de la praticienne.
    *
    * Les rendez-vous sont CONSERVÉS (ils portent l'historique comptable et le lien avec
-   * les factures) mais détachés : client_id passe à NULL et les coordonnées nominatives
-   * sont vidées.
+   * les factures) mais détachés : client_id passe à NULL, et tout ce qui vient de la cliente
+   * est vidé (coordonnées, motif de la visite, adresse à domicile, liens de gestion et de visio).
+   * Les rendez-vous pris en ligne et jamais reliés à la fiche sont traités de même quand ils
+   * portent son adresse e-mail, sauf si une autre fiche du compte a cette adresse.
    */
   async deleteClient(id: number): Promise<void> {
+    const client = await this.getClient(id);
+    const email = client?.email?.trim().toLowerCase();
+    let hers = eq(appointments.clientId, id);
+    if (client && email) {
+      const same: { id: number }[] = await db.select({ id: clients.id }).from(clients)
+        .where(and(eq(clients.userId, client.userId), sql`lower(${clients.email}) = ${email}`));
+      if (!same.some((c) => c.id !== id)) {
+        hers = or(hers, and(
+          eq(appointments.userId, client.userId), isNull(appointments.clientId), sql`lower(${appointments.clientEmail}) = ${email}`,
+        ))!;
+      }
+    }
     // Une note écrite avant que le rendez-vous soit relié à la fiche n'a pas de client_id.
-    const rdvs = await db.select({ id: appointments.id }).from(appointments).where(eq(appointments.clientId, id));
+    const rdvs: { id: number }[] = await db.select({ id: appointments.id }).from(appointments).where(hers);
     for (const { id: rdv } of rdvs) await db.delete(consultationNotes).where(eq(consultationNotes.appointmentId, rdv));
     await db.delete(consultationNotes).where(eq(consultationNotes.clientId, id));
     await db.delete(clientDocuments).where(eq(clientDocuments.clientId, id));
@@ -1031,10 +1056,16 @@ export class DatabaseStorage implements IStorage {
     // laissés « confirmed » et anonymes sur le calendrier (RDV fantômes).
     await db.update(appointments)
       .set({ status: "cancelled" } as any)
-      .where(and(eq(appointments.clientId, id), gte(appointments.startAt, Date.now())));
+      .where(and(hers, gte(appointments.startAt, Date.now())));
+    // Un lieu type (cabinet, visio…) reste ; une adresse saisie peut être celle de la cliente.
+    await db.update(appointments).set({ location: null } as any)
+      .where(and(hers, notInArray(appointments.location, ["cabinet", "visio", "domicile"])));
     await db.update(appointments)
-      .set({ clientId: null, clientFirstName: null, clientLastName: null, clientEmail: null, clientPhone: null } as any)
-      .where(eq(appointments.clientId, id));
+      .set({
+        clientId: null, clientFirstName: null, clientLastName: null, clientEmail: null, clientPhone: null,
+        notesBefore: null, googleMeetLink: null, confirmToken: null, cancelToken: null,
+      } as any)
+      .where(hers);
     await db.delete(clients).where(eq(clients.id, id));
   }
 
@@ -1112,6 +1143,27 @@ export class DatabaseStorage implements IStorage {
       eq(appointments.userId, userId),
       gte(appointments.startAt, debut),
       lte(appointments.startAt, fin),
+    ));
+  }
+
+  /**
+   * Rendez-vous non annulés qui occupent une partie de [from, to[, même commencés bien avant :
+   * des congés de deux semaines venus de Google comptent encore le dixième jour.
+   */
+  async listOverlapping(userId: number, from: number, to: number): Promise<BusyAppointment[]> {
+    return db.select({
+      id: appointments.id,
+      startAt: appointments.startAt,
+      endAt: appointments.endAt,
+      status: appointments.status,
+      clientFirstName: appointments.clientFirstName,
+      clientLastName: appointments.clientLastName,
+    }).from(appointments).where(and(
+      eq(appointments.userId, userId),
+      // Colonne sans NOT NULL : une ligne sans statut occupe quand même l'agenda.
+      sql`coalesce(${appointments.status}, 'confirmed') <> 'cancelled'`,
+      lt(appointments.startAt, to),
+      gt(appointments.endAt, from),
     ));
   }
 

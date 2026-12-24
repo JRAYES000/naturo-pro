@@ -1,567 +1,333 @@
 /**
- * BookingManage.tsx — Page publique d'annulation et de report de RDV
- * Route hash : /#/manage/:token
- * PHASE 3.5-B — token sécurisé, aucune authentification requise
+ * Gestion d'un rendez-vous par la cliente, sans compte : /#/manage/:token (lien reçu par e-mail).
  */
-import { useState, useMemo } from "react";
-import { useParams, useLocation } from "wouter";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, useParams } from "wouter";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Calendar,
-  Clock,
-  MapPin,
-  User,
-  Loader2,
-  AlertCircle,
-  CheckCircle2,
-  XCircle,
-  ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
+  Calendar, CalendarClock, CalendarX, Check, ChevronLeft, ChevronRight, CloudOff, Euro, Loader2, MapPin, User, Video, XCircle,
 } from "lucide-react";
+import type { AppointmentPlace } from "@shared/appointment-place";
+import type { AppointmentPayment } from "@shared/appointment-payment";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Badge } from "@/components/ui/badge";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import { civilDate, DayGrid, SlotGrid, TimezoneNotice } from "@/components/BookingSlots";
+import { LoadError } from "@/components/LoadError";
+import { PractitionerHeader } from "@/components/PractitionerHeader";
+import { PublicMessage } from "@/components/PublicMessage";
+import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
-// Page vue par la CLIENTE : heures au fuseau du cabinet (Europe/Paris), pas au sien.
-// Les alias gardent les appels existants inchangés.
-import {
-  formatHeureCabinet as formatTime,
-  formatJourCabinet as formatDay,
-  fuseauDifferentDuCabinet,
-  durationLabel,
-} from "@/lib/format";
 import { brandThemeVars } from "@/lib/brand-theme";
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-interface ManageAppointment {
-  id: number;
-  date: number;
-  time: number;
-  startAt: number;
-  endAt: number;
-  duration: number;
-  categoryName: string | null;
-  practitionerName: string | null;
-  practitionerSlug: string | null;
-  primaryColor: string | null;
-  accentColor: string | null;
-  address: string | null;
-  status: string;
-  clientFirstName: string | null;
-  clientLastName: string | null;
-}
+import { durationLabel, formatDateHeureCabinet, formatPrice } from "@/lib/format";
+import { retryTransient } from "@/lib/public-data";
+import { apiRequest } from "@/lib/queryClient";
 
 interface ManageData {
-  appointment: ManageAppointment;
+  appointment: {
+    id: number;
+    startAt: number;
+    endAt: number;
+    duration: number;
+    categoryName: string | null;
+    status: string;
+    cancelledBy: "client" | "practitioner" | null;
+    place: AppointmentPlace;
+    meetLink: string | null;
+    payment: AppointmentPayment;
+    practitionerName: string | null;
+    practitionerSlug: string | null;
+    practitionerPhotoUrl: string | null;
+    practitionerEmail: string | null;
+    primaryColor: string | null;
+    accentColor: string | null;
+  };
   canCancel: boolean;
   canReschedule: boolean;
+  cancelNoticeHours: number;
+  requiresApproval: boolean;
+  maxDaysAhead: number | null;
 }
 
-interface SlotsData {
-  slotsByDay: Record<string, string[]>;
-  durationMinutes: number;
-}
-
-// ─── Skeletons ────────────────────────────────────────────────────────────────
+/** « 2026-12-28 », à la date du poste : passer par l'UTC décalait la semaine d'un jour. */
+const dayKey = (d: Date) => d.toLocaleDateString("sv-SE");
+const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 
 function ManageSkeleton() {
   return (
-    <div className="min-h-screen leaf-bg bg-background" aria-busy="true" aria-label="Chargement">
-      <header className="border-b border-border bg-background/80 sticky top-0 z-30">
-        <div className="max-w-2xl mx-auto px-4 py-4">
-          <Skeleton className="h-7 w-36" />
+    <div className="leaf-bg min-h-screen" aria-busy="true" aria-label="Chargement du rendez-vous">
+      <div className="border-b border-border bg-background">
+        <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-2.5 sm:px-6">
+          <Skeleton className="h-10 w-10 rounded-full" />
+          <Skeleton className="h-5 w-40" />
         </div>
-      </header>
-      <div className="max-w-2xl mx-auto px-4 py-8 space-y-6">
-        <Skeleton className="h-6 w-64" />
-        <div className="card-naturo p-6 space-y-4">
-          <Skeleton className="h-5 w-48" />
-          <Skeleton className="h-4 w-full" />
-          <Skeleton className="h-4 w-3/4" />
-          <Skeleton className="h-4 w-1/2" />
-        </div>
-        <div className="flex gap-3">
-          <Skeleton className="h-11 flex-1 rounded-lg" />
-          <Skeleton className="h-11 flex-1 rounded-lg" />
-        </div>
+      </div>
+      <div className="mx-auto max-w-2xl space-y-6 px-4 py-8 sm:px-6">
+        <Skeleton className="h-8 w-56" />
+        <Skeleton className="h-52 rounded-lg" />
+        <Skeleton className="h-12 rounded-md" />
       </div>
     </div>
   );
 }
 
-function SlotsSkeleton() {
-  return (
-    <div className="grid grid-cols-3 sm:grid-cols-4 gap-3" aria-busy="true">
-      {Array.from({ length: 12 }).map((_, i) => (
-        <Skeleton key={i} className="h-12 rounded-lg" />
-      ))}
-    </div>
-  );
-}
+// ─── Choix d'un nouveau créneau, semaine par semaine ─────────────────────────
 
-// ─── Sub-components ───────────────────────────────────────────────────────────
-
-function StatusBadge({ status }: { status: string }) {
-  if (status === "cancelled") {
-    return (
-      <Badge variant="destructive" className="text-xs">
-        Annulé
-      </Badge>
-    );
-  }
-  if (status === "completed") {
-    return (
-      <Badge className="bg-emerald-600 text-white text-xs">
-        Terminé
-      </Badge>
-    );
-  }
-  return (
-    <Badge className="bg-primary text-primary-foreground text-xs">
-      Confirmé
-    </Badge>
-  );
-}
-
-// ─── Slot picker sub-component ────────────────────────────────────────────────
-
-function ManageSlotPicker({
-  token,
-  onSelect,
-}: {
-  token: string;
-  onSelect: (ms: number) => void;
-}) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+function ManageSlotPicker({ token, horizonDays, onSelect }: { token: string; horizonDays: number; onSelect: (ms: number) => void }) {
   const [weekOffset, setWeekOffset] = useState(0);
-
-  const from = new Date(today.getTime() + weekOffset * 7 * 86400000);
-  const to = new Date(from.getTime() + 7 * 86400000 - 1);
-  const fromStr = from.toISOString().slice(0, 10);
-  const toStr = to.toISOString().slice(0, 10);
-
-  const { data, isLoading, isError } = useQuery<SlotsData>({
-    queryKey: ["/api/public/manage", token, "slots", fromStr],
-    queryFn: () =>
-      apiRequest(
-        "GET",
-        `/api/public/manage/${token}/slots?from=${fromStr}&to=${toStr}`
-      ).then((r) => r.json()),
-    retry: 1,
-  });
-
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const hours = useRef<HTMLDivElement>(null);
 
-  // Days with slots in the current week window
-  const days = useMemo(() => {
-    if (!data?.slotsByDay) return [];
-    return Object.keys(data.slotsByDay).sort();
-  }, [data]);
+  const from = addDays(new Date(), weekOffset * 7);
+  const to = addDays(from, 6);
+  const hasNext = (weekOffset + 1) * 7 < horizonDays;
 
-  const slots = useMemo(() => {
-    if (!selectedDay || !data?.slotsByDay) return [];
-    return data.slotsByDay[selectedDay] || [];
-  }, [selectedDay, data]);
+  const { data, isLoading, error, refetch } = useQuery<{ slotsByDay: Record<string, string[]> }>({
+    queryKey: ["/api/public/manage", token, "slots", dayKey(from)],
+    queryFn: async () => (await apiRequest("GET", `/api/public/manage/${token}/slots?from=${dayKey(from)}&to=${dayKey(to)}`)).json(),
+    retry: retryTransient,
+  });
+  const slotsByDay = data?.slotsByDay ?? {};
+  const days = Object.keys(slotsByDay).sort();
+  const slots = (selectedDay && slotsByDay[selectedDay]) || [];
+
+  // Les heures s'ouvrent sous la grille, souvent hors de l'écran d'un téléphone.
+  useEffect(() => {
+    if (!selectedDay) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    hours.current?.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+  }, [selectedDay]);
+
+  const move = (delta: number) => { setWeekOffset((w) => w + delta); setSelectedDay(null); };
+  const short = (d: Date, year?: boolean) => d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: year ? "numeric" : undefined });
 
   return (
     <div className="space-y-4">
-      {/* Week navigation */}
       <div className="flex items-center justify-between gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => { setWeekOffset(w => w - 1); setSelectedDay(null); }}
-          disabled={weekOffset === 0}
-
-        >
-          <ChevronLeft />
+        <Button variant="outline" size="icon" onClick={() => move(-1)} disabled={weekOffset === 0} aria-label="Semaine précédente" data-testid="button-previous-week">
+          <ChevronLeft aria-hidden="true" />
         </Button>
-        <span className="text-sm text-muted-foreground font-medium">
-          {from.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}
-          {" — "}
-          {to.toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" })}
-        </span>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => { setWeekOffset(w => w + 1); setSelectedDay(null); }}
-
-        >
-          <ChevronRight />
+        <span className="text-center text-sm font-semibold" aria-live="polite">Du {short(from)} au {short(to, true)}</span>
+        <Button variant="outline" size="icon" onClick={() => move(1)} disabled={!hasNext} aria-label="Semaine suivante" data-testid="button-next-week">
+          <ChevronRight aria-hidden="true" />
         </Button>
       </div>
 
-      {/* Day selector */}
-      {isLoading && <SlotsSkeleton />}
-      {isError && (
-        <div className="flex items-center gap-2 text-destructive text-sm py-4">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          Impossible de charger les créneaux.
+      {isLoading ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-busy="true" aria-label="Chargement des créneaux">
+          {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-32 rounded-lg" />)}
         </div>
+      ) : !data ? (
+        <LoadError what="les créneaux" error={error} onRetry={refetch} />
+      ) : days.length === 0 ? (
+        <div className="card-naturo py-8 text-center" data-testid="text-empty-week">
+          <p className="font-bold text-heading">Aucun créneau libre cette semaine</p>
+          {hasNext && <Button className="mt-4" onClick={() => move(1)} data-testid="button-see-next-week">Voir la semaine suivante</Button>}
+        </div>
+      ) : (
+        <DayGrid days={days} slotsByDay={slotsByDay} selected={selectedDay} onSelect={(d) => setSelectedDay(selectedDay === d ? null : d)} />
       )}
-      {data && (
-        <>
-          {days.length === 0 ? (
-            <p className="text-muted-foreground text-sm text-center py-6">
-              Aucun créneau disponible cette semaine.
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {days.map((day) => {
-                const d = new Date(day + "T00:00:00");
-                const count = data.slotsByDay[day]?.length ?? 0;
-                const isSelected = selectedDay === day;
-                return (
-                  <button
-                    key={day}
-                    onClick={() => setSelectedDay(isSelected ? null : day)}
-                    className={`card-naturo py-4 px-3 flex flex-col items-center gap-1 transition-all cursor-pointer border-2 ${
-                      isSelected
-                        ? "border-primary bg-primary/10"
-                        : "border-transparent hover:border-primary/50"
-                    }`}
-                  >
-                    <span className="text-xs text-muted-foreground capitalize">
-                      {d.toLocaleDateString("fr-FR", { weekday: "short" })}
-                    </span>
-                    <span className="text-2xl font-bold text-foreground">
-                      {d.getDate()}
-                    </span>
-                    <span className="text-xs text-muted-foreground capitalize">
-                      {d.toLocaleDateString("fr-FR", { month: "short" })}
-                    </span>
-                    <span className="text-xs text-primary font-medium">
-                      {count} {count > 1 ? "créneaux" : "créneau"}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
 
-          {/* Time slots for selected day */}
-          {selectedDay && slots.length > 0 && (
-            <div className="space-y-2 mt-4">
-              <p className="text-sm font-medium text-foreground">
-                Choisir l'heure du{" "}
-                {new Date(selectedDay + "T00:00:00").toLocaleDateString("fr-FR", {
-                  weekday: "long",
-                  day: "numeric",
-                  month: "long",
-                })}
-              </p>
-              {fuseauDifferentDuCabinet() && (
-                <p className="text-xs text-muted-foreground" data-testid="text-timezone-notice-manage">
-                  <Clock className="inline-block h-3.5 w-3.5 align-[-2px] mr-1.5" aria-hidden="true" />Horaires en <strong>heure française</strong> (fuseau du cabinet).
-                </p>
-              )}
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
-                {slots.map((iso) => {
-                  const ms = new Date(iso).getTime();
-                  return (
-                    <button
-                      key={iso}
-                      data-testid={`slot-${ms}`}
-                      onClick={() => onSelect(ms)}
-                      className="rounded-lg py-3 text-sm font-bold border-2 border-primary text-primary hover:bg-primary hover:text-primary-foreground transition-colors"
-                    >
-                      {formatTime(iso)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </>
+      {selectedDay && slots.length > 0 && (
+        <div ref={hours} className="space-y-3 pt-2">
+          <h2 className="text-lg">Le {civilDate(selectedDay).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</h2>
+          <TimezoneNotice at={slots[0]} testid="text-timezone-notice-manage" />
+          <SlotGrid slots={slots} testid={(iso) => `slot-${new Date(iso).getTime()}`} onSelect={(iso) => onSelect(new Date(iso).getTime())} />
+        </div>
       )}
     </div>
   );
 }
 
-// ─── Main component ───────────────────────────────────────────────────────────
+function Line({ icon: Icon, children, testid }: { icon: typeof Calendar; children: ReactNode; testid?: string }) {
+  return (
+    <li className="flex items-start gap-3">
+      <Icon className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+      <div className="min-w-0 [overflow-wrap:anywhere]" data-testid={testid}>{children}</div>
+    </li>
+  );
+}
 
-type PageState =
-  | "loading"
-  | "error"
-  | "cancelled_already"
-  | "active"
-  | "confirm_cancel"
-  | "reschedule"
-  | "done_cancelled"
-  | "done_rescheduled";
+const linkButton = (href: string, label: ReactNode, variant: "default" | "outline" = "default", testid?: string) => (
+  <Button asChild size="lg" variant={variant} data-testid={testid}><Link href={href}>{label}</Link></Button>
+);
 
 export default function BookingManage() {
-  const { token } = useParams<{ token: string }>();
-  const [, navigate] = useLocation();
+  const { token = "" } = useParams<{ token: string }>();
   const { toast } = useToast();
-
-  // UI states
+  const queryClient = useQueryClient();
+  const [step, setStep] = useState<"main" | "reschedule" | "moved">("main");
   const [showCancelDialog, setShowCancelDialog] = useState(false);
-  const [step, setStep] = useState<"main" | "reschedule" | "done_cancel" | "done_reschedule">("main");
-  const [newToken, setNewToken] = useState<string | null>(null);
-  const [selectedSlotMs, setSelectedSlotMs] = useState<number | null>(null);
-  const [showRescheduleConfirm, setShowRescheduleConfirm] = useState(false);
+  const [slotMs, setSlotMs] = useState<number | null>(null);
 
-  // Fetch appointment data
-  const { data, isLoading, isError } = useQuery<ManageData>({
-    queryKey: ["/api/public/manage", token],
-    queryFn: () =>
-      apiRequest("GET", `/api/public/manage/${token}`).then((r) => r.json()),
-    retry: false,
+  const queryKey = ["/api/public/manage", token];
+  const { data, isLoading, error, refetch } = useQuery<ManageData>({
+    queryKey,
+    queryFn: async () => (await apiRequest("GET", `/api/public/manage/${token}`)).json(),
+    retry: retryTransient,
     enabled: !!token,
   });
 
-  // Cancel mutation
+  /** Refus du serveur : l'écran se remet à jour, le bouton refusé disparaît. */
+  const refused = (title: string) => (e: Error) => {
+    toast({ title, description: e.message, variant: "destructive" });
+    void queryClient.invalidateQueries({ queryKey });
+  };
+
   const cancelMutation = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", `/api/public/manage/${token}/cancel`).then((r) => r.json()),
-    onSuccess: () => {
-      setShowCancelDialog(false);
-      setStep("done_cancel");
-    },
-    onError: (e: any) => {
-      toast({
-        title: "Erreur",
-        description: e?.message || "Impossible d'annuler le rendez-vous.",
-        variant: "destructive",
-      });
-    },
+    mutationFn: () => apiRequest("POST", `/api/public/manage/${token}/cancel`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+    onError: refused("Annulation impossible"),
+    onSettled: () => setShowCancelDialog(false),
   });
 
-  // Reschedule mutation
   const rescheduleMutation = useMutation({
-    mutationFn: (newStartMs: number) =>
-      apiRequest("POST", `/api/public/manage/${token}/reschedule`, {
-        newStartMs,
-      }).then((r) => r.json()),
-    onSuccess: (data) => {
-      setShowRescheduleConfirm(false);
-      setNewToken(data.newToken);
-      setStep("done_reschedule");
+    mutationFn: async (newStartMs: number) => (await apiRequest("POST", `/api/public/manage/${token}/reschedule`, { newStartMs })).json(),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey });
+      setSlotMs(null);
+      setStep("moved");
     },
-    onError: (e: any) => {
-      toast({
-        title: "Créneau indisponible",
-        description: e?.message || "Ce créneau n'est plus disponible.",
-        variant: "destructive",
-      });
+    onError: (e: Error & { code?: string }) => {
+      setSlotMs(null);
+      refused(e.code === "SLOT_TAKEN" ? "Ce créneau n'est plus libre" : "Report impossible")(e);
+      if (e.code && e.code !== "SLOT_TAKEN") setStep("main");
     },
   });
 
-  const appt = data?.appointment;
-  const canCancel = data?.canCancel ?? false;
-  const canReschedule = data?.canReschedule ?? false;
-
-  // ── Screens ────────────────────────────────────────────────────────────────
+  useEffect(() => { window.scrollTo(0, 0); }, [step]);
 
   if (isLoading) return <ManageSkeleton />;
 
-  // Error / not found
-  if (isError || (!isLoading && !data)) {
+  if (!data) {
+    const { status, body, message } = (error ?? {}) as { status?: number; body?: any; message?: string };
+    if (status === 410) {
+      return (
+        <PublicMessage
+          icon={CalendarClock} title="Ce rendez-vous est passé" testid="manage-page-past"
+          action={body?.practitionerSlug
+            ? linkButton(`/p/${body.practitionerSlug}/book`, "Reprendre rendez-vous", "default", "button-book-again")
+            : linkButton("/", "Aller à l'accueil", "outline")}
+        >
+          {body?.startAt && <p>Il était prévu le {formatDateHeureCabinet(body.startAt)}{body.practitionerName ? `, avec ${body.practitionerName}` : ""}.</p>}
+        </PublicMessage>
+      );
+    }
+    if (status === 404 || !token) {
+      return (
+        <PublicMessage
+          icon={CalendarX} title="Ce lien n'est pas valable" testid="manage-page-error"
+          action={linkButton("/", "Aller à l'accueil", "outline", "button-go-home")}
+        >
+          <p>Vérifiez que l'adresse est complète, ou ouvrez le dernier e-mail reçu de votre praticienne.</p>
+        </PublicMessage>
+      );
+    }
     return (
-      <div className="min-h-screen leaf-bg bg-background flex items-center justify-center p-4">
-        <Card className="max-w-md w-full">
-          <CardContent className="pt-8 pb-8 flex flex-col items-center gap-4 text-center">
-            <div className="w-14 h-14 rounded-full bg-destructive/10 flex items-center justify-center">
-              <XCircle className="h-7 w-7 text-destructive" />
-            </div>
-            <h1 className="text-xl font-bold text-foreground">
-              Ce lien n'est plus valide
-            </h1>
-            <p className="text-muted-foreground text-sm">
-              Ce lien a expiré ou n'est pas reconnu. Si vous avez besoin d'aide,
-              contactez directement votre praticienne.
-            </p>
-          </CardContent>
-        </Card>
-      </div>
+      <PublicMessage
+        icon={CloudOff} title="Impossible de charger votre rendez-vous" testid="manage-page-error"
+        action={<Button size="lg" onClick={() => void refetch()} data-testid="button-retry-load">Réessayer</Button>}
+      >
+        <p>{message || "Vérifiez votre connexion, puis réessayez."}</p>
+      </PublicMessage>
     );
   }
 
-  if (!appt) return null;
+  const { appointment: appt, canCancel, canReschedule, cancelNoticeHours } = data;
+  const theme = brandThemeVars(appt.primaryColor, appt.accentColor);
+  const practitioner = appt.practitionerName || "Votre praticienne";
+  const page = appt.practitionerSlug ? `/p/${appt.practitionerSlug}` : null;
+  const date = formatDateHeureCabinet(appt.startAt);
+  const deposit = appt.payment.paidCents;
+  const pending = appt.status === "pending";
 
-  const isCancelled = appt.status === "cancelled";
-
-  // ── Done: cancelled ─────────────────────────────────────────────────────────
-  if (step === "done_cancel" || (isCancelled && step === "main" && !canCancel && !canReschedule)) {
+  if (appt.status === "cancelled") {
     return (
-      <div className="min-h-screen leaf-bg bg-background flex items-center justify-center p-4" style={brandThemeVars(appt?.primaryColor, appt?.accentColor)}>
-        <Card className="max-w-md w-full">
-          <CardContent className="pt-8 pb-8 flex flex-col items-center gap-4 text-center">
-            <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center">
-              <CheckCircle2 className="h-7 w-7 text-primary" />
-            </div>
-            <h1 className="text-xl font-bold text-foreground">
-              {step === "done_cancel" ? "RDV annulé" : "Ce RDV a été annulé"}
-            </h1>
-            <div className="text-sm text-muted-foreground space-y-1">
-              {appt.categoryName && <p className="font-medium text-foreground">{appt.categoryName}</p>}
-              <p data-testid="text-rdv-date">
-                {formatDay(appt.startAt)} à {formatTime(appt.startAt)}
-              </p>
-              {appt.practitionerName && <p>avec {appt.practitionerName}</p>}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Votre praticienne a été prévenue.
-            </p>
-            {appt.practitionerSlug && (
-              <Button
-                variant="outline"
-                size="lg" className="mt-2"
-                onClick={() => navigate(`/p/${appt.practitionerSlug}`)}
-              >
-                <ArrowLeft />
-                Retour à la page du cabinet
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+      <PublicMessage
+        icon={CalendarX} style={theme} title={appt.cancelledBy === "client" ? "Votre rendez-vous est annulé" : "Ce rendez-vous n'est plus prévu"} testid="manage-page-cancelled"
+        action={page && (
+          <>
+            {linkButton(`${page}/book`, "Reprendre rendez-vous", "default", "button-book-again")}
+            {linkButton(page, `Voir la page de ${practitioner}`, "outline")}
+          </>
+        )}
+      >
+        <p className="text-foreground" data-testid="text-rdv-date">
+          {appt.categoryName && <strong className="block">{appt.categoryName}</strong>}
+          <span className="block first-letter:uppercase">{date}</span>
+        </p>
+        <p>
+          {appt.cancelledBy === "client"
+            ? `${practitioner} a été prévenue.`
+            : `${practitioner} l'a annulé ou n'a pas pu accepter votre demande.`}
+        </p>
+        {deposit > 0 && (
+          <p data-testid="text-deposit">Vous aviez versé {formatPrice(deposit)}. Pour savoir ce que devient cette somme, contactez {practitioner}.</p>
+        )}
+      </PublicMessage>
     );
   }
 
-  // ── Done: rescheduled ───────────────────────────────────────────────────────
-  if (step === "done_reschedule" && newToken) {
+  if (step === "moved") {
     return (
-      <div className="min-h-screen leaf-bg bg-background flex items-center justify-center p-4" style={brandThemeVars(appt?.primaryColor, appt?.accentColor)}>
-        <Card className="max-w-md w-full">
-          <CardContent className="pt-8 pb-8 flex flex-col items-center gap-4 text-center">
-            <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center">
-              <CheckCircle2 className="h-7 w-7 text-primary" />
-            </div>
-            <h1 className="text-xl font-bold text-foreground">RDV reporté !</h1>
-            <p className="text-sm text-muted-foreground">
-              Votre nouveau rendez-vous a été enregistré.
-              {selectedSlotMs && (
-                <span className="block mt-1 font-medium text-foreground">
-                  {formatDay(selectedSlotMs)} à {formatTime(selectedSlotMs)}
-                </span>
-              )}
-            </p>
-            <div className="flex flex-col gap-2 w-full mt-2">
-              <Button
-                size="lg" className="bg-primary hover:bg-primary/90 text-primary-foreground"
-                onClick={() => navigate(`/manage/${newToken}`)}
-              >
-                Gérer le nouveau RDV
-              </Button>
-              {appt.practitionerSlug && (
-                <Button
-                  variant="outline"
-                  size="lg"
-                  onClick={() => navigate(`/p/${appt.practitionerSlug}`)}
-                >
-                  Retour à la page du cabinet
-                </Button>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      <PublicMessage
+        icon={Check} style={theme} title={pending ? "Demande déplacée" : "Rendez-vous déplacé"} testid="manage-page-moved"
+        action={
+          <>
+            <Button size="lg" onClick={() => setStep("main")} data-testid="button-manage-new">Voir mon rendez-vous</Button>
+            {page && linkButton(page, `Voir la page de ${practitioner}`, "outline")}
+          </>
+        }
+      >
+        <p className="font-bold text-foreground first-letter:uppercase" data-testid="text-new-date">{date}</p>
+        <p>
+          {pending
+            ? `${practitioner} doit encore accepter ce nouvel horaire : elle vous répond par e-mail sous 48 h. L'ancien créneau n'est plus retenu.`
+            : "Une confirmation vous est envoyée par e-mail."}
+        </p>
+      </PublicMessage>
     );
   }
 
-  // ── Reschedule step ─────────────────────────────────────────────────────────
+  const header = (
+    <PractitionerHeader name={practitioner} photoUrl={appt.practitionerPhotoUrl} href={page ?? undefined} className="max-w-2xl" />
+  );
+
   if (step === "reschedule") {
     return (
-      <div className="min-h-screen leaf-bg bg-background" style={brandThemeVars(appt?.primaryColor, appt?.accentColor)}>
-        <header className="border-b border-border bg-background/80 sticky top-0 z-30">
-          <div className="max-w-2xl mx-auto px-4 sm:px-6 py-4 flex items-center gap-3">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => { setStep("main"); setSelectedSlotMs(null); setShowRescheduleConfirm(false); }}
+      <div className="leaf-bg min-h-screen" style={theme}>
+        {header}
+        <main className="mx-auto max-w-2xl px-4 py-6 sm:px-6 sm:py-8">
+          <Button variant="ghost" className="-ml-3 mb-2 px-3 text-muted-foreground" onClick={() => setStep("main")} data-testid="button-back-main">
+            <ChevronLeft aria-hidden="true" /> Mon rendez-vous
+          </Button>
+          <h1 className="text-2xl text-heading">Choisissez un nouveau créneau</h1>
+          <p className="mb-6 mt-1 text-muted-foreground">Aujourd'hui prévu le {date}, {durationLabel(appt.duration)}.</p>
+          <ManageSlotPicker token={token} horizonDays={data.maxDaysAhead || 365} onSelect={setSlotMs} />
+        </main>
 
-            >
-              <ArrowLeft />
-              Retour
-            </Button>
-            <span className="font-bold text-foreground">Reporter le RDV</span>
-          </div>
-        </header>
-
-        <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-          {/* Current appointment recap */}
-          <Card>
-            <CardContent className="pt-4 pb-4">
-              <p className="text-xs text-muted-foreground mb-1">RDV actuel</p>
-              <p className="font-medium text-foreground">
-                {formatDay(appt.startAt)} à {formatTime(appt.startAt)}
-                {appt.duration && ` · ${durationLabel(appt.duration)}`}
-              </p>
-            </CardContent>
-          </Card>
-
-          {/* Slot picker */}
-          <div>
-            <h2 className="text-lg font-bold text-foreground mb-4">
-              Choisir un nouveau créneau
-            </h2>
-            <ManageSlotPicker
-              token={token!}
-              onSelect={(ms) => {
-                setSelectedSlotMs(ms);
-                setShowRescheduleConfirm(true);
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Reschedule confirmation dialog */}
-        <Dialog open={showRescheduleConfirm} onOpenChange={setShowRescheduleConfirm}>
-          <DialogContent className="rounded-lg">
+        <Dialog open={slotMs !== null} onOpenChange={(open) => { if (!open && !rescheduleMutation.isPending) setSlotMs(null); }}>
+          <DialogContent>
             <DialogHeader>
-              <DialogTitle>Confirmer le report</DialogTitle>
+              <DialogTitle>Déplacer le rendez-vous ?</DialogTitle>
               <DialogDescription>
-                Votre RDV actuel sera annulé et remplacé par :
+                {data.requiresApproval || pending
+                  ? `${practitioner} devra accepter ce nouvel horaire. Le créneau actuel sera libéré tout de suite.`
+                  : "Le créneau actuel sera libéré."}
               </DialogDescription>
             </DialogHeader>
-            {selectedSlotMs && (
-              <div className="card-naturo p-4 text-center">
-                <p className="font-bold text-foreground text-lg">
-                  {formatDay(selectedSlotMs)}
-                </p>
-                <p className="text-primary font-bold text-xl">
-                  {formatTime(selectedSlotMs)}
-                </p>
-                {appt.duration && (
-                  <p className="text-muted-foreground text-sm">
-                    Durée : {durationLabel(appt.duration)}
-                  </p>
-                )}
-              </div>
+            {slotMs !== null && (
+              <p className="rounded-lg bg-secondary/50 p-4 text-center font-bold first-letter:uppercase" data-testid="text-new-slot">{formatDateHeureCabinet(slotMs)}</p>
             )}
-            <DialogFooter className="gap-2 sm:gap-0">
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setSlotMs(null)} disabled={rescheduleMutation.isPending}>Changer de créneau</Button>
               <Button
-                variant="outline"
-                onClick={() => setShowRescheduleConfirm(false)}
-                size="lg"
+                onClick={() => slotMs !== null && rescheduleMutation.mutate(slotMs)}
+                disabled={rescheduleMutation.isPending} data-testid="button-confirm-reschedule"
               >
-                Changer de créneau
-              </Button>
-              <Button
-                data-testid="button-confirm-reschedule"
-                onClick={() => selectedSlotMs && rescheduleMutation.mutate(selectedSlotMs)}
-                disabled={rescheduleMutation.isPending}
-                size="lg" className="bg-primary hover:bg-primary/90 text-primary-foreground"
-              >
-                {rescheduleMutation.isPending ? (
-                  <Loader2 className="animate-spin" />
-                ) : null}
-                Confirmer le report
+                {rescheduleMutation.isPending && <Loader2 className="animate-spin" aria-hidden="true" />} Confirmer le report
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -570,155 +336,84 @@ export default function BookingManage() {
     );
   }
 
-  // ── Main view ────────────────────────────────────────────────────────────────
+  const deadline = cancelNoticeHours > 0 ? formatDateHeureCabinet(appt.startAt - cancelNoticeHours * 3600000) : null;
+  const contact = appt.practitionerEmail
+    ? <a href={`mailto:${appt.practitionerEmail}`} className="font-semibold text-primary underline underline-offset-2" data-testid="link-contact">{appt.practitionerEmail}</a>
+    : practitioner;
+
   return (
-    <div className="min-h-screen leaf-bg bg-background" style={brandThemeVars(appt?.primaryColor, appt?.accentColor)}>
-      <header className="border-b border-border bg-background/80 sticky top-0 z-30">
-        <div className="max-w-2xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
-          <span className="font-bold text-foreground text-lg">Mon rendez-vous</span>
-          {appt.practitionerSlug && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => navigate(`/p/${appt.practitionerSlug}`)}
-              className="text-muted-foreground"
-            >
-              <ArrowLeft />
-              Retour
-            </Button>
-          )}
+    <div className="leaf-bg min-h-screen" style={theme}>
+      {header}
+      <main className="mx-auto max-w-2xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl text-heading">Votre rendez-vous</h1>
+          <StatusBadge domain="appointment" status={appt.status} />
         </div>
-      </header>
+        {pending && (
+          <p className="text-muted-foreground" data-testid="text-pending">{practitioner} n'a pas encore répondu. Vous recevrez un e-mail dès sa réponse.</p>
+        )}
 
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        {/* Status */}
-        <div className="flex items-center gap-2">
-          <StatusBadge status={appt.status} />
-          {isCancelled && (
-            <span className="text-sm text-muted-foreground">Ce RDV a été annulé</span>
-          )}
-        </div>
-
-        {/* RDV summary card */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-lg font-bold text-foreground flex items-center gap-2">
-              {appt.categoryName || "Rendez-vous"}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {/* Date */}
-            <div className="flex items-start gap-3">
-              <Calendar className="h-5 w-5 text-primary shrink-0 mt-0.5" />
-              <div>
-                <p
-                  className="font-medium text-foreground capitalize"
-                  data-testid="text-rdv-date"
-                >
-                  {formatDay(appt.startAt)}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {formatTime(appt.startAt)}
-                  {appt.duration ? ` · ${durationLabel(appt.duration)}` : ""}
-                </p>
-              </div>
-            </div>
-
-            {/* Practitioner */}
-            {appt.practitionerName && (
-              <div className="flex items-center gap-3">
-                <User className="h-5 w-5 text-primary shrink-0" />
-                <p className="text-foreground">{appt.practitionerName}</p>
-              </div>
+        <section className="card-naturo">
+          <h2 className="mb-4 text-lg">{appt.categoryName || "Rendez-vous"}</h2>
+          <ul className="space-y-3">
+            <Line icon={Calendar} testid="text-rdv-date">
+              <span className="block font-semibold first-letter:uppercase">{date}</span>
+              <span className="text-sm text-muted-foreground">{durationLabel(appt.duration)}</span>
+            </Line>
+            <Line icon={User}>{practitioner}</Line>
+            <Line icon={MapPin} testid="text-rdv-place">{appt.place.label}</Line>
+            {appt.place.kind === "visio" && !pending && (
+              <Line icon={Video} testid="text-rdv-visio">
+                {appt.meetLink
+                  ? <a href={appt.meetLink} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline underline-offset-2">Rejoindre la séance</a>
+                  : "Le lien vous sera envoyé par e-mail."}
+              </Line>
             )}
+            {deposit > 0 && <Line icon={Euro} testid="text-deposit">{appt.payment.label}</Line>}
+          </ul>
+        </section>
 
-            {/* Address */}
-            {appt.address && (
-              <div className="flex items-start gap-3">
-                <MapPin className="h-5 w-5 text-primary shrink-0 mt-0.5" />
-                <p className="text-muted-foreground text-sm">{appt.address}</p>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Actions */}
         {canCancel || canReschedule ? (
-          <div className="flex flex-col sm:flex-row gap-3">
-            {canReschedule && (
-              <Button
-                data-testid="button-reschedule-rdv"
-                variant="outline"
-                size="lg" className="flex-1 border-primary text-primary hover:bg-primary hover:text-primary-foreground"
-                onClick={() => setStep("reschedule")}
-              >
-                <Clock />
-                Reporter à une autre date
-              </Button>
-            )}
-            {canCancel && (
-              <Button
-                data-testid="button-cancel-rdv"
-                variant="outline"
-                size="lg" className="flex-1 border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground"
-                onClick={() => setShowCancelDialog(true)}
-              >
-                <XCircle />
-                Annuler le RDV
-              </Button>
-            )}
+          <div className="space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row">
+              {canReschedule && (
+                <Button size="lg" className="sm:flex-1" onClick={() => setStep("reschedule")} data-testid="button-reschedule-rdv">
+                  <CalendarClock aria-hidden="true" /> Changer de date
+                </Button>
+              )}
+              {canCancel && (
+                <Button size="lg" variant="outline" className="text-destructive sm:flex-1" onClick={() => setShowCancelDialog(true)} data-testid="button-cancel-rdv">
+                  <XCircle aria-hidden="true" /> Annuler le rendez-vous
+                </Button>
+              )}
+            </div>
+            {!canReschedule && <p className="text-sm text-muted-foreground">Pour changer de date, contactez {contact}.</p>}
+            {deadline && <p className="text-sm text-muted-foreground" data-testid="text-deadline">Annulation et changement de date possibles jusqu'au {deadline}.</p>}
           </div>
         ) : (
-          !isCancelled && (
-            <p className="text-sm text-muted-foreground text-center">
-              Ce rendez-vous est passé et ne peut plus être modifié.
-            </p>
-          )
+          <p className="rounded-lg bg-secondary/50 p-4 text-sm" data-testid="text-too-late">
+            L'annulation et le changement de date en ligne ne sont plus possibles moins de {cancelNoticeHours}&nbsp;h avant le rendez-vous. Contactez {contact}.
+          </p>
         )}
-      </div>
+      </main>
 
-      {/* Cancel confirmation dialog */}
-      <Dialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
-        <DialogContent className="rounded-lg">
+      <Dialog open={showCancelDialog} onOpenChange={(open) => { if (!cancelMutation.isPending) setShowCancelDialog(open); }}>
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>Annuler le rendez-vous ?</DialogTitle>
-            <DialogDescription>
-              Cette action est irréversible. Votre praticienne sera prévenue.
-            </DialogDescription>
+            <DialogDescription>{practitioner} sera prévenue et le créneau sera libéré.</DialogDescription>
           </DialogHeader>
-          <div className="card-naturo p-4 text-center">
-            <p
-              className="font-bold text-foreground"
-              data-testid="text-rdv-date"
-            >
-              {formatDay(appt.startAt)}
-            </p>
-            <p className="text-primary font-bold text-lg">
-              {formatTime(appt.startAt)}
-            </p>
-            {appt.categoryName && (
-              <p className="text-muted-foreground text-sm">{appt.categoryName}</p>
-            )}
-          </div>
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button
-              variant="outline"
-              onClick={() => setShowCancelDialog(false)}
-              size="lg"
-            >
-              Conserver le RDV
-            </Button>
-            <Button
-              data-testid="button-confirm-cancel"
-              variant="destructive"
-              onClick={() => cancelMutation.mutate()}
-              disabled={cancelMutation.isPending}
-              size="lg"
-            >
-              {cancelMutation.isPending ? (
-                <Loader2 className="animate-spin" />
-              ) : null}
-              Confirmer l'annulation
+          <p className="rounded-lg bg-secondary/50 p-4 text-center">
+            {appt.categoryName && <strong className="block">{appt.categoryName}</strong>}
+            <span className="block first-letter:uppercase">{date}</span>
+          </p>
+          {deposit > 0 && (
+            <p className="text-sm" data-testid="text-cancel-deposit">Vous avez versé {formatPrice(deposit)}. Pour savoir ce que devient cette somme, contactez {practitioner}.</p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowCancelDialog(false)} disabled={cancelMutation.isPending}>Garder le rendez-vous</Button>
+            <Button variant="destructive" onClick={() => cancelMutation.mutate()} disabled={cancelMutation.isPending} data-testid="button-confirm-cancel">
+              {cancelMutation.isPending && <Loader2 className="animate-spin" aria-hidden="true" />} Confirmer l'annulation
             </Button>
           </DialogFooter>
         </DialogContent>

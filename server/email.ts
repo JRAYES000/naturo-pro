@@ -5,6 +5,7 @@
 import { Resend } from "resend";
 import type { Appointment, AppointmentCategory, Client, User } from "@shared/schema";
 import { APP_TZ } from "./timezone";
+import { formatPrice as formatAmount } from "@shared/format";
 
 // Cache des instances Resend par clé (une praticienne = une clé)
 const resendCache = new Map<string, Resend>();
@@ -435,19 +436,24 @@ export function renderClientCancellationEmail(opts: {
   clientName: string;
   rdvDateText: string;
   appUrl: string;
+  /** Acompte encaissé en ligne : la praticienne décide de ce qu'il devient. */
+  depositCents?: number | null;
 }): { subject: string; html: string; text: string } {
   const subject = `Annulation : ${opts.clientName} — ${opts.rdvDateText}`;
+  const deposit = opts.depositCents
+    ? `Acompte de ${formatAmount(opts.depositCents)} encaissé : à rembourser ou à conserver selon vos conditions.` : "";
   const body = `
     <h1>Annulation reçue</h1>
     <p>Bonjour ${escapeHtml(opts.practitionerFirstName)},</p>
-    <p><strong>${escapeHtml(opts.clientName)}</strong> vient d'annuler son rendez-vous du <strong>${escapeHtml(opts.rdvDateText)}</strong> via le lien envoyé dans l'email de rappel.</p>
+    <p><strong>${escapeHtml(opts.clientName)}</strong> vient d'annuler son rendez-vous du <strong>${escapeHtml(opts.rdvDateText)}</strong> depuis son lien de gestion.</p>
     <p>Le créneau est désormais libre dans votre agenda.</p>
+    ${deposit ? `<p><strong>${escapeHtml(deposit)}</strong></p>` : ""}
     <div class="btn-row">
       <a href="${escapeHtml(opts.appUrl)}/#/app/agenda" class="btn btn-primary">Ouvrir mon agenda</a>
     </div>
   `;
   const html = emailShell(subject, body);
-  const text = `${opts.clientName} a annulé son RDV du ${opts.rdvDateText}. Créneau libéré.`;
+  const text = `${opts.clientName} a annulé son rendez-vous du ${opts.rdvDateText}. Créneau libéré.${deposit ? ` ${deposit}` : ""}`;
   return { subject, html, text };
 }
 

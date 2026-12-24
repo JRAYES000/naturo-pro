@@ -38,20 +38,27 @@ export function slugError(slug: string): string | null {
   return null;
 }
 
-/** Transforme un nom en slug valide (accents retirés, espaces en tirets). */
-export function slugify(text: string): string {
+/** Adresse en cours de frappe : accents retirés, espaces en tirets. Le tiret final reste, sinon « marie- » ne se tape pas. */
+export function typeSlug(text: string): string {
   return text
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
+    .replace(/^-/, "")
     .slice(0, 60);
 }
 
-export const BIO_RECOMMENDED = 300;
+/** Transforme un nom en adresse valide. */
+export const slugify = (text: string): string => typeSlug(text).replace(/-$/, "");
 
-export type CompletenessField = "name" | "photoUrl" | "bio" | "city" | "phone" | "specialties";
+export const BIO_RECOMMENDED = 300;
+/** Sur la page et dans l'aperçu tant que la présentation est vide. */
+export const DEFAULT_BIO = "Naturopathe à votre écoute pour vous accompagner vers une santé naturelle.";
+/** Présentation telle qu'elle s'affiche : une ligne vide sépare deux paragraphes, jamais plus. */
+export const displayBio = (bio: string | null | undefined): string => bio?.trim().replace(/\n\s*\n\s*/g, "\n\n") || DEFAULT_BIO;
+
+export type CompletenessField = "name" | "photoUrl" | "bio" | "city" | "specialties";
 
 /** Complétude du profil public : champs qui valorisent la page, dans l'ordre du formulaire. */
 export function completeness(draft: any): {
@@ -63,7 +70,6 @@ export function completeness(draft: any): {
     [!!draft.photoUrl?.trim(), "photoUrl", "Photo"],
     [(draft.bio?.trim().length || 0) >= BIO_RECOMMENDED, "bio", `Bio (${BIO_RECOMMENDED} caractères)`],
     [!!draft.city?.trim(), "city", "Ville"],
-    [!!draft.phone?.trim(), "phone", "Téléphone"],
     [(draft.specialties?.length || 0) > 0, "specialties", "Spécialités"],
   ];
   const done = checks.filter(([ok]) => ok).length;
@@ -122,10 +128,4 @@ export function contrastRatio(a: string, b: string): number | null {
   if (la === null || lb === null) return null;
   const [hi, lo] = la > lb ? [la, lb] : [lb, la];
   return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
-}
-
-/** Le texte blanc des boutons reste lisible sur la couleur principale (WCAG AA, texte gras). */
-export function primaryIsReadable(primary: string): boolean {
-  const r = contrastRatio(primary, "#ffffff");
-  return r === null || r >= 3;
 }

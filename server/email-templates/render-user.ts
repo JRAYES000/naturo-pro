@@ -18,13 +18,15 @@ export async function renderUserTemplate(
   userId: number,
   kind: EmailKind,
   vars: TemplateVars,
+  /** Paragraphe propre à ce rendez-vous (acompte versé), ajouté sous le texte du modèle. HTML déjà échappé. */
+  extraHtml = "",
 ): Promise<{ subject: string; html: string } | null> {
   try {
     const tpl = await storage.getEmailTemplate(userId, kind);
     const source = tpl
       ? { subject: tpl.subject, bodyHtml: tpl.bodyHtml }
       : getDefaultTemplate(kind);
-    return renderTemplate(source, vars);
+    return renderTemplate(source, vars, extraHtml);
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     console.warn(

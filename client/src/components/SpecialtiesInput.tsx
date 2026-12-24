@@ -1,6 +1,5 @@
 import { useState, type KeyboardEvent } from "react";
-import { X } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { Plus, X } from "lucide-react";
 
 /**
  * Champ de saisie de spécialités sous forme de "chips" (tags).
@@ -14,11 +13,13 @@ import { Input } from "@/components/ui/input";
  * à la casse) sont ignorés. La valeur reste un string[] — aucun changement backend.
  */
 export function SpecialtiesInput({
+  id,
   value,
   onChange,
   suggestions = [],
   placeholder = "Tapez une spécialité puis Entrée…",
 }: {
+  id?: string;
   value: string[];
   onChange: (next: string[]) => void;
   suggestions?: string[];
@@ -26,15 +27,13 @@ export function SpecialtiesInput({
 }) {
   const [input, setInput] = useState("");
 
-  function addTag(raw: string) {
-    const t = raw.trim();
-    if (!t) return;
-    // Pas de doublon (insensible à la casse)
-    if (value.some((v) => v.toLowerCase() === t.toLowerCase())) {
-      setInput("");
-      return;
+  /** Une liste collée d'un coup (« sommeil, stress ») donne une étiquette par spécialité. Doublons ignorés. */
+  function addTags(raw: string) {
+    const next = [...value];
+    for (const tag of raw.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean)) {
+      if (!next.some((v) => v.toLowerCase() === tag.toLowerCase())) next.push(tag);
     }
-    onChange([...value, t]);
+    if (next.length > value.length) onChange(next);
     setInput("");
   }
 
@@ -45,7 +44,7 @@ export function SpecialtiesInput({
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter" || e.key === "," || e.key === ";") {
       e.preventDefault();
-      addTag(input);
+      addTags(input);
     } else if (e.key === "Backspace" && input === "" && value.length > 0) {
       removeTag(value.length - 1);
     }
@@ -59,7 +58,7 @@ export function SpecialtiesInput({
   return (
     <div>
       <div
-        className="flex flex-wrap items-center gap-2 rounded-lg border border-input bg-background px-3 py-2 min-h-[44px] focus-within:ring-2 focus-within:ring-ring"
+        className="flex flex-wrap items-center gap-2 rounded-md border border-input bg-background px-3 py-2 min-h-11 focus-within:ring-2 focus-within:ring-ring"
         data-testid="chips-specialties"
       >
         {value.map((tag, idx) => (
@@ -72,20 +71,21 @@ export function SpecialtiesInput({
             <button
               type="button"
               onClick={() => removeTag(idx)}
-              className="hover:text-destructive"
+              className="hover:text-destructive tactile:-my-1 tactile:-mr-2 tactile:p-2"
               aria-label={`Retirer ${tag}`}
               data-testid={`button-remove-specialty-${idx}`}
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </span>
         ))}
         <input
-          className="flex-1 min-w-[140px] bg-transparent outline-none text-sm py-1"
+          id={id}
+          className="min-w-[140px] flex-1 bg-transparent py-1 text-base outline-none md:text-sm"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onKeyDown}
-          onBlur={() => addTag(input)}
+          onBlur={() => addTags(input)}
           placeholder={value.length === 0 ? placeholder : ""}
           data-testid="input-specialties"
         />
@@ -97,11 +97,11 @@ export function SpecialtiesInput({
             <button
               key={s}
               type="button"
-              onClick={() => addTag(s)}
-              className="text-xs font-medium px-2.5 py-1 rounded-full border border-input text-muted-foreground hover:bg-secondary hover:text-primary transition-colors"
+              onClick={() => addTags(s)}
+              className="inline-flex items-center gap-1 rounded-full border border-input px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-primary tactile:min-h-11"
               data-testid={`suggestion-specialty-${s}`}
             >
-              + {s}
+              <Plus className="h-3 w-3" aria-hidden="true" /> {s}
             </button>
           ))}
         </div>

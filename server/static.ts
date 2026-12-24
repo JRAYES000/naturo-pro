@@ -26,13 +26,14 @@ import path from "node:path";
 import { storage } from "./storage";
 import type { AuthedRequest } from "./auth";
 import { errorSummary } from "./errors";
-import { atCity, titleCase } from "@shared/display-name";
+import { publicProfile } from "./routes/public";
+import { atCity, profileTitle, titleCase } from "@shared/display-name";
 import { durationLabel, formatTarif } from "@shared/format";
 import { escapeHtml as esc } from "./html-shell";
 import {
   citySlug, groupByCity, isIndexable, renderDirectoryIndex, renderCityPage, renderCityMissing,
   renderSoftwarePage, renderProfileBody, buildProfileJsonLd, renderHomeBody, buildHomeJsonLd,
-  fitTitle, renderRegisterBody, REGISTER_TITLE, REGISTER_DESCRIPTION, renderLoginBody, LOGIN_TITLE,
+  renderRegisterBody, REGISTER_TITLE, REGISTER_DESCRIPTION, renderLoginBody, LOGIN_TITLE,
   LOGIN_DESCRIPTION, decodePhoto, profilePhotoUrl, type SeoProfile,
 } from "./seo-pages";
 
@@ -121,13 +122,23 @@ function shareImage(p: SeoProfile, base: string): ShareImage {
 }
 
 /**
+ * Données de la fiche, posées dans la page : React affiche tout de suite la vraie page au lieu
+ * d'un squelette. Sans la photo importée, trop lourde, que l'API rend ensuite.
+ */
+export function publicDataScript(profile: ReturnType<typeof publicProfile>): string {
+  const embedded = !!profile.naturo.photoUrl?.startsWith("data:");
+  const data = { ...profile, naturo: { ...profile.naturo, ...(embedded ? { photoUrl: null, photoPending: true } : {}) } };
+  return `<script type="application/json" id="public-data">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
+}
+
+/**
  * <head> SEO d'une fiche praticien : title, description, canonical, Open Graph,
  * JSON-LD, et noindex quand la fiche est trop incomplète pour mériter l'index.
  * `noindex` force cette exclusion pour les pages qui en dépendent (réservation).
  */
 export function buildSeoHead(p: SeoProfile, url: string, canonical: string, { noindex = false } = {}): string {
   const name = titleCase(p.name);
-  const title = fitTitle(`${name} — Naturopathe${p.city ? ` ${atCity(p.city)}` : ""}`);
+  const title = profileTitle(p.name, p.city);
   const desc = buildMetaDescription(p);
   const img = shareImage(p, new URL(canonical).origin);
   const jsonLd = JSON.stringify(buildProfileJsonLd(p, canonical)).replace(/</g, "\\u003c");
@@ -307,6 +318,7 @@ export function applySeoHead(html: string, seoHead: string): string {
 
   const charset = cleaned.match(/<meta\s+charset=["'][^"']*["']\s*\/?>/i);
   if (charset) {
+    // Fonctions, pas des chaînes : un « $& » saisi dans une fiche serait interprété par replace().
     return cleaned.replace(charset[0], () => `${charset[0]}\n    ${seoHead}`);
   }
   return cleaned.replace(/<head>/, () => `<head>\n    ${seoHead}`);
@@ -482,10 +494,12 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
    * Servie IDENTIQUEMENT aux humains et aux robots : plus de détection de user-agent, qui
    * s'était révélée peu fiable.
    */
-  const sendProfile = (res: Response, next: NextFunction, p: SeoProfile, bookingPath?: string) => {
+  const sendProfile = async (res: Response, next: NextFunction, p: SeoProfile, bookingPath?: string) => {
     const canonical = canonicalProfileUrl(baseUrl(), p.slug);
+    const u = await storage.getUserBySlug(p.slug);
+    const data = u ? `\n    ${publicDataScript(publicProfile(u, await storage.listCategories(u.id)))}` : "";
     // og:url garde l'adresse de réservation : Facebook ouvre celle-là, pas la canonique.
-    const seoHead = buildSeoHead(p, bookingPath ? `${baseUrl()}${bookingPath}` : canonical, canonical, { noindex: !!bookingPath });
+    const seoHead = buildSeoHead(p, bookingPath ? `${baseUrl()}${bookingPath}` : canonical, canonical, { noindex: !!bookingPath }) + data;
     const seoBody = bookingPath ? "" : renderProfileBody(p);
     if (!isProd) {
       // Dev : le HTML doit passer par vite.transformIndexHtml (setupVite, en aval)
@@ -517,7 +531,7 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
     if (req.tenantSlug) {
       try {
         const p = await storage.getSeoProfileBySlug(req.tenantSlug);
-        return p ? sendProfile(res, next, p) : next();
+        return p ? await sendProfile(res, next, p) : next();
       } catch (e) {
         return sendUnavailable(req, res, next, e);
       }
@@ -559,7 +573,7 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
       const target = `/p/${p.slug}${booking ? "/book" : ""}${catId ? `/${catId}` : ""}`;
       // Ancienne adresse d'une praticienne qui en a changé, ou casse différente.
       if (p.slug !== slug) return res.redirect(301, `${target}${queryOf(req)}`);
-      sendProfile(res, next, p, booking ? target : undefined);
+      await sendProfile(res, next, p, booking ? target : undefined);
     } catch (e) {
       sendUnavailable(req, res, next, e);
     }

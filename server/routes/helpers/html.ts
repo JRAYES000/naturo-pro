@@ -8,17 +8,24 @@ export interface FeedbackAction {
   label: string;
   /** Une seule action principale par page. */
   secondary?: boolean;
+  /** Bouton de formulaire (POST) : pour ce qui modifie quelque chose, les messageries ouvrant seules les liens. */
+  post?: boolean;
 }
 
 /** `message` est inséré tel quel : échapper les données avant. */
 export function htmlFeedbackPage(
-  tone: Exclude<NoticeTone, "info">,
+  tone: NoticeTone,
   title: string,
   message: string,
   actions: FeedbackAction[] = [],
 ): string {
   const buttons = actions
-    .map((a) => `<a class="btn ${a.secondary ? "secondary" : "primary"}" href="${escapeHtml(a.href)}">${escapeHtml(a.label)}</a>`)
+    .map((a) => {
+      const look = a.secondary ? "secondary" : "primary";
+      return a.post
+        ? `<form method="post" action="${escapeHtml(a.href)}"><button type="submit" class="${look}">${escapeHtml(a.label)}</button></form>`
+        : `<a class="btn ${look}" href="${escapeHtml(a.href)}">${escapeHtml(a.label)}</a>`;
+    })
     .join("");
   return htmlPage({
     title,
