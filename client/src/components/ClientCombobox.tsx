@@ -1,5 +1,5 @@
-/** Choix d'une cliente par recherche : nom ou e-mail. Les fiches archivées n'apparaissent que si elles sont déjà choisies. */
-import { useState } from "react";
+/** Choix d'une cliente par recherche : nom ou e-mail, rangées par prénom. Les fiches archivées n'apparaissent que si elles sont déjà choisies. */
+import { useMemo, useState } from "react";
 import { Check, ChevronsUpDown } from "lucide-react";
 import type { Client } from "@shared/schema";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,8 @@ interface ClientComboboxProps {
 export function ClientCombobox({ clients, value, onChange, emptyLabel = "Nouvelle personne", testid = "select-client", ...trigger }: ClientComboboxProps) {
   const [open, setOpen] = useState(false);
   const selected = clients.find((c) => String(c.id) === value);
+  const sorted = useMemo(() => [...clients].sort((a, b) =>
+    a.firstName.localeCompare(b.firstName, "fr") || a.lastName.localeCompare(b.lastName, "fr")), [clients]);
   const pick = (next: string) => { onChange(next); setOpen(false); };
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -51,7 +53,7 @@ export function ClientCombobox({ clients, value, onChange, emptyLabel = "Nouvell
                 <Check className={cn("h-4 w-4", value && "opacity-0")} />
                 {emptyLabel}
               </CommandItem>
-              {clients.filter((c) => !c.archivedAt || String(c.id) === value).map((c) => (
+              {sorted.filter((c) => !c.archivedAt || String(c.id) === value).map((c) => (
                 <CommandItem
                   key={c.id}
                   value={`${c.firstName} ${c.lastName} ${c.email || ""} ${c.companyName || ""} ${c.id}`}

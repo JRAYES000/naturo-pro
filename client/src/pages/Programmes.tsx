@@ -42,7 +42,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { filterSolutions } from "@/lib/solutions-filter";
 import {
   ageFromBirthDate, detectClientRisks, hasUnrecognizedTreatments, parseSafety, safetyAlerts, solutionsMentioned, unmetAgeLimit,
-  SAFETY_LABELS, type SafetyAlert,
+  SAFETY_LABELS, type SafetyAlert, type SafetyKey,
 } from "@shared/solutions";
 import {
   type ProgramSection, type ProgramListItem, type StatusFilter, type SortKey, type ProgramTemplate,
@@ -159,6 +159,8 @@ function AlertLabels({ alerts, minAge }: { alerts: SafetyAlert[]; minAge: number
 
 // ── Éditeur de programme ──────────────────────────────────────────────────────
 
+const MATERNITY: Array<{ key: SafetyKey; label: string }> = [{ key: "grossesse", label: "Enceinte" }, { key: "allaitement", label: "Allaitante" }];
+
 interface ProgramEditorProps {
   initial?: Program | null;
   template?: ProgramTemplate | null;
@@ -193,11 +195,6 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
   const { canLeave, requestClose } = useDialogGuard(dirty, "ce programme", onClose);
   registerCanLeave(canLeave);
 
-  const sortedClients = useMemo(
-    () => [...clients].sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, "fr")),
-    [clients],
-  );
-
   // Picker « base de solutions »
   const { data: solutions = [] } = useQuery<NaturalSolution[]>({ queryKey: ["/api/solutions"] });
   const [pickerSection, setPickerSection] = useState<number | null>(null);
@@ -208,7 +205,13 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
   // des fiches citées dans le programme et de celles du picker.
   const client = clients.find(c => String(c.id) === clientId);
   const clientRisks = useMemo(() => (client ? detectClientRisks(client) : []), [client]);
-  const riskKeys = useMemo(() => clientRisks.map(r => r.key), [clientRisks]);
+  // Cochés à la main pour ce programme, quand la fiche n'en dit rien. Jamais enregistrés.
+  const [ticked, setTicked] = useState<SafetyKey[]>([]);
+  const risks = useMemo(() => [
+    ...clientRisks,
+    ...ticked.filter(k => !clientRisks.some(r => r.key === k)).map(key => ({ key, reasons: ["coché ci-dessus"] })),
+  ], [clientRisks, ticked]);
+  const riskKeys = useMemo(() => risks.map(r => r.key), [risks]);
   // Traitements saisis dont aucun mot n'est connu : le silence passerait pour un feu vert.
   const untracked = hasUnrecognizedTreatments(client?.currentTreatments);
   /** Ce que la fiche d'une solution signale pour cette cliente. */
@@ -216,12 +219,9 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
     alerts: safetyAlerts(parseSafety(sol.safety), riskKeys),
     minAge: unmetAgeLimit(sol.contraindications, client?.dateOfBirth),
   }), [riskKeys, client]);
-  const programAlerts = useMemo(() => {
-    if (!client) return [];
-    return solutionsMentioned(sections.flatMap(s => s.items), solutions)
-      .map(sol => ({ sol, ...alertsFor(sol) }))
-      .filter(x => x.alerts.length > 0 || x.minAge !== null);
-  }, [client, alertsFor, sections, solutions]);
+  const programAlerts = useMemo(() => solutionsMentioned(sections.flatMap(s => s.items), solutions)
+    .map(sol => ({ sol, ...alertsFor(sol) }))
+    .filter(x => x.alerts.length > 0 || x.minAge !== null), [alertsFor, sections, solutions]);
 
   function insertSolution(sectionIdx: number, sol: NaturalSolution) {
     const full = sol.usageNotes ? `${sol.name} : ${sol.usageNotes}` : sol.name;
@@ -372,7 +372,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
       <div className="grid gap-4 sm:grid-cols-2">
         <div data-testid="select-client-programme">
           <Field label="Cliente" optional>
-            <ClientCombobox clients={sortedClients} value={clientId} onChange={setClientId} emptyLabel="Aucune cliente" />
+            <ClientCombobox clients={clients} value={clientId} onChange={setClientId} emptyLabel="Aucune cliente" />
           </Field>
         </div>
 
@@ -397,10 +397,29 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
         </p>
       )}
 
-      {client && (clientRisks.length > 0 || programAlerts.length > 0) && (
-        <Notice tone="warning" title={`À surveiller pour ${client.firstName}`} testid="panel-client-risks">
+      <fieldset className="space-y-1.5" aria-describedby="prog-risks-hint">
+        <legend className="text-sm font-semibold">Pour ce programme, tenir compte de</legend>
+        <div className="flex flex-wrap gap-x-6 gap-y-1.5">
+          {MATERNITY.map(({ key, label }) => {
+            const inFile = clientRisks.some(r => r.key === key);
+            return (
+              <label key={key} className="flex items-center gap-3 text-sm tactile:min-h-11">
+                <Checkbox checked={riskKeys.includes(key)} disabled={inFile} data-testid={`checkbox-risk-${key}`}
+                  onCheckedChange={(v) => setTicked(now => (v === true ? [...now, key] : now.filter(k => k !== key)))} />
+                <span>{label}{inFile && <span className="text-muted-foreground"> (noté dans sa fiche)</span>}</span>
+              </label>
+            );
+          })}
+        </div>
+        <p id="prog-risks-hint" className="text-xs text-muted-foreground">
+          Ces cases ne s'enregistrent pas. Pour être alertée à chaque programme, notez-le dans les antécédents de sa fiche.
+        </p>
+      </fieldset>
+
+      {(risks.length > 0 || programAlerts.length > 0) && (
+        <Notice tone="warning" title={client ? `À surveiller pour ${client.firstName}` : "À surveiller dans ce programme"} testid="panel-client-risks">
           <div className="space-y-1.5">
-            <p>{clientRisks.map(r => `${SAFETY_LABELS[r.key]} (${r.reasons.join(", ")})`).join(" · ") || `${ageFromBirthDate(client.dateOfBirth)} ans`}</p>
+            <p>{risks.map(r => `${SAFETY_LABELS[r.key]} (${r.reasons.join(", ")})`).join(" · ") || `${ageFromBirthDate(client?.dateOfBirth)} ans`}</p>
             {programAlerts.length > 0 ? (
               <ul className="space-y-0.5" data-testid="list-program-alerts">
                 {programAlerts.map(({ sol, alerts, minAge }) => (
@@ -412,7 +431,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
             ) : (
               <p className="text-xs">Aucune solution de la bibliothèque citée dans ce programme n'est signalée pour ce profil.</p>
             )}
-            <p className="text-xs">Repérage automatique dans les traitements et la fiche cliente, non exhaustif : il ne remplace pas votre vérification.</p>
+            <p className="text-xs">Repérage automatique{client && " dans les traitements et la fiche cliente"}, non exhaustif : il ne remplace pas votre vérification.</p>
           </div>
         </Notice>
       )}
@@ -423,9 +442,9 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
           Traitements non reconnus automatiquement : vérifiez les précautions vous-même.
         </p>
       )}
-      {client && !untracked && clientRisks.length === 0 && programAlerts.length === 0 && (
+      {client && !untracked && risks.length === 0 && programAlerts.length === 0 && (
         <p className="text-sm text-muted-foreground" data-testid="text-no-risk">
-          Rien de repéré dans la fiche de {client.firstName}. Grossesse ou allaitement en cours ? Notez-le dans ses antécédents pour être alertée.
+          Rien de repéré dans la fiche de {client.firstName}. Grossesse ou allaitement en cours ? Cochez la case ci-dessus.
         </p>
       )}
 
@@ -632,10 +651,10 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
             <DialogTitle>Piocher dans la base de solutions</DialogTitle>
           </DialogHeader>
           <div className="shrink-0 space-y-2 px-5 py-3 sm:px-6">
-            {client && clientRisks.length > 0 && (
+            {risks.length > 0 && (
               <p className="text-xs text-amber-900 dark:text-amber-200 flex items-start gap-1.5" data-testid="text-picker-risks">
                 <AlertTriangle className="h-3.5 w-3.5 mt-px shrink-0" aria-hidden="true" />
-                Précautions croisées avec le profil de {client.firstName} : {riskKeys.map(k => SAFETY_LABELS[k]).join(", ")}.
+                Précautions croisées avec {client ? `le profil de ${client.firstName}` : "ce programme"} : {riskKeys.map(k => SAFETY_LABELS[k]).join(", ")}.
               </p>
             )}
             <Input
