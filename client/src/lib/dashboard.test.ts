@@ -63,6 +63,8 @@ test("groupByDay et intitulés de jour", () => {
   assert.equal(dayHeading(NOW + H, NOW), "Aujourd'hui");
   assert.equal(dayHeading(NOW + DAY, NOW), "Demain");
   assert.match(dayHeading(NOW + 3 * DAY, NOW), /jeudi 22 octobre/);
+  // 22 h 30 UTC : déjà le lendemain au cabinet, quel que soit le fuseau du poste.
+  assert.equal(dayHeading(Date.UTC(2026, 9, 19, 22, 30), Date.UTC(2026, 9, 19, 10)), "Demain");
 });
 
 test("untilLabel", () => {

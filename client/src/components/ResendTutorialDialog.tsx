@@ -18,7 +18,7 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
   return (
     <Dialog>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>
             Comment créer votre compte Resend (5 minutes)
@@ -64,7 +64,7 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
             <p>
               Dans le menu de gauche, cliquez sur <strong>Domains</strong>, puis sur le bouton{" "}
               <strong>Add Domain</strong> en haut à droite. Saisissez votre nom de domaine
-              (ex: <code className="bg-secondary px-1 rounded-sm text-xs">moncabinet.fr</code>).
+              (ex. : <code className="bg-secondary px-1 rounded-sm text-xs">moncabinet.fr</code>).
             </p>
             <p className="text-xs text-muted-foreground">
               Si vous n'avez pas encore de domaine, vous pouvez en acheter un sur OVH, Gandi
@@ -86,13 +86,13 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
             </p>
             <p>
               Allez dans l'espace client de votre hébergeur, trouvez la rubrique
-              "Zone DNS" ou "Gérer les DNS", et ajoutez les 3 lignes telles quelles.
+              « Zone DNS » ou « Gérer les DNS », et ajoutez les 3 lignes telles quelles.
               Sauvegardez, puis revenez sur Resend et cliquez sur <strong>Verify DNS Records</strong>.
             </p>
             <p className="text-xs text-muted-foreground">
               La vérification peut prendre de quelques minutes à quelques heures.
-              Si vous bloquez, contactez le support de votre hébergeur — c'est une
-              demande très classique qu'ils gèrent en 5 minutes.
+              Si vous bloquez, contactez le support de votre hébergeur : c'est une
+              demande très classique pour lui.
             </p>
           </Step>
 
@@ -103,21 +103,21 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
             title="Créez votre clé API"
           >
             <p>
-              Une fois le domaine vérifié (statut vert "Verified"), allez dans le menu{" "}
+              Une fois le domaine vérifié (statut vert « Verified »), allez dans le menu{" "}
               <strong>API Keys</strong> à gauche, puis cliquez sur{" "}
               <strong>Create API Key</strong>.
             </p>
             <ul className="list-disc pl-5 space-y-1">
               <li>
                 <strong>Name</strong> : mettez ce que vous voulez, par exemple{" "}
-                <em>"Naturo Pro"</em>.
+                <em>Naturo Pro</em>.
               </li>
               <li>
                 <strong>Permission</strong> : choisissez{" "}
                 <strong>Sending access</strong> (envoi seulement, plus sûr).
               </li>
               <li>
-                <strong>Domain</strong> : laissez sur "All domains" ou choisissez le
+                <strong>Domain</strong> : laissez sur « All domains » ou choisissez le
                 domaine que vous venez de vérifier.
               </li>
             </ul>
@@ -143,7 +143,7 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
             <p>
               Revenez sur cette page (Paramètres, partie Rappels) et collez la clé dans le
               champ <strong>Clé API Resend</strong>. Renseignez aussi votre e-mail
-              expéditeur (ex&nbsp;:{" "}
+              expéditeur (ex.&nbsp;:{" "}
               <code className="bg-secondary px-1 rounded-sm text-xs">noreply@moncabinet.fr</code>),
               activez les interrupteurs, et cliquez sur <strong>Enregistrer</strong>. C'est tout&nbsp;!
             </p>
@@ -161,10 +161,9 @@ export function ResendTutorialDialog({ trigger }: { trigger: ReactNode }) {
               Besoin d'aide ?
             </p>
             <p className="text-xs text-muted-foreground">
-              Si vous bloquez à une étape, le support Resend est très réactif (en anglais)
+              Si vous bloquez à une étape, écrivez au support de Resend (en anglais)
               à <strong>support@resend.com</strong>. Vous pouvez aussi demander à votre
-              hébergeur web de configurer les DNS pour vous — c'est une opération de
-              quelques minutes pour eux.
+              hébergeur web de configurer les DNS pour vous.
             </p>
           </div>
         </div>

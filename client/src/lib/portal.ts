@@ -1,5 +1,5 @@
 /** Espace cliente : ce que la cliente lit, avec ses mots à elle. Sans React, testé dans portal.test.ts. */
-import { CABINET_TZ } from "@shared/format";
+import { dayKey } from "@shared/cabinet-period";
 import type { StatusMeta } from "@/lib/status";
 
 const DUE = "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300";
@@ -13,8 +13,6 @@ const QUOTE: Record<string, StatusMeta> = {
   refused: { label: "Refusé", className: NEUTRAL },
   expired: { label: "Expiré", className: NEUTRAL },
 };
-
-const cabinetDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: CABINET_TZ });
 
 /**
  * État d'une facture ou d'un devis pour la cliente. « Émise » ou « Envoyée » ne lui dit pas si elle
@@ -31,7 +29,7 @@ export function clientDocumentStatus(
   // Acompte et avoirs couvrent toute la facture.
   if (doc.dueCents === 0) return { label: "Rien à régler", className: NEUTRAL };
   // Le jour de l'échéance, elle est encore à temps.
-  if (doc.dueDate && cabinetDay(doc.dueDate) < cabinetDay(now)) return { label: "En retard", className: LATE };
+  if (doc.dueDate && dayKey(doc.dueDate) < dayKey(now)) return { label: "En retard", className: LATE };
   return { label: "À régler", className: DUE };
 }
 

@@ -74,7 +74,7 @@ export function BroadcastDialog({ open, onClose }: { open: boolean; onClose: () 
     mutationFn: async () => (await apiRequest("POST", "/api/broadcasts", { subject, body })).json(),
     onSuccess: (r: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/broadcasts"] });
-      toast({ title: "Envoi lancé", description: `${r.recipientCount} cliente${r.recipientCount > 1 ? "s" : ""} vont recevoir votre message.`, variant: "success" });
+      toast({ title: "Envoi lancé", description: r.recipientCount > 1 ? `${r.recipientCount} clientes vont recevoir votre message.` : "Une cliente va recevoir votre message.", variant: "success" });
       setSubject("");
       setBody("Bonjour {prenom},\n\n");
     },
@@ -110,7 +110,7 @@ export function BroadcastDialog({ open, onClose }: { open: boolean; onClose: () 
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Message à toutes les clientes</DialogTitle>
           <DialogDescription>

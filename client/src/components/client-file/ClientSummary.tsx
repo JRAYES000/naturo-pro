@@ -7,12 +7,13 @@ import { ContactLinks } from "@/components/ContactLinks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { appointmentSummary, clientSince, noteAppointment } from "@/lib/client-file";
+import { CABINET_TZ } from "@/lib/format";
 import { STATUS_PILL } from "@/lib/status";
 import { withIntent } from "@/lib/url-intent";
 import type { Appointment, Client } from "@shared/schema";
 
 const CLIENT_TYPES: Record<string, string> = { entreprise: "Entreprise", association: "Association", public: "Organisme public" };
-const shortDate = (ms: number) => new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+const shortDate = (ms: number) => new Date(ms).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ, day: "numeric", month: "short", year: "numeric" });
 
 function Figure({ label, children, testid }: { label: string; children: ReactNode; testid: string }) {
   return (

@@ -16,6 +16,7 @@ import { generateProgramPdf } from "./programmes";
 import type { ProgramSection } from "./helpers/programme-bridge";
 import { getClientEmailConfig } from "./helpers/email-sending";
 import { sendEmail } from "../email";
+import { emailShell } from "../email-templates/defaults";
 import { errorSummary } from "../errors";
 import { escapeHtml } from "../html-shell";
 import { recordEvent } from "../analytics";
@@ -137,7 +138,7 @@ export function registerCompteRenduRoutes(app: Express): void {
         "À bientôt,",
         r.user.name,
       ];
-      const html = lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("");
+      const html = emailShell(subject, lines.map((l) => `<p>${escapeHtml(l)}</p>`).join(""), { brand: r.user.name });
       const sent = await sendEmail(cfg, r.client.email, subject, html, lines.join("\n\n"), [
         { filename: `compte-rendu-${r.dateText.replace(/\s+/g, "-")}.pdf`, content: r.pdf, contentType: "application/pdf" },
       ]);

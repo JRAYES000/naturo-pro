@@ -117,6 +117,7 @@ function SafetyList({ safety }: { safety: Safety }) {
 }
 
 const NO_SOLUTIONS: NaturalSolution[] = [];
+const NO_PROFILE: SafetyKey[] = [];
 
 function Solutions() {
   const { toast } = useToast();
@@ -559,10 +560,6 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
   );
 }
 
-// Lot 1 (action 7) — gating interface : écran payant remplacé par un état bloqué
-// explicite (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
-const NO_PROFILE: SafetyKey[] = [];
-
 /** « Contre-indiquée : grossesse. Prudence : diabète » */
 function alertText(alerts: ReturnType<typeof safetyAlerts>): string {
   const part = (level: "ci" | "prudence", title: string) => {
@@ -572,6 +569,7 @@ function alertText(alerts: ReturnType<typeof safetyAlerts>): string {
   return [part("ci", "Contre-indiquée"), part("prudence", "Prudence")].filter(Boolean).join(". ");
 }
 
+// Écran payant remplacé par un état bloqué explicite pour un compte gratuit, jamais un bouton mort.
 export default function SolutionsGated() {
   const { user } = useAuth();
   if (user && !user.hasFullAccess) {

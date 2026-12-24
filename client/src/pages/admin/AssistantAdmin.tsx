@@ -78,7 +78,8 @@ export default function AssistantAdmin() {
       confirmLabel: "Réinitialiser",
       destructive: true,
     });
-    if (ok) { setInstructions(""); saveInstr.mutate(""); }
+    // Le champ se vide avec le cache : en cas d'échec, le texte reste à l'écran.
+    if (ok) saveInstr.mutate("");
   }
 
   // ── Supports de cours ───────────────────────────────────────────────────────

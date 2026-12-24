@@ -19,16 +19,13 @@ export function fuseauDifferentDuCabinet(at: Date = new Date()): boolean {
   }
 }
 
-// Espace de la praticienne : heure de son poste.
-export function formatDate(d: Date | string | number) {
-  return new Date(d).toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" });
-}
-export function formatDateShort(d: Date | string | number) {
-  return new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
-}
-export function formatTime(d: Date | string | number) {
-  return new Date(d).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-}
-export function formatDay(d: Date | string | number) {
-  return new Date(d).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-}
+// Espace de la praticienne : l'heure du cabinet, comme l'agenda, jamais celle du poste.
+/** « 3 août 2026 à 09:00 » */
+export const formatDate = (d: Date | string | number): string =>
+  new Date(d).toLocaleString("fr-FR", { timeZone: CABINET_TZ, dateStyle: "long", timeStyle: "short" });
+/** « 3 août » */
+export const formatDateShort = (d: Date | string | number): string =>
+  new Date(d).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ, day: "numeric", month: "long" });
+/** « 03/08/2026 » */
+export const formatDateNum = (d: Date | string | number): string =>
+  new Date(d).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ });

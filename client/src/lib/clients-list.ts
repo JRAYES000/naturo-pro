@@ -1,6 +1,8 @@
 // Logique pure de la liste Clients : statut d'activité, recherche, filtres, tri, export CSV.
 // Séparée de la page pour être testée sans DOM.
+import { daysBetween } from "@shared/cabinet-period";
 import { toCsv } from "@shared/csv";
+import { formatDateNum } from "./format";
 
 export const ACTIVE_WINDOW_MS = 90 * 86400000;
 
@@ -99,7 +101,7 @@ export function filterAndSort(
   });
 }
 
-const fmtDay = (ms: number | null | undefined) => (ms ? new Date(ms).toLocaleDateString("fr-FR") : "");
+const fmtDay = (ms: number | null | undefined) => (ms ? formatDateNum(ms) : "");
 
 /** CSV « ; » (Excel FR) : coordonnées et RDV, jamais de donnée de santé. BOM pour les accents. */
 export function clientsToCsv(list: ListClient[], appts: Map<number, ApptInfo>): string {
@@ -116,17 +118,11 @@ export const IMPORT_TEMPLATE_CSV = "﻿Prénom;Nom;Email;Téléphone\r\nCamille;
 
 /** « il y a 3 mois », « dans 2 jours » : lisible d'un coup d'œil. */
 export function relativeDay(ms: number, now = Date.now()): string {
-  const days = Math.round((startOfDay(ms) - startOfDay(now)) / 86400000);
+  const days = daysBetween(now, ms);
   if (days === 0) return "aujourd'hui";
   if (days === 1) return "demain";
   if (days === -1) return "hier";
   const abs = Math.abs(days);
   const unit = abs < 14 ? `${abs} jours` : abs < 60 ? `${Math.round(abs / 7)} semaines` : abs < 730 ? `${Math.round(abs / 30)} mois` : `${Math.round(abs / 365)} ans`;
   return days > 0 ? `dans ${unit}` : `il y a ${unit}`;
-}
-
-function startOfDay(ms: number): number {
-  const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
 }

@@ -1,6 +1,7 @@
 // Logique pure du tableau de bord (/#/app) : périodes, évolution, « À faire »,
 // regroupement des prochains RDV par jour. Sans React, testée à côté.
-import { monthRange, previousMonthToDate, yearOf, yearRange, type Period } from "@shared/cabinet-period";
+import { dayKey, daysBetween, monthRange, previousMonthToDate, yearOf, yearRange, type Period } from "@shared/cabinet-period";
+import { CABINET_TZ } from "@shared/format";
 import { remainingCents } from "@shared/invoice-amounts";
 import { matchesFilters, filtersFromIntent, withBalances, type InvoiceRow } from "./invoices-list";
 
@@ -75,28 +76,23 @@ export function withDashboardNote<S extends { user: object } | null | undefined>
   return session && { ...session, user: { ...session.user, dashboardNote: note || null } };
 }
 
-function localDayKey(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-}
-
-export function isSameLocalDay(a: number, b: number): boolean {
-  return localDayKey(a) === localDayKey(b);
-}
+/** Même jour au cabinet : celui de l'agenda, quel que soit le fuseau du poste. */
+export const isSameCabinetDay = (a: number, b: number): boolean => dayKey(a) === dayKey(b);
 
 /** « Aujourd'hui », « Demain » ou « jeudi 23 octobre ». */
 export function dayHeading(ts: number, now: number): string {
-  if (isSameLocalDay(ts, now)) return "Aujourd'hui";
-  if (isSameLocalDay(ts, now + DAY)) return "Demain";
-  return new Date(ts).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  const days = daysBetween(now, ts);
+  if (days === 0) return "Aujourd'hui";
+  if (days === 1) return "Demain";
+  return new Date(ts).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ, weekday: "long", day: "numeric", month: "long" });
 }
 
-/** Regroupe des RDV déjà triés par jour local, en gardant l'ordre. */
+/** Regroupe par jour des RDV déjà triés, en gardant l'ordre. */
 export function groupByDay<T extends { startAt: number }>(items: T[]): Array<{ day: number; items: T[] }> {
   const groups: Array<{ day: number; items: T[] }> = [];
   for (const it of items) {
     const last = groups[groups.length - 1];
-    if (last && isSameLocalDay(last.day, it.startAt)) last.items.push(it);
+    if (last && isSameCabinetDay(last.day, it.startAt)) last.items.push(it);
     else groups.push({ day: it.startAt, items: [it] });
   }
   return groups;

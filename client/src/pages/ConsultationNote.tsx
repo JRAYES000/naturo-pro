@@ -17,7 +17,7 @@ import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { Autosave } from "@/lib/autosave";
 import { OFFLINE_MESSAGE, type ApiError } from "@/lib/api-error";
 import { useAuth } from "@/lib/auth";
-import { formatDay, formatTime } from "@/lib/format";
+import { formatDateHeureCabinet, formatJourCabinet } from "@/lib/format";
 import { mergePending } from "@/lib/note-conflict";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Appointment, Client, ConsultationNote } from "@shared/schema";
@@ -176,7 +176,7 @@ function ConsultationNotePage(ref: NoteRef) {
 
   const back = clientId ? { href: `/app/clients/${clientId}`, label: "Fiche cliente" } : { href: "/app/agenda", label: "Agenda" };
   const name = recipient || [appt?.clientFirstName, appt?.clientLastName].filter(Boolean).join(" ");
-  const when = appt ? `${formatDay(appt.startAt)} à ${formatTime(appt.startAt)}` : note.data && `Écrite le ${formatDay(note.data.createdAt)}`;
+  const when = appt ? formatDateHeureCabinet(appt.startAt) : note.data && `Écrite le ${formatJourCabinet(note.data.createdAt)}`;
   const header = (
     <PageHeader
       title="Note de consultation"
@@ -268,7 +268,7 @@ function SaveStatus({ status, savedAt, error, action }: Autosave<Draft>["state"]
         ) : status === "saving" ? (
           <><Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> Enregistrement…</>
         ) : status === "saved" && savedAt ? (
-          <><Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /> Enregistré à {formatTime(savedAt)}</>
+          <><Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /> Enregistré à {new Date(savedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</>
         ) : (
           <><Cloud className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /> Enregistrement automatique</>
         )}

@@ -33,14 +33,13 @@ import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { remainingLabel } from "@/lib/package-form";
 import { useAuth } from "@/lib/auth";
 import { clientChanges, clientForm, noteDate, type ClientEdits } from "@/lib/client-file";
-import { formatDay } from "@/lib/format";
+import { formatDateCabinet, formatDateNum, formatJourCabinet } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { withIntent } from "@/lib/url-intent";
 import type {
   AiDiscussion, AnamnesisResponse, Appointment, AppointmentCategory, Client, ClientFollowup, ConsultationNote, Package, Program,
 } from "@shared/schema";
 
-const longDate = (ms: number) => new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
 /** Date civile : lue en UTC, sinon elle recule d'un jour aux Antilles ou au Québec. */
 const birthDate = (day: string) => new Date(day).toLocaleDateString("fr-FR", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
 
@@ -232,7 +231,7 @@ function ClientFile({ cid }: { cid: number }) {
             <>
               {fullAccess && client.email && !archivedAt && (
                 <Button variant="outline" className="tactile:h-11" onClick={() => invite.mutate()} disabled={invite.isPending}
-                  title={lastVisit ? `Dernière visite de son espace : ${longDate(lastVisit)}` : "Lui envoie un lien vers son espace personnel"} data-testid="button-portal-invite">
+                  title={lastVisit ? `Dernière visite de son espace : ${formatDateCabinet(lastVisit)}` : "Lui envoie un lien vers son espace personnel"} data-testid="button-portal-invite">
                   <DoorOpen /> {invite.isPending ? "Envoi…" : "Inviter dans son espace"}
                 </Button>
               )}
@@ -263,7 +262,7 @@ function ClientFile({ cid }: { cid: number }) {
 
         {archivedAt && (
           <p className="mb-4 rounded-lg border bg-muted px-4 py-3 text-sm" data-testid="banner-archived">
-            Fiche archivée le {longDate(archivedAt)} : elle n'apparaît plus dans la liste ni dans les messages groupés. Son historique reste consultable ici.
+            Fiche archivée le {formatDateCabinet(archivedAt)} : elle n'apparaît plus dans la liste ni dans les messages groupés. Son historique reste consultable ici.
           </p>
         )}
         {inviteUrl && (
@@ -323,7 +322,7 @@ function ClientFile({ cid }: { cid: number }) {
                       <li key={d.id}>
                         <Link href={`/app/chat/${d.id}`} className={ROW} data-testid={`client-discussion-${d.id}`}>
                           <span className="min-w-0 truncate font-semibold">{d.title}</span>
-                          <span className="shrink-0 text-sm text-muted-foreground">{new Date(d.updatedAt).toLocaleDateString("fr-FR")}</span>
+                          <span className="shrink-0 text-sm text-muted-foreground">{formatDateNum(d.updatedAt)}</span>
                         </Link>
                       </li>
                     ))}
@@ -345,7 +344,7 @@ function ClientFile({ cid }: { cid: number }) {
                       <li key={n.id}>
                         <Link href={noteHref(n, apptList)} className={ROW} data-testid={`note-${n.id}`}>
                           <span className="min-w-0">
-                            <span className="block font-bold">{formatDay(noteDate(n, apptList))}</span>
+                            <span className="block font-bold">{formatJourCabinet(noteDate(n, apptList))}</span>
                             <span className="line-clamp-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">{n.motif || "Motif non renseigné"}</span>
                           </span>
                           <ArrowRight className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
@@ -376,8 +375,8 @@ function ClientFile({ cid }: { cid: number }) {
                       <li key={a.id} data-testid={`client-anamnese-${a.id}`}>
                         <Link href={withIntent("/app/anamnese", { id: a.id })} className={ROW}>
                           <span className="min-w-0">
-                            <span className="block font-bold">{a.submittedAt ? `Reçue le ${formatDay(a.submittedAt)}` : "En attente de réponse"}</span>
-                            <span className="block text-sm text-muted-foreground">Lien créé le {formatDay(a.createdAt)}</span>
+                            <span className="block font-bold">{a.submittedAt ? `Reçue le ${formatJourCabinet(a.submittedAt)}` : "En attente de réponse"}</span>
+                            <span className="block text-sm text-muted-foreground">Lien créé le {formatJourCabinet(a.createdAt)}</span>
                             {a.score != null && <span className="block text-sm font-semibold text-heading" data-testid={`text-bilan-score-${a.id}`}>Score {a.score}/100{a.scoreLabel ? `, ${a.scoreLabel}` : ""}</span>}
                           </span>
                           <StatusBadge domain="questionnaire" status={a.submittedAt ? "received" : "pending"} label={a.submittedAt ? "Reçue" : undefined} />
@@ -400,7 +399,7 @@ function ClientFile({ cid }: { cid: number }) {
                         <Link href={withIntent("/app/programmes", { id: p.id })} className={ROW}>
                           <span className="min-w-0">
                             <span className="line-clamp-2 font-bold [overflow-wrap:anywhere]">{p.title}</span>
-                            <span className="block text-sm text-muted-foreground">Mis à jour le {formatDay(p.updatedAt)}</span>
+                            <span className="block text-sm text-muted-foreground">Mis à jour le {formatJourCabinet(p.updatedAt)}</span>
                           </span>
                           <StatusBadge domain="program" status={p.status} />
                         </Link>

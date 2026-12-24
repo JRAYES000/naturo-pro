@@ -13,7 +13,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { StatBand, StatCell, StatCellSkeleton } from "@/components/StatBand";
 import { EmptyState } from "@/components/EmptyState";
 import { LoadError } from "@/components/LoadError";
-import { formatTime, durationLabel, formatPrice, formatDateShort } from "@/lib/format";
+import { durationLabel, formatDateShort, formatHeureCabinet, formatJourCabinet, formatPrice } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest, queryClient, SESSION_KEY } from "@/lib/queryClient";
 import type { Appointment, Client, AppointmentCategory } from "@shared/schema";
@@ -29,7 +29,7 @@ import { FeatureGateInline } from "@/components/FeatureGate";
 import { PendingBookings } from "@/components/PendingBookings";
 import {
   type Periode, getPeriodeRange, getComparison, getPeriodeLabel, deltaPct,
-  apptsToClose, billingTodo, groupByDay, dayHeading, isSameLocalDay, untilLabel, withDashboardNote,
+  apptsToClose, billingTodo, groupByDay, dayHeading, isSameCabinetDay, untilLabel, withDashboardNote,
 } from "@/lib/dashboard";
 
 interface StatsOverview {
@@ -78,10 +78,10 @@ export default function Dashboard() {
       .filter((a) => a.endAt > now && a.status !== "cancelled" && a.status !== "blocked")
       .sort((a, b) => a.startAt - b.startAt);
     const todayAll = list
-      .filter((a) => isSameLocalDay(a.startAt, now) && a.status !== "cancelled" && a.status !== "blocked")
+      .filter((a) => isSameCabinetDay(a.startAt, now) && a.status !== "cancelled" && a.status !== "blocked")
       .sort((a, b) => a.startAt - b.startAt);
     return {
-      upcoming: active.filter((a) => !isSameLocalDay(a.startAt, now)),
+      upcoming: active.filter((a) => !isSameCabinetDay(a.startAt, now)),
       today: todayAll,
       // Une demande à valider n'est pas encore un rendez-vous.
       nextUp: active.find((a) => a.status !== "pending"),
@@ -97,7 +97,7 @@ export default function Dashboard() {
 
   const heure = new Date(now).getHours();
   const salutation = heure >= 5 && heure < 12 ? "Bonjour" : heure >= 12 && heure < 18 ? "Bon après-midi" : "Bonsoir";
-  const dateDuJour = new Date(now).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const dateDuJour = formatJourCabinet(now);
   const resume = today.length === 0
     ? "aucun rendez-vous aujourd'hui"
     : `${today.length} rendez-vous aujourd'hui`;
@@ -215,7 +215,7 @@ function TodayCard({ today, nextUp, now, catById, full, loading, error, onRetry,
           {nextUp && (
             <p className="mt-1">
               Prochain rendez-vous : <span className="font-semibold text-foreground">{nextUp.clientFirstName} {nextUp.clientLastName}</span>,{" "}
-              {dayHeading(nextUp.startAt, now).toLowerCase()} à {formatTime(nextUp.startAt)}.
+              {dayHeading(nextUp.startAt, now).toLowerCase()} à {formatHeureCabinet(nextUp.startAt)}.
             </p>
           )}
         </div>
@@ -264,7 +264,7 @@ function TodayCard({ today, nextUp, now, catById, full, loading, error, onRetry,
 
 /** L'heure ouvre le rendez-vous dans l'agenda : c'est là qu'on le déplace, le termine ou le facture. */
 function ApptTime({ appt, muted = false }: { appt: Appointment; muted?: boolean }) {
-  const time = formatTime(appt.startAt);
+  const time = formatHeureCabinet(appt.startAt);
   return (
     <Link
       href={withIntent("/app/agenda", { id: appt.id })}
@@ -350,7 +350,7 @@ function TodoCard({ toClose, todo, loading, error, onRetry, className = "" }: Lo
                     <div className="min-w-0 flex-1 text-sm">
                       <ClientName appt={a} />
                       <p className="text-xs text-muted-foreground">
-                        <Link href={withIntent("/app/agenda", { id: a.id })} className="underline-offset-4 hover:underline">{formatDateShort(a.startAt)} à {formatTime(a.startAt)}</Link>
+                        <Link href={withIntent("/app/agenda", { id: a.id })} className="underline-offset-4 hover:underline">{formatDateShort(a.startAt)} à {formatHeureCabinet(a.startAt)}</Link>
                       </p>
                     </div>
                     <Button

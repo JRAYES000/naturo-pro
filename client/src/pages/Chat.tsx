@@ -27,6 +27,7 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { useCopy } from "@/hooks/use-copy";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { withIntent } from "@/lib/url-intent";
 import { NewDiscussionDialog } from "@/components/assistant/NewDiscussionDialog";
 import { DiscussionList } from "@/components/assistant/DiscussionSidebar";
 import { NaturobotTabs } from "@/components/assistant/NaturobotTabs";
@@ -541,7 +542,7 @@ function Chat() {
     onSuccess: async (prog: { id: number; title: string }) => {
       await queryClient.invalidateQueries({ queryKey: ["/api/programmes"] });
       toast({ title: "Programme créé", description: `« ${prog.title} » est prêt dans vos Programmes (brouillon, modifiable, exportable en PDF).`, variant: "success" });
-      navigate("/app/programmes");
+      navigate(withIntent("/app/programmes", { id: prog.id }));
     },
     onError: (e: any) => toast({ title: "Impossible de créer le programme", description: e?.message, variant: "destructive" }),
   });

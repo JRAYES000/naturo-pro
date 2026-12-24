@@ -5,7 +5,7 @@ import { Calendar, FileText, Handshake, Mail, MessageSquare, Phone, Sparkles, St
 import { StatusBadge } from "@/components/StatusBadge";
 import { FOLLOWUP_META } from "@/components/FollowupForm";
 import { canHaveNote, noteDate, splitByNow } from "@/lib/client-file";
-import { durationLabel, formatDay, formatTarif, formatTime } from "@/lib/format";
+import { durationLabel, formatDateHeureCabinet, formatJourCabinet, formatTarif } from "@/lib/format";
 import { withIntent } from "@/lib/url-intent";
 import type { AiDiscussion, Appointment, AppointmentCategory, ClientFollowup, ConsultationNote } from "@shared/schema";
 
@@ -45,7 +45,7 @@ function AppointmentRow({ appt, category, withNote, testid }: { appt: Appointmen
       </>
     }>
       <Link href={withIntent("/app/agenda", { id: appt.id })} className="font-bold text-foreground hover:text-primary hover:underline" title="Ouvrir dans l'agenda">
-        {formatDay(appt.startAt)} à {formatTime(appt.startAt)}
+        {formatDateHeureCabinet(appt.startAt)}
       </Link>
       <p className="text-sm text-muted-foreground">
         {[category?.name || "Rendez-vous", durationLabel(Math.round((appt.endAt - appt.startAt) / 60000)), category && formatTarif(category.priceCents)].filter(Boolean).join(", ")}
@@ -93,7 +93,7 @@ export function ClientTimeline({ appts, notes, discussions, followups, categorie
         row: (
           <Row key={`note-${n.id}`} icon={FileText} testid={`timeline-note-${n.id}`}>
             <Link href={noteHref(n, appts)} className="font-bold text-foreground hover:text-primary hover:underline">{n.motif || "Note de consultation"}</Link>
-            <p className="text-sm text-muted-foreground">Note du {formatDay(at)}</p>
+            <p className="text-sm text-muted-foreground">Note du {formatJourCabinet(at)}</p>
             {body && <p className="line-clamp-2 text-sm text-muted-foreground">{body}</p>}
           </Row>
         ),
@@ -104,7 +104,7 @@ export function ClientTimeline({ appts, notes, discussions, followups, categorie
       row: (
         <Row key={`disc-${d.id}`} icon={Sparkles} testid={`timeline-discussion-${d.id}`}>
           <Link href={`/app/chat/${d.id}`} className="font-bold text-foreground hover:text-primary hover:underline">{d.title}</Link>
-          <p className="text-sm text-muted-foreground">Échange avec Naturobot, {formatDay(d.updatedAt)}</p>
+          <p className="text-sm text-muted-foreground">Échange avec Naturobot, {formatJourCabinet(d.updatedAt)}</p>
         </Row>
       ),
     })),
@@ -118,7 +118,7 @@ export function ClientTimeline({ appts, notes, discussions, followups, categorie
             <Trash2 className="h-4 w-4" aria-hidden="true" />
           </button>
         }>
-          <p className="font-bold">{(FOLLOWUP_META[f.kind] ?? FOLLOWUP_META.note).label}, {formatDay(f.occurredAt)}</p>
+          <p className="font-bold">{(FOLLOWUP_META[f.kind] ?? FOLLOWUP_META.note).label}, {formatJourCabinet(f.occurredAt)}</p>
           <p className="whitespace-pre-line text-sm">{f.content}</p>
         </Row>
       ),

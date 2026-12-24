@@ -2,6 +2,7 @@
  * Fiche cliente : ce qui change, ce qui se résume, ce qui se range dans le temps. Sans React,
  * testé dans client-file.test.ts.
  */
+import { dayKey } from "@shared/cabinet-period";
 import { CABINET_TZ } from "@shared/format";
 import type { Appointment, Client } from "@shared/schema";
 
@@ -56,7 +57,6 @@ export function clientChanges(client: Client, edits: ClientEdits, fullAccess: bo
 type Appt = Pick<Appointment, "id" | "startAt" | "status">;
 /** Ni annulé, ni bloqué, ni en attente de réponse : le même tri que la liste des clientes (storage.ts). */
 const isReal = (a: Appt) => !["cancelled", "blocked", "pending"].includes(a.status ?? "");
-const cabinetDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: CABINET_TZ });
 
 export function appointmentSummary<T extends Appt>(appts: T[], now = Date.now()): { last: T | null; next: T | null; pending: T | null; count: number } {
   const real = appts.filter(isReal).sort((a, b) => a.startAt - b.startAt);
@@ -77,7 +77,7 @@ export function clientSince(client: Pick<Client, "createdAt">, appts: Appt[]): s
 
 /** Rendez-vous dont la note s'écrit maintenant : celui du jour le plus proche, sinon le dernier passé. */
 export function noteAppointment<T extends Appt>(appts: T[], now = Date.now()): T | null {
-  const today = appts.filter((a) => isReal(a) && cabinetDay(a.startAt) === cabinetDay(now))
+  const today = appts.filter((a) => isReal(a) && dayKey(a.startAt) === dayKey(now))
     .sort((a, b) => Math.abs(a.startAt - now) - Math.abs(b.startAt - now));
   return today[0] ?? appointmentSummary(appts, now).last;
 }

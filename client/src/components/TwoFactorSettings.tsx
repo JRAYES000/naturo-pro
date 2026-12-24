@@ -32,7 +32,7 @@ function CodeInput({ value, onChange, testid }: { value: string; onChange: (v: s
 
 function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   const copy = useCopy();
-  const text = `Naturo Pro — codes de secours (double authentification)\nChaque code ne sert qu'une fois.\n\n${codes.join("\n")}\n`;
+  const text = `Naturo Pro, codes de secours (double authentification)\nChaque code ne sert qu'une fois.\n\n${codes.join("\n")}\n`;
   return (
     <div className="space-y-3" data-testid="block-backup-codes">
       <p className="text-sm">

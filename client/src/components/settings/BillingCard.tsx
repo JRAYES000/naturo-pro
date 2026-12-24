@@ -17,9 +17,9 @@ const LEGAL_FORMS: Array<[string, string]> = [
 ];
 const VAT_REGIMES: Array<[string, string]> = [
   ["franchise", "Franchise en base (pas de TVA, art. 293 B)"],
-  ["simplifie", "Assujettie — régime réel simplifié"],
-  ["normal_trimestriel", "Assujettie — réel normal, déclaration trimestrielle"],
-  ["normal_mensuel", "Assujettie — réel normal, déclaration mensuelle"],
+  ["simplifie", "Assujettie, régime réel simplifié"],
+  ["normal_trimestriel", "Assujettie, réel normal, déclaration trimestrielle"],
+  ["normal_mensuel", "Assujettie, réel normal, déclaration mensuelle"],
 ];
 const VAT_RATES = [20, 10, 5.5, 2.1, 8.5];
 const SOCIETES = ["EURL", "SASU", "SARL", "SAS", "SELARL"];

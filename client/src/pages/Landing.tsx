@@ -277,7 +277,7 @@ export default function Landing() {
             ))}
           </div>
           <p className="text-sm text-muted-foreground mt-10">
-            Le Studio contenu est inclus dans Naturo Pro, avec l'assistant Naturobot formé à la naturopathie — sans outil d'IA à payer en plus.
+            Le Studio contenu est inclus dans Naturo Pro, avec l'assistant Naturobot formé à la naturopathie, sans outil d'IA à payer en plus.
           </p>
         </div>
       </section>

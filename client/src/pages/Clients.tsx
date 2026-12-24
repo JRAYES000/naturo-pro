@@ -28,6 +28,7 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { triggerDownload } from "@/lib/download";
+import { CABINET_TZ, formatDateHeureCabinet, formatDateNum } from "@/lib/format";
 import { zonedDateKey } from "@shared/zoned-time";
 import { consumeIntent } from "@/lib/url-intent";
 import {
@@ -332,7 +333,7 @@ export default function Clients() {
                       )}
                       <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                         {archivedAt ? (
-                          <><Archive className="h-3 w-3 shrink-0" aria-hidden="true" /> Archivée le {new Date(archivedAt).toLocaleDateString("fr-FR")}</>
+                          <><Archive className="h-3 w-3 shrink-0" aria-hidden="true" /> Archivée le {formatDateNum(archivedAt)}</>
                         ) : a?.nextApptAt ? (
                           <><span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_STYLE.upcoming.dot}`} /> <span>Rendez-vous {relativeDay(a.nextApptAt)}</span></>
                         ) : (
@@ -347,11 +348,11 @@ export default function Clients() {
                   <div className="hidden space-y-1 text-sm sm:block" data-testid={`text-last-appt-${c.id}`}>
                     {a?.nextApptAt && (
                       <p className="flex items-center gap-2 font-semibold text-primary">
-                        <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Prochain : {new Date(a.nextApptAt).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })}
+                        <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Prochain : {new Date(a.nextApptAt).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ, weekday: "short", day: "numeric", month: "short" })}
                       </p>
                     )}
                     <p className="text-muted-foreground">
-                      {a?.lastApptAt ? `Dernier rendez-vous ${relativeDay(a.lastApptAt)} (${new Date(a.lastApptAt).toLocaleDateString("fr-FR")})` : "Aucun rendez-vous passé"}
+                      {a?.lastApptAt ? `Dernier rendez-vous ${relativeDay(a.lastApptAt)} (${formatDateNum(a.lastApptAt)})` : "Aucun rendez-vous passé"}
                     </p>
                   </div>
                   <ContactLinks client={c} className="relative z-10 mt-auto hidden sm:flex" />
@@ -395,8 +396,8 @@ function FilterChip({ active, count, title, onClick, testid, children }: {
 
 function DateCell({ ms, strong }: { ms: number; strong?: boolean }) {
   return (
-    <span title={new Date(ms).toLocaleString("fr-FR")}>
-      <span className={strong ? "text-primary font-semibold" : undefined}>{new Date(ms).toLocaleDateString("fr-FR")}</span>
+    <span title={formatDateHeureCabinet(ms)}>
+      <span className={strong ? "text-primary font-semibold" : undefined}>{formatDateNum(ms)}</span>
       <span className="block text-xs text-muted-foreground">{relativeDay(ms)}</span>
     </span>
   );
@@ -447,7 +448,7 @@ function NewClientDialog({ open, onClose, existing, onCreated }: { open: boolean
     if (doublon) {
       const ok = await confirm({
         title: "Cette cliente existe peut-être déjà",
-        description: `Une fiche « ${doublon.firstName} ${doublon.lastName}${doublon.email ? ` — ${doublon.email}` : ""} » existe déjà. Créer une seconde fiche éclaterait son historique. Créer quand même ?`,
+        description: `Une fiche « ${doublon.firstName} ${doublon.lastName}${doublon.email ? `, ${doublon.email}` : ""} » existe déjà. Créer une seconde fiche éclaterait son historique. Créer quand même ?`,
         confirmLabel: "Créer quand même",
         cancelLabel: "Annuler",
       });
