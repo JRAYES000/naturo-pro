@@ -88,12 +88,18 @@ export function overdueDays(d: Due & { dueDate?: number | null }, creditedCents 
 
 // ── Règlement ───────────────────────────────────────────────────────────────
 
-/** Un devis ne se règle pas ; un avoir se rembourse ; un brouillon vide n'est pas encore une facture. */
-export function canMarkPaid(d: Due, creditedCents = 0): boolean {
+/** Avoir remboursable : la facture qu'il corrige a été réglée. Sinon il se déduit seulement de ce qu'elle doit. */
+export const isRefundable = (sourceStatus: string | null | undefined): boolean => !sourceStatus || sourceStatus === "paid";
+
+/**
+ * Un devis ne se règle pas ; un avoir se rembourse ; un brouillon vide n'est pas encore une facture.
+ * `sourceStatus` : pour un avoir, l'état de la facture qu'il corrige.
+ */
+export function canMarkPaid(d: Due, creditedCents = 0, sourceStatus?: string | null): boolean {
   if (d.docType === "devis") return false;
   if (d.status === "draft") return isInvoice(d) && d.totalCents > 0;
   if (!isAwaiting(d)) return false;
-  return isInvoice(d) ? !isSettledByCredit(d, creditedCents) : true;
+  return isInvoice(d) ? !isSettledByCredit(d, creditedCents) : isRefundable(sourceStatus);
 }
 
 /** Réglée au plus tard le jour de son émission : le document le porte, et ne changera plus. */
