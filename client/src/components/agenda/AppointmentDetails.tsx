@@ -23,11 +23,15 @@ import { invalidateBilling } from "@/lib/invoicing";
 import { noticeText, type ChangeRequest } from "./NotifyClient";
 import { PaidAction } from "./PaidAction";
 
-const LINK = "font-semibold text-primary underline-offset-2 hover:underline [overflow-wrap:anywhere] tactile:inline-flex tactile:min-h-11 tactile:items-center";
+// 44 px sous le doigt sans écarter les lignes : la zone déborde sur les 16 px qui les séparent.
+const LINK = "relative inline-block font-semibold text-primary underline-offset-2 hover:underline [overflow-wrap:anywhere] after:absolute after:inset-x-0 after:-bottom-4 after:-top-2";
+
+/** Au téléphone : deux boutons par ligne, un bouton seul prend la sienne. */
+const ACTIONS = "flex flex-wrap gap-2 max-sm:[&>*]:grow max-sm:[&>*]:basis-[calc(50%-0.25rem)] max-sm:[&>*]:px-2";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid gap-x-4 sm:grid-cols-[7rem_1fr]">
+    <div className="grid grid-cols-[5.5rem_1fr] gap-x-3 max-[359px]:grid-cols-[4.5rem_1fr] sm:grid-cols-[7rem_1fr]">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="min-w-0 text-foreground [overflow-wrap:anywhere]">{children}</dd>
     </div>
@@ -160,7 +164,7 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
           <DialogHeader>
             <DialogTitle className="[overflow-wrap:anywhere]">
               {appt.clientId ? (
-                <Link href={`/app/clients/${appt.clientId}`} className="rounded-sm underline-offset-4 tactile:inline-flex tactile:min-h-11 tactile:items-center hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="link-appointment-client">{name}</Link>
+                <Link href={`/app/clients/${appt.clientId}`} className="relative inline-block rounded-sm underline-offset-4 after:absolute after:inset-x-0 after:-inset-y-2.5 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="link-appointment-client">{name}</Link>
               ) : name}
             </DialogTitle>
             <DialogDescription className="first-letter:uppercase">
@@ -175,19 +179,19 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
             {appt.status === "cancelled" && appt.clientCancelledAt ? <span>Annulé par la cliente</span> : null}
           </div>
 
-          <dl className="space-y-2 text-sm">
+          <dl className="space-y-2 text-sm tactile:space-y-4">
             {!google && !blocked && (
               <Row label="Prestation">{cat ? `${cat.name} · ${formatTarif(cat.priceCents)}` : "Sans prestation"}</Row>
             )}
-            {phone && <Row label="Téléphone"><a className={LINK} href={telHref(phone)} data-testid="link-appointment-phone">{phone}</a></Row>}
+            {phone && <Row label="Téléphone"><a className={`${LINK} after:!-bottom-2 after:!-top-4`} href={telHref(phone)} data-testid="link-appointment-phone">{phone}</a></Row>}
             {email && <Row label="E-mail"><a className={LINK} href={`mailto:${email}`} data-testid="link-appointment-email">{email}</a></Row>}
             {(appt.location || (!google && !blocked)) && <Row label="Lieu">{google ? appt.location : place.label}</Row>}
             {appt.googleMeetLink ? (
               <Row label="Lien visio">
-                <a href={appt.googleMeetLink} target="_blank" rel="noreferrer" className={`${LINK} gap-1.5`} data-testid="link-meet"><Video className="mr-1.5 inline h-4 w-4" aria-hidden="true" />{appt.googleMeetLink}</a>
+                <a href={appt.googleMeetLink} target="_blank" rel="noreferrer" className={LINK} data-testid="link-meet"><Video className="mr-1.5 inline h-4 w-4" aria-hidden="true" />{appt.googleMeetLink}</a>
               </Row>
             ) : place.kind === "visio" && !google && !blocked && appt.startAt > now && (
-              <Row label="Lien visio"><span className="text-amber-800 dark:text-amber-300">Pas encore de lien : ajoutez-le avec « Modifier », puis envoyez-le à votre cliente.</span></Row>
+              <Row label="Lien visio"><span className="text-amber-800 dark:text-amber-300">Pas encore de lien : ajoutez-le avec « Modifier », puis envoyez-le à votre cliente.</span></Row>
             )}
             {!google && !blocked && !pending && (
               <Row label="Paiement">{payment.label}{payment.kind === "paid" && payment.paidCents ? ` · ${formatPrice(payment.paidCents)}` : ""}{payment.dueCents && payment.kind !== "unpaid" ? ` · reste ${formatPrice(payment.dueCents)}` : ""}</Row>
@@ -200,16 +204,16 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
           {!appt.clientId && !pending && appt.status !== "cancelled" && (google || !blocked) && <AttachClient appt={appt} clients={clients} />}
 
           {pending ? (
-            <div className="flex flex-wrap gap-2">
+            <div className={ACTIONS}>
               <Button disabled={decision.pending} onClick={() => decision.accept(appt)} data-testid="button-accept-appointment"><Check /> Accepter</Button>
               <Button variant="outline" disabled={decision.pending} onClick={() => decision.refuse(appt)} data-testid="button-refuse-appointment"><X /> Refuser</Button>
               <Button variant="ghost" onClick={onEdit} data-testid="button-edit-appointment"><Pencil /> Modifier</Button>
             </div>
           ) : (
-            <div className="flex flex-wrap gap-2">
+            <div className={ACTIONS}>
               {appt.clientId && (
-                <PaidAction feature="La note de consultation" label="Note de consultation" data-testid="button-open-note">
-                  <Button asChild data-testid="button-open-note"><Link href={`/app/notes/${appt.id}`}><FileText /> Note de consultation</Link></Button>
+                <PaidAction feature="La note de consultation" label="Note de consultation" className="max-sm:!basis-full" data-testid="button-open-note">
+                  <Button asChild className="max-sm:!basis-full" data-testid="button-open-note"><Link href={`/app/notes/${appt.id}`}><FileText /> Note de consultation</Link></Button>
                 </PaidAction>
               )}
               {!blocked && appt.status === "confirmed" && appt.endAt <= now && (
@@ -226,21 +230,19 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
                   <Send /> {reminderMut.isPending ? "Envoi…" : appt.reminderSent ? "Renvoyer le rappel" : "Envoyer le rappel"}
                 </Button>
               )}
-              {!google && !blocked && appt.status !== "cancelled" && (
-                <Button asChild variant="outline"><a href={`/api/appointments/${appt.id}/ics`} download={`rdv-${appt.id}.ics`} data-testid="button-ics"><CalendarArrowDown /> Ajouter à mon agenda</a></Button>
-              )}
             </div>
           )}
 
           {!google && !pending && (
-            <div className="-mb-2 -ml-3">
+            <div className="-mx-3 -mb-2 flex flex-wrap justify-between">
               <Button
                 variant="ghost"
                 className="text-destructive"
                 disabled={deleteMut.isPending}
                 onClick={() => onRequestChange({
                   title: blocked ? "Supprimer ce blocage ?" : `Supprimer le rendez-vous de ${name} ?`,
-                  description: "Il est aussi retiré de Google Agenda s'il y figure. Une note de consultation déjà écrite est conservée : le rendez-vous est alors annulé au lieu d'être effacé.",
+                  description: "Il est aussi retiré de Google Agenda s'il y figure. Une note de consultation déjà écrite est conservée : le rendez-vous est alors annulé au lieu d'être effacé."
+                    + (blocked || appt.status === "cancelled" ? "" : " Pour garder une trace, choisissez plutôt « Modifier », puis le statut « Annulé »."),
                   confirmLabel: "Supprimer",
                   destructive: true,
                   notice: appt.status !== "cancelled" && noticePossible(appt),
@@ -251,6 +253,9 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
               >
                 <Trash2 /> {deleteMut.isPending ? "Suppression…" : "Supprimer"}
               </Button>
+              {!blocked && appt.status !== "cancelled" && (
+                <Button asChild variant="ghost"><a href={`/api/appointments/${appt.id}/ics`} download={`rdv-${appt.id}.ics`} data-testid="button-ics"><CalendarArrowDown /> Exporter (.ics)</a></Button>
+              )}
             </div>
           )}
         </DialogContent>

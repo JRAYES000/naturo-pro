@@ -2,7 +2,7 @@
  * Création et modification d'un rendez-vous. Montée à neuf à chaque ouverture (clé côté page) :
  * les valeurs de départ ne reviennent pas écraser la saisie.
  */
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import type { Appointment, AppointmentCategory, Client } from "@shared/schema";
@@ -11,7 +11,7 @@ import { samePerson } from "@shared/same-person";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -21,6 +21,7 @@ import { Field } from "@/components/Field";
 import { PriceField } from "@/components/NumberField";
 import { refreshAppointments } from "@/components/PendingBookings";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useDialogGuard } from "@/hooks/use-dialog-guard";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { dateKey, parseSlot, timeKey } from "@/lib/agenda-time";
@@ -88,7 +89,8 @@ export function AppointmentForm({ target, cats, clients, onClose }: { target: Fo
   const text = (key: "firstName" | "lastName" | "email" | "phone" | "date" | "time" | "address" | "meetLink" | "notes") => ({
     value: form[key], onChange: (e: { target: { value: string } }) => set(key)(e.target.value),
   });
-  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+  const formRef = useRef<HTMLFormElement>(null);
+  const { requestClose, dialogProps } = useDialogGuard(JSON.stringify(form) !== JSON.stringify(initial), "ce rendez-vous", onClose);
 
   const cat = cats.find((c) => String(c.id) === form.categoryId);
   const chosen = clients.find((c) => String(c.id) === form.clientId);
@@ -199,22 +201,22 @@ export function AppointmentForm({ target, cats, clients, onClose }: { target: Fo
     setTried(true);
     if (Object.values(errors).some(Boolean) || startAt === null) {
       if (errors.address || errors.meetLink) setMore(true);
+      // Le bouton est collé en bas : sans cela, une erreur plus haut reste hors de vue. Au rendu suivant, les erreurs sont posées.
+      requestAnimationFrame(() => {
+        const first = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+        first?.focus({ preventScroll: true });
+        first?.scrollIntoView({ block: "center" });
+      });
       return;
     }
     saveMut.mutate(false);
   };
-  const close = async () => {
-    if (!dirty || await confirm({
-      title: "Fermer sans enregistrer ?", description: "Ce que vous venez de saisir sera perdu.",
-      confirmLabel: "Fermer sans enregistrer", cancelLabel: "Continuer la saisie", destructive: true,
-    })) onClose();
-  };
 
   return (
-    <Dialog open onOpenChange={(o) => { if (!o) void close(); }}>
-      <DialogContent aria-describedby={undefined} data-testid="dialog-appointment-form">
+    <Dialog open onOpenChange={(o) => { if (!o) void requestClose(); }}>
+      <DialogContent aria-describedby={undefined} {...dialogProps} data-testid="dialog-appointment-form">
         <DialogHeader><DialogTitle>{editing ? "Modifier le rendez-vous" : "Nouveau rendez-vous"}</DialogTitle></DialogHeader>
-        <form noValidate onSubmit={(e) => { e.preventDefault(); submit(); }} className="min-w-0 space-y-4">
+        <form ref={formRef} noValidate onSubmit={(e) => { e.preventDefault(); submit(); }} className="min-w-0 space-y-4">
           <Choice label="Prestation" value={form.categoryId} onChange={set("categoryId")} testid="select-category" placeholder={editing ? "Sans prestation" : "Choisir une prestation"} error={shown.category}>
             {cats.filter((c) => c.isActive !== false || String(c.id) === initial.categoryId).map((c) => (
               <SelectItem key={c.id} value={String(c.id)}>{c.name} · {durationLabel(c.durationMinutes)} · {formatTarif(c.priceCents)}</SelectItem>
@@ -253,6 +255,8 @@ export function AppointmentForm({ target, cats, clients, onClose }: { target: Fo
               {STATUSES.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
             </Choice>
           )}
+
+          {notice && <NotifyClient email={noticeEmail} checked={form.notify} onChange={set("notify")} />}
 
           <Collapsible open={more} onOpenChange={setMore}>
             <CollapsibleTrigger asChild>
@@ -302,14 +306,13 @@ export function AppointmentForm({ target, cats, clients, onClose }: { target: Fo
             </CollapsibleContent>
           </Collapsible>
 
-          {notice && <NotifyClient email={noticeEmail} checked={form.notify} onChange={set("notify")} />}
-
           {/* Collé au bas de la fenêtre : le décalage compense sa marge intérieure. */}
-          <div className="sticky -bottom-5 -mx-5 !-mb-5 border-t border-border bg-popover px-5 py-4 sm:-bottom-6 sm:-mx-6 sm:!-mb-6 sm:px-6">
-            <Button type="submit" disabled={saveMut.isPending} size="lg" className="w-full" data-testid="button-create-appointment">
+          <DialogFooter className="sticky -bottom-5 -mx-5 !-mb-5 flex-row border-t border-border bg-popover px-5 py-4 sm:-bottom-6 sm:-mx-6 sm:!-mb-6 sm:px-6">
+            <Button type="button" variant="outline" onClick={() => void requestClose()}>Annuler</Button>
+            <Button type="submit" disabled={saveMut.isPending} className="flex-1 max-[359px]:px-2 sm:flex-none" data-testid="button-create-appointment">
               {saveMut.isPending ? "Enregistrement…" : editing ? "Enregistrer" : form.recurrence !== "none" ? `Créer ${form.occurrences} rendez-vous` : "Créer le rendez-vous"}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

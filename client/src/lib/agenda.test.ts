@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apparenceRdv, encreSur, FORMATS_AGENDA, plageDeDates, titreRdv } from "./agenda";
+import { apparenceRdv, echeance, encreSur, FORMATS_AGENDA, initialesRdv, plageDeDates, titreRdv } from "./agenda";
+import { zonedTimeToUtc } from "@shared/zoned-time";
 import { contrastRatio } from "./public-page";
 
 const prestations = [
@@ -41,11 +42,37 @@ test("le titre n'a jamais de séparateur orphelin", () => {
   assert.equal(titreRdv({ clientFirstName: "Léa", status: "pending", categoryId: 2 }, prestations), "À valider · Léa · Suivi");
 });
 
+test("la semaine du téléphone montre des initiales, même sans nom de famille", () => {
+  assert.equal(initialesRdv({ clientFirstName: "Marie-Françoise", clientLastName: "de La Tour" }), "MD");
+  assert.equal(initialesRdv({ clientFirstName: "Formation", clientLastName: null }), "FO");
+  assert.equal(initialesRdv({ clientFirstName: "élodie", clientLastName: " " }), "ÉL");
+  assert.equal(initialesRdv({}), "SA");
+});
+
+test("l'échéance d'une demande se lit sans calcul", () => {
+  const paris = (d: number, h: number, mi = 0) => zonedTimeToUtc(2026, 12, d, h, mi);
+  const jeudi = paris(24, 15);
+  assert.equal(echeance(jeudi - 1, jeudi), "dans 1 min");
+  assert.equal(echeance(jeudi + 14 * 60_000, jeudi), "dans 14 min");
+  assert.equal(echeance(jeudi + 5.5 * 3_600_000, jeudi), "dans 5 h");
+  assert.equal(echeance(paris(25, 14), jeudi), "dans 23 h");
+  assert.equal(echeance(paris(25, 16), jeudi), "demain à 16:00");
+  assert.equal(echeance(jeudi + 47 * 3_600_000, jeudi), "samedi à 14:00");
+  assert.equal(echeance(paris(30, 9), jeudi), "mercredi à 09:00");
+  assert.equal(echeance(zonedTimeToUtc(2027, 1, 2, 9, 0), jeudi), "dans 9 jours");
+  // Passage à l'heure d'hiver : 24 heures plus tard, c'est encore le même jour.
+  assert.equal(echeance(zonedTimeToUtc(2026, 10, 25, 23, 30), zonedTimeToUtc(2026, 10, 25, 0, 15)), "dans 24 h");
+});
+
 test("les dates du calendrier s'écrivent en français", () => {
   const j = (a: number, m: number, d: number) => new Date(a, m - 1, d);
   assert.equal(plageDeDates({ start: j(2026, 12, 21), end: j(2026, 12, 27) }), "21 – 27 décembre 2026");
   assert.equal(plageDeDates({ start: j(2026, 11, 30), end: j(2026, 12, 6) }), "30 novembre – 6 décembre 2026");
   assert.equal(plageDeDates({ start: j(2026, 12, 28), end: j(2027, 1, 3) }), "28 décembre 2026 – 3 janvier 2027");
+  assert.equal(plageDeDates({ start: j(2026, 12, 1), end: j(2026, 12, 7) }), "1er – 7 décembre 2026");
+  assert.equal(plageDeDates({ start: j(2027, 2, 1), end: j(2027, 3, 1) }), "1er février – 1er mars 2027");
+  assert.equal(FORMATS_AGENDA.dayHeaderFormat(j(2026, 12, 1)), "mardi 1er décembre 2026");
+  assert.equal(FORMATS_AGENDA.dateFormat(j(2026, 12, 1)), "1");
   assert.equal(FORMATS_AGENDA.dayFormat(j(2026, 12, 21)), "lun. 21");
   assert.equal(FORMATS_AGENDA.agendaDateFormat(j(2026, 12, 25)), "vendredi 25 décembre");
 });

@@ -60,6 +60,24 @@ export function dayBounds(slots: Slot[], appts: { status?: string | null; source
   return { min: at(Math.floor(min / 60) * 60), max: at(Math.ceil(max / 60) * 60) };
 }
 
+/**
+ * Heure en haut de la grille à l'ouverture : une heure avant maintenant si la période contient
+ * aujourd'hui, sinon la première ouverture ou le premier rendez-vous. Jamais avant `min`, d'où part la grille.
+ */
+export function scrollStart({ from, to, now, min, slots, events }: {
+  from: Date; to: Date; now: Date; min: Date; slots: Slot[]; events: { start: Date; allDay: boolean }[];
+}): Date {
+  const minutes = (d: Date) => d.getHours() * 60 + d.getMinutes();
+  const within = (d: Date) => d >= from && d <= to;
+  const oneDay = from.toDateString() === to.toDateString();
+  const starts = [
+    ...slots.filter((s) => !oneDay || s.dayOfWeek === from.getDay()).map((s) => minutesOf(s.startTime)),
+    ...events.filter((e) => !e.allDay && within(e.start)).map((e) => minutes(e.start)),
+  ];
+  const at = within(now) ? minutes(now) - 60 : Math.min(...starts);
+  return new Date(from.getFullYear(), from.getMonth(), from.getDate(), 0, Math.max(minutes(min), Number.isFinite(at) ? at : 0));
+}
+
 /** Période lue au serveur : le mois affiché, un avant et deux après, pour passer d'une vue à l'autre sans attendre. */
 export function rangeAround(d: Date): { from: number; to: number } {
   return {
