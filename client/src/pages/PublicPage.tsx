@@ -197,7 +197,7 @@ export default function PublicPage() {
 
         {canBook && (
           <section className="mx-auto max-w-3xl px-4 py-12 text-center sm:px-6 lg:py-16">
-            <h2 className="text-2xl text-heading sm:text-3xl">Prendre rendez-vous avec {name}</h2>
+            <h2 className="text-2xl text-heading sm:text-3xl">Réservez votre séance</h2>
             <p className="mb-6 mt-2 text-muted-foreground">Choisissez une prestation, puis un créneau libre dans son agenda.</p>
             <Button asChild size="lg" className="w-full sm:w-auto" data-testid="cta-final-book">
               <Link href={bookHref}>Prendre rendez-vous <ArrowRight aria-hidden="true" /></Link>

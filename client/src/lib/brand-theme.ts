@@ -93,6 +93,8 @@ export function brandThemeVars(primaryHex?: string | null, accentHex?: string | 
     "--primary": `${p.h} ${p.s}% ${p.l}%`,
     // Lisible sur le crème de la page, donc aussi sous du texte blanc.
     "--primary-foreground": "0 0% 100%",
+    // Calculée sur `:root` à partir du vert : sans elle, un bouton prune garde un bord vert.
+    "--primary-border": `hsl(${p.h} ${p.s}% ${Math.max(p.l - 8, 0)}%)`,
     // Teinte claire dérivée de la couleur primaire (chips, fonds doux, hover).
     "--secondary": `${pale.h} ${pale.s}% ${pale.l}%`,
     "--secondary-foreground": `${p.h} ${p.s}% ${Math.max(p.l, 22)}%`,
