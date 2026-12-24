@@ -28,13 +28,12 @@ import { storage, serialiserParUser } from "../storage";
 import { type AuthedRequest } from "../auth";
 import { sendEmail, renderClientCancellationEmail, formatRdvDate } from "../email";
 import { createCheckoutSession, retrieveCheckoutSession } from "../stripe";
-import { renderUserTemplate } from "../email-templates/render-user";
-import type { TemplateVars } from "../email-templates/render";
 import { syncApptToGoogle } from "./helpers/google-sync";
-import { getEmailConfigOrSystem, sendBookingConfirmationEmail, sendNewBookingNotificationEmail, sendBookingPendingEmail } from "./helpers/email-sending";
+import { emailButtons, emailShell, FOOTER_SYSTEM } from "../email-templates/defaults";
+import { getEmailConfigOrSystem, sendBookingCancellationEmail, sendBookingConfirmationEmail, sendNewBookingNotificationEmail, sendBookingPendingEmail } from "./helpers/email-sending";
 import { creerRdvDepuisSessionPayee } from "./helpers/stripe-booking";
 import { escapeHtmlMin, htmlFeedbackPage } from "./helpers/html";
-import { zonedCivilDays, zonedDateKey, zonedTimeToUtc, zonedTimeKey } from "../timezone";
+import { zonedCivilDays, zonedDateKey, zonedTimeToUtc } from "../timezone";
 import type { RouteContext } from "./_context";
 
 // Fenêtre maximale interrogeable en une requête de créneaux. Sans borne,
@@ -574,38 +573,17 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
       const cfg = user ? getEmailConfigOrSystem(user) : null;
       if (user && cfg) {
         let clientName = `${appt.clientFirstName || ""} ${appt.clientLastName || ""}`.trim();
-        let clientEmailAddr = appt.clientEmail || "";
         if (appt.clientId) {
           const c = await storage.getClient(appt.clientId);
           if (c) {
             clientName = `${c.firstName || ""} ${c.lastName || ""}`.trim();
-            clientEmailAddr = c.email || clientEmailAddr;
           }
         }
         const rdvDateText = formatRdvDate(appt.startAt);
         const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-        // Heure LOCALE au fuseau applicatif, et non celle du process (UTC en prod).
-        const heureRdv = zonedTimeKey(appt.startAt);
-
-        // 1) Confirmation d'annulation au CLIENT (template éditable "cancellation").
-        if (clientEmailAddr) {
-          const tplVars: TemplateVars = {
-            "client.name": clientName || "(client inconnu)",
-            "client.email": clientEmailAddr,
-            "appointment.date": rdvDateText,
-            "appointment.time": heureRdv,
-            "appointment.duration": cat?.durationMinutes ? `${cat.durationMinutes} min` : "",
-            "appointment.category": cat?.name || "",
-            "appointment.address": appt.location || cat?.location || "",
-            "practitioner.name": user.name || user.email || "",
-            "practitioner.email": user.email || "",
-            "cancelLink": "",
-          };
-          const userTpl = await renderUserTemplate(user.id, "cancellation", tplVars);
-          if (userTpl) {
-            await sendEmail(cfg, clientEmailAddr, userTpl.subject, userTpl.html);
-          }
-        }
+        // 1) Confirmation d'annulation à la cliente (modèle éditable), qui retire aussi le
+        // rendez-vous de son agenda.
+        await sendBookingCancellationEmail(user, appt, cat);
 
         // 2) Notification d'annulation au PRATICIEN (hardcodé, non éditable).
         if (user.email) {
@@ -762,10 +740,15 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
         await sendEmail(
           cfg, u.email,
           `Rendez-vous reporté — ${nom}`,
-          `<p>Bonjour,</p><p><strong>${escapeHtmlMin(nom)}</strong> a reporté son rendez-vous.</p>` +
-            `<p>Ancien créneau : ${escapeHtmlMin(formatRdvDate(appt.startAt))}<br>` +
-            `Nouveau créneau : <strong>${escapeHtmlMin(formatRdvDate(newAppt.startAt))}</strong></p>` +
-            `<p><a href="${APP_URL}/#/app/agenda">Voir mon agenda</a></p>`,
+          emailShell(
+            `Rendez-vous reporté — ${nom}`,
+            `<p>Bonjour,</p><p><strong>${escapeHtmlMin(nom)}</strong> a reporté son rendez-vous.</p>` +
+              `<p>Ancien créneau : ${escapeHtmlMin(formatRdvDate(appt.startAt))}<br>` +
+              `Nouveau créneau : <strong>${escapeHtmlMin(formatRdvDate(newAppt.startAt))}</strong></p>` +
+              emailButtons({ href: `${APP_URL}/#/app/agenda`, label: "Voir mon agenda" }),
+            { footer: FOOTER_SYSTEM },
+          ),
+          `${nom} a reporté son rendez-vous.\nAncien créneau : ${formatRdvDate(appt.startAt)}\nNouveau créneau : ${formatRdvDate(newAppt.startAt)}`,
         );
       }
     } catch (e: any) {

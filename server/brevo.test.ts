@@ -5,7 +5,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import {
-  normalizePhone, validSmsSender, toGsm, renderSmsReminder, pickNameAttributes, brevoSendSms, brevoAccount, BrevoError,
+  normalizePhone, validSmsSender, toGsm, renderSmsReminder, smsDay, pickNameAttributes, brevoSendSms, brevoAccount, BrevoError,
 } from "./brevo";
 import { buildNotesImportMessages, parseImportedConsultations } from "./notes-import";
 import { sendSmsRemindersForUser, BREVO_PURPOSE } from "./routes/integrations";
@@ -21,6 +21,15 @@ test("numéros : format international sans « + » attendu par Brevo", () => {
   assert.equal(normalizePhone("0033612345678"), "33612345678");
   assert.equal(normalizePhone("+32 470 12 34 56"), "32470123456");
   assert.equal(normalizePhone("12 34"), null);
+  // Fixe, ou numéro étranger sans indicatif : le SMS partirait chez quelqu'un d'autre.
+  assert.equal(normalizePhone("01 42 34 56 78"), null);
+  assert.equal(normalizePhone("0470 12 34 56"), null);
+  assert.equal(normalizePhone("+33 1 42 34 56 78"), null);
+  // Mobiles d'outre-mer.
+  assert.equal(normalizePhone("0692 12 34 56"), "262692123456");
+  assert.equal(normalizePhone("0690 12 34 56"), "590690123456");
+  assert.equal(normalizePhone("0696 12 34 56"), "596696123456");
+  assert.equal(normalizePhone("+594 694 12 34 56"), "594694123456");
   assert.equal(normalizePhone(""), null);
   assert.equal(normalizePhone(null), null);
 });
@@ -37,12 +46,19 @@ test("expéditeur SMS : 3 à 11 caractères alphanumériques, au moins une lettr
 test("SMS de rappel : sans accents, tient en un SMS avec le lien de gestion", () => {
   assert.equal(toGsm("Hélène « Sœur » — à bientôt"), 'Helene "Soeur" - a bientot');
   const sms = renderSmsReminder({
-    practitionerName: "Marie Dupont", dateText: "mardi 21 octobre", timeText: "14h30",
+    practitionerName: "Marie Dupont", dateText: "mar. 21/10", timeText: "14h30",
     manageUrl: "https://app.ecole-naturo.fr/#/manage/0123456789abcdef0123456789abcdef",
   });
-  assert.match(sms, /^Rappel : RDV avec Marie Dupont demain mardi 21 octobre a 14h30\. Pour deplacer ou annuler : https:/);
+  assert.match(sms, /^Rappel : RDV avec Marie Dupont demain mar\. 21\/10 a 14h30\. Modifier : https:/);
   assert.ok(sms.length <= 160, `${sms.length} caractères`);
   assert.doesNotMatch(sms, /[éèàù]/);
+  const long = renderSmsReminder({
+    practitionerName: "Cabinet de naturopathie et de réflexologie plantaire des Trois Fontaines", dateText: "mer. 30/12", timeText: "14:30",
+    manageUrl: "https://app.ecole-naturo.fr/#/manage/0123456789abcdef0123456789abcdef",
+  });
+  assert.ok(long.length <= 160, `${long.length} caractères`);
+  assert.match(long, /0123456789abcdef$/, "le lien n'est jamais coupé");
+  assert.equal(smsDay(Date.UTC(2026, 11, 29, 23, 30)), "mer. 30/12", "jour du cabinet, pas UTC");
 });
 
 test("attributs de nom selon la langue du compte Brevo", () => {
@@ -118,9 +134,11 @@ test("rappels SMS de la veille : envoyés une fois, uniquement aux RDV confirmé
   } as any);
   userId = u.id;
   const user = await storage.updateUser(u.id, { brevoApiKey: sealToken("cle-brevo", BREVO_PURPOSE), brevoSmsSender: "Naturo", smsRemindersEnabled: true } as any);
+  // Numéro corrigé dans la fiche après la réservation : c'est lui qui sert.
+  const client = await storage.createClient(u.id, { firstName: "Léa", lastName: "M", email: null, phone: "06 12 34 56 78" } as any);
   const { from } = getLocalDayBounds(1);
   const midi = from + 12 * 3600_000;
-  await storage.createAppointment({ userId: u.id, startAt: midi, endAt: midi + 3600_000, status: "confirmed", clientPhone: "06 12 34 56 78" } as any);
+  await storage.createAppointment({ userId: u.id, startAt: midi, endAt: midi + 3600_000, status: "confirmed", clientId: client.id, clientPhone: "06 99 99 99 99" } as any);
   await storage.createAppointment({ userId: u.id, startAt: midi + 3600_000, endAt: midi + 7200_000, status: "pending", clientPhone: "0611111111" } as any);
   await storage.createAppointment({ userId: u.id, startAt: midi + 7200_000, endAt: midi + 3 * 3600_000, status: "confirmed", clientPhone: null } as any);
   const envois: any[] = [];
@@ -129,7 +147,7 @@ test("rappels SMS de la veille : envoyés une fois, uniquement aux RDV confirmé
   assert.equal(envois[0].key, "cle-brevo");
   assert.equal(envois[0].recipient, "33612345678");
   assert.equal(envois[0].sender, "Naturo");
-  assert.match(envois[0].content, /^Rappel : RDV avec Marie Test demain .+ a 12h00\. Pour deplacer ou annuler : https:\/\/.+\/#\/manage\/[a-f0-9]{32}$/);
+  assert.match(envois[0].content, /^Rappel : RDV avec Marie Test demain .+ a 12h00\. Modifier : https:\/\/.+\/#\/manage\/[a-f0-9]{32}$/);
   assert.deepEqual(await sendSmsRemindersForUser(user, { send }), { sent: 0, skipped: 0, errors: 0 }, "déjà envoyé");
   assert.deepEqual(await sendSmsRemindersForUser({ ...user, smsRemindersEnabled: false }, { send }), { sent: 0, skipped: 0, errors: 0 });
 });

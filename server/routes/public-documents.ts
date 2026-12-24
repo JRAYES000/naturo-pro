@@ -99,7 +99,7 @@ export function registerPublicDocumentRoutes(app: Express): void {
       res.send(pdf);
     } catch (e: any) {
       console.error("[public-doc pdf]", e?.message || e);
-      sendHtml(res, 500, renderUnavailablePage());
+      sendHtml(res, 500, renderUnavailablePage("pdf", `/api/public/doc/${encodeURIComponent(inv.publicToken!)}`));
     }
   });
 
@@ -192,12 +192,12 @@ export function registerPublicDocumentRoutes(app: Express): void {
   async function unsubscribe(req: any, res: Response, apply: boolean) {
     const token = String(req.params.token);
     const client = TOKEN_RE.test(token) ? await storage.getClientByOptOutToken(token) : undefined;
-    if (!client) return sendHtml(res, 404, renderUnavailablePage());
+    if (!client) return sendHtml(res, 404, renderUnavailablePage("unsubscribe"));
     const user = await storage.getUserById(client.userId);
     const name = (user as any)?.emailFromName || user?.name || "votre praticienne";
     if (apply && !client.emailOptOutAt) {
       await storage.updateClient(client.id, { emailOptOutAt: Date.now() } as any);
-      await storage.createClientFollowup({ userId: client.userId, clientId: client.id, kind: "email", content: "Désinscription des messages groupés (lien de l'email).", occurredAt: Date.now() }).catch(() => undefined);
+      await storage.createClientFollowup({ userId: client.userId, clientId: client.id, kind: "email", content: "Désinscription des messages groupés et des relances (lien de l'e-mail).", occurredAt: Date.now() }).catch(() => undefined);
     }
     sendHtml(res, 200, renderUnsubscribePage({ practitionerName: name, token, done: apply || !!client.emailOptOutAt }));
   }

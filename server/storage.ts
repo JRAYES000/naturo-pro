@@ -38,7 +38,7 @@ import type {
   ClientPortalToken, ProgramCheckin, Medication,
 } from "@shared/schema-active";
 import type { AiDiscussion } from "@shared/schema";
-import { eq, and, gte, lte, desc, like, or, sql, isNull, inArray } from "drizzle-orm";
+import { eq, and, gte, lte, desc, like, or, sql, isNull, isNotNull, inArray, getTableColumns } from "drizzle-orm";
 import { db, DB_DRIVER } from "./db";
 import { isDuplicateKeyError } from "./errors";
 import type { SeoProfile } from "./seo-pages";
@@ -84,7 +84,7 @@ export type AppointmentListRow = Pick<Appointment,
 >;
 
 // listAppointmentsForReminder alimente uniquement le cron de rappel J-1
-// (server/routes/helpers/reminders.ts : sendRemindersForUser + buildReminderContext).
+// (server/routes/helpers/reminders.ts : sendRemindersForUser + buildReminder).
 export type AppointmentReminderRow = Pick<Appointment,
   | "id" | "userId" | "categoryId" | "clientId"
   | "clientFirstName" | "clientLastName" | "clientEmail"
@@ -283,6 +283,17 @@ export function serialiserParUser<T>(userId: number, tache: () => Promise<T>): P
   return suivant;
 }
 
+/** Lignes modifiées : better-sqlite3 rend { changes }, mysql2 rend [{ affectedRows }]. */
+export function affectedRows(result: any): number {
+  return Number(result?.changes ?? result?.[0]?.affectedRows ?? 0);
+}
+
+/** Compte d'une praticienne sans ses images : les tâches planifiées le relisent tous les quarts d'heure. */
+const cronUserColumns = () => {
+  const { photoUrl: _photo, billingLogoBase64: _logo, ...columns } = getTableColumns(users);
+  return columns;
+};
+
 // ── Interface ─────────────────────────────────────────────────────────────────
 export interface IStorage {
   // Users
@@ -294,6 +305,7 @@ export interface IStorage {
   countUsers(): Promise<number>;
   listUsersWithGoogleToken(): Promise<User[]>;
   listUsersWithEmailConfig(): Promise<User[]>;
+  recordEmailResult(userId: number, error: string | null): Promise<void>;
   listPublicProfilesForSeo(): Promise<SeoProfile[]>;
   getSeoProfileBySlug(slug: string): Promise<SeoProfile | undefined>;
   // Phase 3 Lot 4 — admin
@@ -354,7 +366,7 @@ export interface IStorage {
   setCancelToken(appointmentId: number, token: string): Promise<Appointment | undefined>;
   ensureCancelToken(appointmentId: number): Promise<string>;
   // Consommateur unique : server/routes/helpers/reminders.ts (cron rappel J-1). Grep
-  // exhaustif de sendRemindersForUser + buildReminderContext → 16 champs sur 27.
+  // exhaustif de sendRemindersForUser + buildReminder → 16 champs sur 27.
   listAppointmentsForReminder(userId: number, fromMs: number, toMs: number): Promise<AppointmentReminderRow[]>;
   createAppointment(data: InsertAppointment): Promise<Appointment>;
   updateAppointment(id: number, patch: Partial<Appointment>): Promise<Appointment | undefined>;
@@ -639,22 +651,33 @@ export class DatabaseStorage implements IStorage {
 
   /** Lot 3b — praticiennes ayant activé les rappels SMS par leur compte Brevo. */
   async listUsersWithSmsReminders(): Promise<User[]> {
-    const rows = await db.select().from(users);
-    return rows.filter((u: any) => !!u.smsRemindersEnabled && !!u.brevoApiKey && !!u.brevoSmsSender) as User[];
+    const rows = await db.select(cronUserColumns()).from(users)
+      .where(and(eq(users.smsRemindersEnabled, true), isNotNull(users.brevoApiKey), isNotNull(users.brevoSmsSender)));
+    return rows.filter((u: any) => !!u.brevoApiKey && !!u.brevoSmsSender) as User[];
   }
 
-  /** Lot 3b — rendez-vous confirmés de la période, avec téléphone, sans rappel SMS envoyé. */
+  /** Lot 3b — rendez-vous confirmés de la période, sans rappel SMS envoyé, avec un téléphone ici ou dans la fiche liée. */
   async listAppointmentsForSmsReminder(userId: number, fromMs: number, toMs: number): Promise<Appointment[]> {
     const rows: Appointment[] = await db.select().from(appointments).where(and(
       eq(appointments.userId, userId), gte(appointments.startAt, fromMs), lte(appointments.startAt, toMs),
       isNull(appointments.smsReminderSentAt),
     ));
-    return rows.filter((a) => a.status === "confirmed" && !!a.clientPhone && !a.clientCancelledAt);
+    return rows.filter((a) => a.status === "confirmed" && !!(a.clientPhone || a.clientId) && !a.clientCancelledAt);
   }
 
   async listUsersWithEmailConfig(): Promise<User[]> {
-    const rows = await db.select().from(users);
+    const rows = await db.select(cronUserColumns()).from(users)
+      .where(and(isNotNull(users.resendApiKey), isNotNull(users.emailFromAddress)));
     return rows.filter((u: any) => !!u.resendApiKey && !!u.emailFromAddress) as User[];
+  }
+
+  /**
+   * Note le résultat d'un envoi d'e-mail : `error` est déjà un message pour la praticienne.
+   * Un succès n'écrit que s'il y a une panne à effacer.
+   */
+  async recordEmailResult(userId: number, error: string | null): Promise<void> {
+    if (error) await db.update(users).set({ lastEmailError: error.slice(0, 500), lastEmailErrorAt: Date.now() } as any).where(eq(users.id, userId));
+    else await db.update(users).set({ lastEmailError: null, lastEmailErrorAt: null } as any).where(and(eq(users.id, userId), isNotNull(users.lastEmailErrorAt)));
   }
 
   /**
@@ -896,6 +919,13 @@ export class DatabaseStorage implements IStorage {
     );
   }
 
+  /** Toutes les fiches actives d'une adresse : une même boîte sert parfois à deux clientes. */
+  async listActiveClientsByEmail(userId: number, email: string): Promise<Client[]> {
+    if (!email) return [];
+    return db.select().from(clients)
+      .where(and(eq(clients.userId, userId), sql`lower(${clients.email}) = ${email.trim().toLowerCase()}`, isNull(clients.archivedAt)));
+  }
+
   async createClient(userId: number, data: InsertClient): Promise<Client> {
     return dbInsertReturning<Client>(clients, { ...data, userId, createdAt: Date.now() });
   }
@@ -1134,11 +1164,11 @@ export class DatabaseStorage implements IStorage {
 
   /**
    * Lot 3a — rendez-vous d'une cliente pour son espace : ceux rattachés à sa fiche
-   * ET ceux réservés en ligne avec son adresse (la réservation publique ne relie pas
-   * toujours la fiche).
+   * ET ceux réservés en ligne avec son adresse, tant qu'ils ne sont rattachés à aucune
+   * fiche : une mère et sa fille suivies avec la même adresse ne se voient pas.
    */
   async listAppointmentsForPortal(userId: number, clientId: number, email: string | null): Promise<Appointment[]> {
-    const parEmail = email ? sql`lower(${appointments.clientEmail}) = ${email.toLowerCase()}` : undefined;
+    const parEmail = email ? and(isNull(appointments.clientId), sql`lower(${appointments.clientEmail}) = ${email.toLowerCase()}`) : undefined;
     return db.select().from(appointments)
       .where(and(eq(appointments.userId, userId), parEmail ? or(eq(appointments.clientId, clientId), parEmail) : eq(appointments.clientId, clientId)))
       .orderBy(desc(appointments.startAt));
@@ -1253,7 +1283,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
-   * RDV terminés (status='completed' ou endAt passé) depuis ≥ beforeMs, sans demande d'avis déjà envoyée.
+   * RDV terminés avant beforeMs, sans demande d'avis déjà envoyée, et depuis 7 jours au plus :
+   * allumer l'option n'écrit pas à toutes les clientes des années passées.
    * Un RDV Google importé plus de 2 jours après sa fin est écarté : relier son agenda (90 jours
    * d'historique) ou rattraper une panne de synchro enverrait sinon une demande d'avis à chaque invité passé.
    */
@@ -1264,11 +1295,12 @@ export class DatabaseStorage implements IStorage {
       .where(
         and(
           eq(appointments.userId, userId),
+          gte(appointments.endAt, beforeMs - 7 * 86400000),
           lte(appointments.endAt, beforeMs),
         ),
       );
     return rows.filter((a: any) =>
-      (a.status === "completed" || (a.status !== "cancelled" && a.status !== "blocked")) &&
+      !["cancelled", "blocked", "pending"].includes(a.status) &&
       !a.reviewEmailSentAt &&
       !(a.source === "google" && a.createdAt - a.endAt > 2 * 86400000) &&
       (a.clientEmail || a.clientId),
@@ -1458,6 +1490,10 @@ export class DatabaseStorage implements IStorage {
         and(eq(emailTemplates.userId, userId), eq(emailTemplates.kind, kind)),
       ),
     );
+  }
+
+  async deleteEmailTemplate(userId: number, kind: string): Promise<void> {
+    await db.delete(emailTemplates).where(and(eq(emailTemplates.userId, userId), eq(emailTemplates.kind, kind)));
   }
 
   async listEmailTemplates(userId: number): Promise<EmailTemplate[]> {
@@ -1963,6 +1999,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   /** Demandes de rendez-vous en attente de validation (d'une praticienne, ou de toutes pour le cron). */
+  /** Expire une demande encore en attente. Faux si la praticienne vient de l'accepter ou de la refuser. */
+  async expirePendingAppointment(id: number): Promise<boolean> {
+    const result = await db.update(appointments).set({ status: "cancelled" } as any)
+      .where(and(eq(appointments.id, id), eq(appointments.status, "pending")));
+    return affectedRows(result) > 0;
+  }
+
   async listPendingAppointments(userId?: number): Promise<Appointment[]> {
     const cond = userId
       ? and(eq(appointments.status, "pending"), eq(appointments.userId, userId))
@@ -2039,7 +2082,7 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(clientFollowups.occurredAt), desc(clientFollowups.id));
   }
 
-  async createClientFollowup(data: { userId: number; clientId: number; kind: string; content: string; occurredAt: number }): Promise<ClientFollowup> {
+  async createClientFollowup(data: { userId: number; clientId: number; kind: string; content: string; occurredAt: number; broadcastId?: number }): Promise<ClientFollowup> {
     return dbInsertReturning<ClientFollowup>(clientFollowups, { ...data, createdAt: Date.now() });
   }
 
@@ -2071,6 +2114,23 @@ export class DatabaseStorage implements IStorage {
   async listBroadcasts(userId: number, limit = 20): Promise<ClientBroadcast[]> {
     return db.select().from(clientBroadcasts).where(eq(clientBroadcasts.userId, userId))
       .orderBy(desc(clientBroadcasts.createdAt)).limit(limit);
+  }
+
+  async getBroadcast(id: number): Promise<ClientBroadcast | undefined> {
+    return first(db.select().from(clientBroadcasts).where(eq(clientBroadcasts.id, id)));
+  }
+
+  /** Clientes déjà servies par un message groupé, d'après leur journal de suivi. */
+  async listBroadcastClientIds(b: Pick<ClientBroadcast, "id" | "userId" | "subject" | "createdAt">): Promise<number[]> {
+    const rows = await db.select({ clientId: clientFollowups.clientId }).from(clientFollowups).where(and(
+      eq(clientFollowups.userId, b.userId),
+      or(
+        eq(clientFollowups.broadcastId, b.id),
+        // Envois d'avant la colonne broadcast_id : reconnus à l'objet et à la date.
+        and(isNull(clientFollowups.broadcastId), eq(clientFollowups.content, `Message groupé : ${b.subject}`), gte(clientFollowups.occurredAt, b.createdAt)),
+      ),
+    ));
+    return rows.map((r: { clientId: number }) => r.clientId);
   }
 
   async getClientByOptOutToken(token: string): Promise<Client | undefined> {

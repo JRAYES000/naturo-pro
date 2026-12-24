@@ -13,9 +13,8 @@ import { requireAuth, type AuthedRequest } from "../auth";
 import { insertAppointmentSchema } from "@shared/schema-active";
 import { syncApptToGoogle } from "./helpers/google-sync";
 import { createInvoiceFromAppointment } from "./helpers/invoices";
-import { buildIcsForAppointment } from "../ics";
 import { formatRdvDate } from "../email";
-import { sendBookingConfirmationEmail, sendBookingRefusedEmail } from "./helpers/email-sending";
+import { appointmentIcs, sendBookingConfirmationEmail, sendBookingRefusedEmail } from "./helpers/email-sending";
 
 // Mass-assignment whitelists (Phase 3 Lot 1 — security hardening).
 // Ces schémas Zod limitent les champs modifiables via PATCH/POST, empêchant
@@ -323,25 +322,7 @@ export function registerAppointmentRoutes(app: Express): void {
     const user = await storage.getUserById(req.userId!);
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
 
-    const practitionerName = user?.name || user?.email || "Votre praticien";
-    const durationMin: number = cat?.durationMinutes ?? 60;
-    const location: string | null = appt.location || cat?.location || null;
-    const clientFirstName = appt.clientFirstName || "Client";
-    const clientFullName = `${clientFirstName} ${appt.clientLastName || ""}`.trim();
-    const clientEmail = appt.clientEmail || user?.email || "";
-
-    const icsContent = buildIcsForAppointment({
-      uid: `${appt.id}@app.ecole-naturo.fr`,
-      startMs: appt.startAt,
-      durationMin,
-      summary: `${practitionerName} — Consultation`,
-      description: `${cat?.name || "Consultation"}\\nPraticien : ${practitionerName}`,
-      location,
-      organizerName: practitionerName,
-      organizerEmail: user?.email || "",
-      attendeeName: clientFullName,
-      attendeeEmail: clientEmail,
-    });
+    const icsContent = appointmentIcs(user, appt, cat, { cancelled: appt.status === "cancelled" });
 
     res
       .set("Content-Type", "text/calendar; charset=utf-8")

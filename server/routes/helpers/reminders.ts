@@ -5,19 +5,27 @@
  * Extrait de server/routes.ts (Phase 4.0 — split par domaine). Comportement identique.
  */
 
-import {
-  sendEmail, renderReminderEmail, renderRecapEmail, renderReviewRequestEmail,
-  formatRdvDate, type RecapAppointmentRow,
-} from "../../email";
+import { appointmentPlace } from "@shared/appointment-place";
+import { formatJourCabinet } from "@shared/format";
+import { hasFullAccess } from "@shared/plan-access";
+import { sendEmail, renderRecapEmail, renderReviewRequestEmail, type RecapAppointmentRow } from "../../email";
+import { appointmentVars, appUrl, bookingLink, daysUntil, manageLink } from "../../email-templates/appointment-vars";
 import { renderUserTemplate } from "../../email-templates/render-user";
-import type { TemplateVars } from "../../email-templates/render";
+import { unsubscribeHeaders, unsubscribeUrl } from "../../broadcast";
 import { storage } from "../../storage";
 import { getEmailConfigForUser } from "./email-sending";
 import { recordEvent } from "../../analytics";
+import { errorSummary } from "../../errors";
 import { genToken } from "./tokens";
-import { APP_TZ, zonedHour, zonedDateKey, zonedParts, zonedTimeToUtc, zonedTimeKey } from "../../timezone";
+import { APP_TZ, zonedHour, zonedDateKey, zonedParts, zonedTimeToUtc } from "../../timezone";
 
-const APP_URL = process.env.APP_URL || "https://app.ecole-naturo.fr";
+/** Envoi et pause injectables : les tests passent par une vraie base, jamais par un vrai prestataire. */
+export type SendDeps = { send?: typeof sendEmail; pause?: (ms: number) => Promise<void> };
+/** Heures pendant lesquelles une tâche quotidienne manquée est rattrapée. */
+export const CATCH_UP_HOURS = 5;
+/** Resend refuse au-delà de deux envois par seconde. */
+const PAUSE_MS = 600;
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * Fuseau des crons. Était figé sur Europe/Bucharest (celui du fondateur) alors que
@@ -55,25 +63,6 @@ export function getLocalDayBounds(offsetDays: number, tz = TZ): { from: number; 
   return { from: minuit(cible), to: minuit(lendemain) - 1 };
 }
 
-/**
- * Charge les données nécessaires pour rendre un email de rappel (catégorie + client).
- */
-export async function buildReminderContext(appt: any, user: any) {
-  const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-  let clientFirstName = appt.clientFirstName || "";
-  let clientEmail = appt.clientEmail || null;
-  let clientLastName = appt.clientLastName || "";
-  if (appt.clientId) {
-    const c = await storage.getClient(appt.clientId);
-    if (c) {
-      clientFirstName = c.firstName || clientFirstName;
-      clientLastName = c.lastName || clientLastName;
-      clientEmail = c.email || clientEmail;
-    }
-  }
-  return { cat, clientFirstName, clientLastName, clientEmail, user };
-}
-
 export interface RemindersActiveState {
   active: boolean;
   reason: "disabled" | "no-email-config" | null;
@@ -96,103 +85,79 @@ export function getRemindersActiveState(user: any): RemindersActiveState {
 }
 
 /**
- * Envoie les rappels J-1 pour un user donné. Idempotent via reminderSent flag.
- * Renvoie { sent, skipped, errors } pour observability.
+ * Rappel d'un rendez-vous, automatique ou demandé à la main : même texte, mêmes boutons.
+ *
+ * Le modèle enregistré par la praticienne écrit souvent « demain » en toutes lettres. Hors de la
+ * veille, il ne sert que s'il contient {{appointment.when}} ; sinon le texte d'origine part.
  */
-export async function sendRemindersForUser(user: any): Promise<{ sent: number; skipped: number; errors: number; details: any[] }> {
-  const out = { sent: 0, skipped: 0, errors: 0, details: [] as any[] };
-  const state = getRemindersActiveState(user);
-  if (!state.active) { out.skipped++; return out; }
-  const cfg = getEmailConfigForUser(user)!; // non-null : state.active vient de le vérifier
+export async function buildReminder(appt: any, user: any, now = Date.now()) {
+  const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
+  const client = appt.clientId ? await storage.getClient(appt.clientId) : null;
+  const confirmToken: string = appt.confirmToken || genToken();
+  const cancelToken: string = appt.cancelToken || genToken();
+  const vars = appointmentVars({
+    appt, cat, user, client, now,
+    confirmLink: `${appUrl()}/api/rdv/confirm/${confirmToken}`,
+    cancelLink: manageLink(cancelToken),
+  });
+  const days = daysUntil(appt.startAt, now);
+  const mail = await renderUserTemplate(user.id, "reminder_d1", vars, {
+    accept: (saved) => days === 1 || /\{\{\s*appointment\.when\s*\}\}/.test(saved.subject + saved.bodyHtml),
+  });
+  return {
+    to: vars["client.email"] || null,
+    ...mail,
+    /** À enregistrer après l'envoi. Un rappel parti trop tôt ne remplace pas celui de la veille. */
+    patch: { confirmToken, cancelToken, reminderSentAt: now, ...(days <= 1 ? { reminderSent: true } : {}) },
+  };
+}
+
+/**
+ * Envoie les rappels J-1 d'une praticienne. Un rendez-vous rappelé porte reminderSent : la tâche
+ * peut repasser sans doubler. Renvoie le compte des envois et des échecs.
+ */
+export async function sendRemindersForUser(user: any, deps: SendDeps = {}): Promise<{ sent: number; skipped: number; errors: number }> {
+  const out = { sent: 0, skipped: 0, errors: 0 };
+  if (!getRemindersActiveState(user).active) { out.skipped++; return out; }
+  const cfg = getEmailConfigForUser(user)!; // l'état actif vient de le vérifier
+  const { send = sendEmail, pause = wait } = deps;
 
   const { from, to } = getLocalDayBounds(1);
-  const appts = await storage.listAppointmentsForReminder(user.id, from, to);
-
-  for (const a of appts) {
+  for (const row of await storage.listAppointmentsForReminder(user.id, from, to)) {
     try {
-      const ctx = await buildReminderContext(a, user);
-      if (!ctx.clientEmail) { out.skipped++; continue; }
-
-      // Générer tokens si manquants
-      let confirmToken = (a as any).confirmToken;
-      let cancelToken = (a as any).cancelToken;
-      const patch: any = { reminderSent: true, reminderSentAt: Date.now() };
-      if (!confirmToken) { confirmToken = genToken(); patch.confirmToken = confirmToken; }
-      if (!cancelToken) { cancelToken = genToken(); patch.cancelToken = cancelToken; }
-
-      const dateText = formatRdvDate(a.startAt);
-      // PHASE 3.5.5 : URL d'annulation pointe vers la page publique /manage (cohérence avec confirmation)
-      const cancelUrlManage = `${APP_URL}/#/manage/${cancelToken}`;
-      const fallback = renderReminderEmail({
-        clientFirstName: ctx.clientFirstName || "",
-        practitionerName: user.name || user.email || "",
-        practitionerEmail: user.email,
-        practitionerPhone: user.phone || null,
-        rdvDateText: dateText,
-        categoryName: ctx.cat?.name || null,
-        durationMinutes: ctx.cat?.durationMinutes || null,
-        priceCents: ctx.cat?.priceCents || null,
-        location: a.location || ctx.cat?.location || null,
-        paymentStatus: (a as any).paymentStatus || null,
-        confirmUrl: `${APP_URL}/api/rdv/confirm/${confirmToken}`,
-        cancelUrl: cancelUrlManage,
-        notesBefore: a.notesBefore || null,
-      });
-
-      // PHASE 3.5.5 : try DB-editable template first, fallback hardcodé
-      // Heure LOCALE au fuseau applicatif, et non celle du process (UTC en prod).
-      const tplVars: TemplateVars = {
-        "client.name": `${ctx.clientFirstName || ""} ${ctx.clientLastName || ""}`.trim(),
-        "client.email": ctx.clientEmail || "",
-        "appointment.date": dateText,
-        "appointment.time": zonedTimeKey(a.startAt),
-        "appointment.duration": ctx.cat?.durationMinutes ? `${ctx.cat.durationMinutes} min` : "",
-        "appointment.category": ctx.cat?.name || "",
-        "appointment.address": a.location || ctx.cat?.location || "",
-        "appointment.meetLink": (a as any).googleMeetLink || "",
-        "practitioner.name": user.name || user.email || "",
-        "practitioner.email": user.email || "",
-        "cancelLink": cancelUrlManage,
-      };
-      const userTpl = await renderUserTemplate(user.id, "reminder_d1", tplVars);
-      const subject = userTpl?.subject ?? fallback.subject;
-      const html = userTpl?.html ?? fallback.html;
-      const text = fallback.text;
-
-      const r = await sendEmail(cfg, ctx.clientEmail, subject, html, text);
+      // Relu juste avant l'envoi : il a pu être annulé ou déplacé depuis le début de la tâche.
+      const appt = await storage.getAppointment(row.id);
+      if (!appt || appt.status !== row.status || appt.startAt !== row.startAt || appt.reminderSent) { out.skipped++; continue; }
+      const mail = await buildReminder(appt, user);
+      if (!mail.to) { out.skipped++; continue; }
+      if (out.sent + out.errors > 0) await pause(PAUSE_MS);
+      const r = await send(cfg, mail.to, mail.subject, mail.html, mail.text);
       if (r.ok) {
-        await storage.updateAppointment(a.id, patch);
+        await storage.updateAppointment(appt.id, mail.patch as any);
         out.sent++;
-        out.details.push({ apptId: a.id, to: ctx.clientEmail, ok: true, id: r.id });
       } else {
         out.errors++;
-        out.details.push({ apptId: a.id, to: ctx.clientEmail, ok: false, error: r.error });
-        console.error(`[reminder] failed user=${user.id} appt=${a.id}: ${r.error}`);
+        console.error(`[reminder] échec user=${user.id} rdv=${appt.id} : ${r.error}`);
       }
-    } catch (e: any) {
+    } catch (e) {
       out.errors++;
-      out.details.push({ apptId: a.id, ok: false, error: e?.message || String(e) });
-      console.error(`[reminder] exception user=${user.id} appt=${a.id}:`, e);
+      console.error(`[reminder] user=${user.id} rdv=${row.id} :`, errorSummary(e));
     }
   }
   return out;
 }
 
 /**
- * Envoie le récap quotidien à un user (sa propre adresse email).
+ * Envoie à la praticienne ses rendez-vous du jour, une fois par jour.
  */
-export async function sendDailyRecapForUser(user: any): Promise<{ ok: boolean; reason?: string; sent?: number }> {
+export async function sendDailyRecapForUser(user: any, deps: SendDeps = {}): Promise<{ ok: boolean; reason?: string; sent?: number }> {
   if (!user.dailyRecapEnabled) return { ok: false, reason: "disabled" };
   const cfg = getEmailConfigForUser(user);
   if (!cfg) return { ok: false, reason: "no-config" };
   if (!user.email) return { ok: false, reason: "no-recipient" };
 
-  // Idempotence EN BASE, une fois par jour local. C'était la seule tâche sans garde-fou
-  // persistant : le garde-fou vivait en mémoire, dans une Map perdue à chaque
-  // redémarrage — et Passenger recycle le process 4 à 5 fois par jour. Un cron externe
-  // rejouerait donc le récap à chaque passage.
-  const aujourdHui = getLocalDayKey();
-  if (user.recapSentAt && getLocalDayKey(TZ, new Date(user.recapSentAt)) === aujourdHui) {
+  // Le marqueur est en base : un redémarrage ne renvoie pas le récapitulatif.
+  if (user.recapSentAt && getLocalDayKey(TZ, new Date(user.recapSentAt)) === getLocalDayKey()) {
     return { ok: false, reason: "already-sent-today" };
   }
 
@@ -202,191 +167,195 @@ export async function sendDailyRecapForUser(user: any): Promise<{ ok: boolean; r
 
   const rows: RecapAppointmentRow[] = [];
   for (const a of appts) {
-    let clientName = a.clientFirstName || "";
-    if (a.clientLastName) clientName += ` ${a.clientLastName}`;
-    if (a.clientId) {
-      const c = await storage.getClient(a.clientId);
-      if (c) clientName = `${c.firstName || ""} ${c.lastName || ""}`.trim();
-    }
+    const client = a.clientId ? await storage.getClient(a.clientId) : null;
     const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
+    const place = appointmentPlace(a.location || cat?.location, user, "praticienne");
     rows.push({
       startAtMs: a.startAt,
       endAtMs: a.endAt,
-      clientName: clientName.trim() || "(sans nom)",
+      clientName: `${client?.firstName || a.clientFirstName || ""} ${client?.lastName || a.clientLastName || ""}`.trim() || "(sans nom)",
       categoryName: cat?.name || null,
-      location: a.location || cat?.location || null,
+      // Elle connaît l'adresse de son cabinet.
+      location: a.status === "blocked" ? null : place.kind === "cabinet" ? "Au cabinet" : place.label,
       status: a.status ?? "",
-      clientConfirmed: !!(a as any).clientConfirmedAt,
-      clientCancelled: !!(a as any).clientCancelledAt,
+      clientConfirmed: !!a.clientConfirmedAt,
+      clientCancelled: !!a.clientCancelledAt,
     });
   }
 
-  const dateText = formatRdvDate(Date.now()).split(" à ")[0]; // "jeudi 7 mai 2026"
   const { subject, html, text } = renderRecapEmail({
     practitionerFirstName: (user.name || user.email || "").split(" ")[0],
-    dateText,
+    dateText: formatJourCabinet(Date.now()),
     rows,
-    appUrl: APP_URL,
+    appUrl: appUrl(),
   });
 
-  const r = await sendEmail(cfg, user.email, subject, html, text);
+  const r = await (deps.send ?? sendEmail)(cfg, user.email, subject, html, text);
   if (r.ok) {
     await storage.updateUser(user.id, { recapSentAt: Date.now() } as any);
     return { ok: true, sent: rows.length };
   }
-  console.error(`[recap] failed user=${user.id}: ${r.error}`);
+  console.error(`[recap] échec user=${user.id} : ${r.error}`);
   return { ok: false, reason: r.error };
 }
 
-/**
- * Envoie les demandes d'avis Google pour un user donné.
- * Cible : RDV terminés depuis ≥ 2 jours, avec email client, reviewEmailSentAt null.
- * Idempotent via reviewEmailSentAt.
- */
-export async function sendReviewRequestsForUser(user: any): Promise<{ sent: number; skipped: number; errors: number }> {
-  const out = { sent: 0, skipped: 0, errors: 0 };
+/** Une demande d'avis vise une séance terminée depuis 2 à 9 jours, jamais tout l'historique. */
+export const REVIEW_DELAY_MS = 2 * 86_400_000;
 
-  // Conditions préalables
-  if (!user.reviewRequestEnabled) return out;
-  if (!user.googleReviewUrl) return out;
+/**
+ * Demandes d'avis Google. Un seul e-mail par adresse et par passage : les autres séances récentes
+ * de la même cliente sont marquées en même temps.
+ */
+export async function sendReviewRequestsForUser(user: any, deps: SendDeps = {}): Promise<{ sent: number; skipped: number; errors: number }> {
+  const out = { sent: 0, skipped: 0, errors: 0 };
+  if (!user.reviewRequestEnabled || !user.googleReviewUrl) return out;
   const cfg = getEmailConfigForUser(user);
   if (!cfg) return out;
+  const { send = sendEmail, pause = wait } = deps;
 
-  // beforeMs = maintenant - 2 jours
-  const beforeMs = Date.now() - 2 * 86400000;
-  const appts = await storage.listAppointmentsForReviewRequest(user.id, beforeMs);
+  const byAddress = new Map<string, { firstName: string; appointmentIds: number[] }>();
+  for (const a of await storage.listAppointmentsForReviewRequest(user.id, Date.now() - REVIEW_DELAY_MS)) {
+    const client = a.clientId ? await storage.getClient(a.clientId) : null;
+    const to = (client?.email || a.clientEmail || "").trim().toLowerCase();
+    if (!to || client?.archivedAt || client?.emailOptOutAt) { out.skipped++; continue; }
+    const entry = byAddress.get(to) ?? { firstName: client?.firstName || a.clientFirstName || "", appointmentIds: [] };
+    entry.appointmentIds.push(a.id);
+    byAddress.set(to, entry);
+  }
 
-  for (const a of appts) {
+  for (const [to, { firstName, appointmentIds }] of Array.from(byAddress)) {
     try {
-      // Résoudre l'email du client
-      let clientEmail = a.clientEmail || null;
-      let clientFirstName = a.clientFirstName || "";
-      if (a.clientId) {
-        const c = await storage.getClient(a.clientId);
-        if (c) {
-          clientEmail = c.email || clientEmail;
-          clientFirstName = c.firstName || clientFirstName;
-        }
-      }
-      if (!clientEmail) { out.skipped++; continue; }
-
       const { subject, html, text } = renderReviewRequestEmail({
-        clientFirstName: clientFirstName || "cher(e) client(e)",
+        clientFirstName: firstName,
         practitionerName: user.name || user.email || "",
         googleReviewUrl: user.googleReviewUrl,
       });
-
-      const res = await sendEmail(cfg, clientEmail, subject, html, text);
+      if (out.sent + out.errors > 0) await pause(PAUSE_MS);
+      const res = await send(cfg, to, subject, html, text);
       if (res.ok) {
-        await storage.updateAppointment(a.id, { reviewEmailSentAt: Date.now() } as any);
+        for (const id of appointmentIds) await storage.updateAppointment(id, { reviewEmailSentAt: Date.now() } as any);
         out.sent++;
       } else {
         out.errors++;
-        console.error(`[review-request] failed user=${user.id} appt=${a.id}: ${res.error}`);
+        console.error(`[review-request] échec user=${user.id} rdv=${appointmentIds[0]} : ${res.error}`);
       }
-    } catch (e: any) {
+    } catch (e) {
       out.errors++;
-      console.error(`[review-request] exception user=${user.id} appt=${a.id}:`, e);
+      console.error(`[review-request] user=${user.id} rdv=${appointmentIds[0]} :`, errorSummary(e));
     }
   }
   return out;
 }
 
-// ─── Séquence de relance post-consultation (Lot 2, action 17) ─────────────────
+// ─── Relance à 30 jours ──────────────────────────────────────────────────────
 //
-// Cadrage chiffré : un client est relancé UNE fois, RELANCE_DAYS jours après son
-// dernier RDV honoré, s'il n'a aucun RDV futur planifié. La fenêtre d'un jour
-// [J+30, J+31) rend l'envoi idempotent d'un jour à l'autre sans marqueur en base ;
-// au lancement de la fonctionnalité, les clients dont le dernier RDV est plus
-// ancien ne sont volontairement JAMAIS relancés (pas de rattrapage massif).
-//
-// Opt-in : la séquence ne tourne que si la praticienne a enregistré le template
-// « relance » depuis /app/email-templates (l'enregistrer = activer ; le défaut
-// seul ne déclenche rien).
-//
-// ponytail: une seule séquence à une seule étape, portée par les briques
-// existantes (templates email + cron). Multi-étapes / multi-séquences le jour
-// où une praticienne en demande une deuxième.
+// Une cliente est relancée une fois, RELANCE_DAYS jours après son dernier rendez-vous, si elle
+// n'en a pas repris. La fenêtre de quelques jours rattrape un arrêt du serveur ;
+// clients.last_followup_sent_at garantit l'envoi unique. Les clientes vues il y a plus longtemps
+// ne sont jamais relancées : allumer l'interrupteur n'écrit pas à tout l'historique.
 export const RELANCE_DAYS = 30;
+const RELANCE_TOLERANCE_DAYS = 5;
 
-export type RelanceClient = { id: number; firstName: string; lastName: string; email: string | null };
-export type RelanceAppointment = { clientId: number | null; startAt: number; status: string | null };
+export type RelanceClient = {
+  id: number; firstName: string; lastName: string; email: string | null;
+  archivedAt?: number | null; emailOptOutAt?: number | null; lastFollowupSentAt?: number | null;
+};
+export type RelanceAppointment = { clientId: number | null; startAt: number; status: string | null; clientEmail?: string | null };
 
-/**
- * Clients à relancer aujourd'hui — fonction PURE (testée) :
- * dernier RDV non annulé tombé dans [now - (RELANCE_DAYS+1)j, now - RELANCE_DAYS j),
- * aucun RDV futur, et une adresse email présente.
- */
+/** Clientes à relancer aujourd'hui — fonction pure, testée. */
 export function clientsARelancer(
   clients: RelanceClient[],
   appointments: RelanceAppointment[],
   nowMs: number,
 ): Array<{ client: RelanceClient; lastApptMs: number }> {
+  const address = (email: string | null | undefined) => (email || "").trim().toLowerCase();
+  // Une réservation en ligne n'est pas toujours rattachée à la fiche : l'adresse la retrouve.
+  const idsByAddress = new Map<string, number[]>();
+  for (const c of clients) {
+    const key = address(c.email);
+    if (key) idsByAddress.set(key, [...(idsByAddress.get(key) ?? []), c.id]);
+  }
   const lastPast = new Map<number, number>();
   const hasFuture = new Set<number>();
   for (const a of appointments) {
-    if (!a.clientId) continue;
     if (a.status === "cancelled" || a.status === "blocked") continue;
-    if (a.startAt > nowMs) {
-      hasFuture.add(a.clientId);
-    } else {
-      const prev = lastPast.get(a.clientId);
-      if (!prev || a.startAt > prev) lastPast.set(a.clientId, a.startAt);
+    for (const id of a.clientId ? [a.clientId] : idsByAddress.get(address(a.clientEmail)) ?? []) {
+      if (a.startAt > nowMs) hasFuture.add(id);
+      else lastPast.set(id, Math.max(lastPast.get(id) ?? 0, a.startAt));
     }
   }
-  const windowEnd = nowMs - RELANCE_DAYS * 86400000;        // dernier RDV avant J-30…
-  const windowStart = windowEnd - 86400000;                  // …mais après J-31
   const out: Array<{ client: RelanceClient; lastApptMs: number }> = [];
+  const written = new Set<string>();
   for (const c of clients) {
-    if (!c.email) continue;
+    const key = address(c.email);
     const last = lastPast.get(c.id);
-    if (!last || hasFuture.has(c.id)) continue;
-    if (last >= windowStart && last < windowEnd) out.push({ client: c, lastApptMs: last });
+    if (!key || !last || c.archivedAt || c.emailOptOutAt || written.has(key)) continue;
+    if ((idsByAddress.get(key) ?? []).some((id) => hasFuture.has(id))) continue;
+    if (c.lastFollowupSentAt && c.lastFollowupSentAt > last) continue;
+    const days = -daysUntil(last, nowMs);
+    if (days < RELANCE_DAYS || days > RELANCE_DAYS + RELANCE_TOLERANCE_DAYS) continue;
+    written.add(key);
+    out.push({ client: c, lastApptMs: last });
   }
   return out;
 }
 
-/** Envoie la relance J+30 pour un praticien. Idempotence journalière côté cron. */
-export async function sendFollowupsForUser(user: any): Promise<{ sent: number; skipped: number; errors: number }> {
+/** La relance est-elle allumée ? Avant l'interrupteur, enregistrer le modèle suffisait : ces comptes restent actifs. */
+export function followupActive(user: { followupEnabled?: boolean | null }, hasTemplate: boolean): boolean {
+  return user.followupEnabled ?? hasTemplate;
+}
+
+/** Envoie les relances du jour d'une praticienne. */
+export async function sendFollowupsForUser(user: any, deps: SendDeps = {}): Promise<{ sent: number; skipped: number; errors: number }> {
   const out = { sent: 0, skipped: 0, errors: 0 };
+  // En gratuit, la page des modèles est fermée : elle ne pourrait ni relire ni arrêter la relance.
+  if (!hasFullAccess(user)) return out;
   const cfg = getEmailConfigForUser(user);
   if (!cfg) return out;
-  // Opt-in : template « relance » enregistré en DB par la praticienne.
-  const optIn = await storage.getEmailTemplate(user.id, "relance");
-  if (!optIn) return out;
+  if (!followupActive(user, !!(await storage.getEmailTemplate(user.id, "relance")))) return out;
+  const { send = sendEmail, pause = wait } = deps;
 
-  const [clients, appointments] = await Promise.all([
+  const [clients, appointments, events] = await Promise.all([
     storage.listClients(user.id),
     storage.listAllAppointments(user.id),
+    storage.listUserAnalyticsEvents(user.id, "relance_envoyee"),
   ]);
-  const eligibles = clientsARelancer(
-    clients as RelanceClient[],
-    appointments as RelanceAppointment[],
-    Date.now(),
-  );
-
-  for (const { client } of eligibles) {
+  // Relances parties avant la colonne last_followup_sent_at : seul le journal les connaît.
+  const logged = new Map<number, number>();
+  for (const e of events) {
     try {
-      const vars: TemplateVars = {
+      const id = Number(JSON.parse(e.metadata || "{}").clientId);
+      if (id) logged.set(id, Math.max(logged.get(id) ?? 0, e.createdAt));
+    } catch { /* ligne illisible : ignorée */ }
+  }
+  const known = clients.map((c) => ({ ...c, lastFollowupSentAt: c.lastFollowupSentAt ?? logged.get(c.id) ?? null }));
+
+  for (const { client } of clientsARelancer(known, appointments, Date.now())) {
+    try {
+      const url = unsubscribeUrl(await storage.ensureClientOptOutToken(client.id));
+      const mail = await renderUserTemplate(user.id, "relance", {
         "client.name": `${client.firstName} ${client.lastName}`.trim(),
+        "client.firstName": client.firstName,
         "client.email": client.email || "",
-        "practitioner.name": user.name || "",
+        "practitioner.name": user.name || user.email || "",
         "practitioner.email": user.email || "",
-        "bookingLink": `${process.env.PUBLIC_URL || APP_URL}/p/${user.slug}`,
-      };
-      const rendered = await renderUserTemplate(user.id, "relance", vars);
-      if (!rendered) { out.skipped++; continue; }
-      const res = await sendEmail(cfg, client.email!, rendered.subject, rendered.html);
+        bookingLink: bookingLink(user),
+      }, { unsubscribeUrl: url });
+      if (out.sent + out.errors > 0) await pause(PAUSE_MS);
+      // Noté avant l'envoi : un arrêt au mauvais moment perd une relance plutôt que de la doubler.
+      await storage.updateClient(client.id, { lastFollowupSentAt: Date.now() } as any);
+      const res = await send(cfg, client.email!, mail.subject, mail.html, mail.text, undefined, unsubscribeHeaders(url));
       if (res.ok) {
         out.sent++;
         recordEvent(user.id, "relance_envoyee", { clientId: client.id });
       } else {
+        await storage.updateClient(client.id, { lastFollowupSentAt: client.lastFollowupSentAt ?? null } as any);
         out.errors++;
-        console.error(`[relance] failed user=${user.id} client=${client.id}: ${res.error}`);
+        console.error(`[relance] échec user=${user.id} cliente=${client.id} : ${res.error}`);
       }
-    } catch (e: any) {
+    } catch (e) {
       out.errors++;
-      console.error(`[relance] exception user=${user.id} client=${client.id}:`, e?.message || e);
+      console.error(`[relance] user=${user.id} cliente=${client.id} :`, errorSummary(e));
     }
   }
   return out;

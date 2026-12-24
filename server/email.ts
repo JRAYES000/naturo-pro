@@ -3,8 +3,12 @@
 // Phase 0.7 — Rappels J-1 + récap quotidien praticienne
 // ─────────────────────────────────────────────────────────────────────────────
 import { Resend } from "resend";
-import type { Appointment, AppointmentCategory, Client, User } from "@shared/schema";
+import { TRIAL_DAYS } from "@shared/plan-access";
+import { formatDateHeureCabinet, formatHeureCabinet } from "@shared/format";
 import { APP_TZ } from "./timezone";
+import { escapeHtml } from "./html-shell";
+import { emailButtons, emailShell, FOOTER_REPLY, FOOTER_SYSTEM } from "./email-templates/defaults";
+import { subjectText } from "./email-templates/render";
 
 // Cache des instances Resend par clé (une praticienne = une clé)
 const resendCache = new Map<string, Resend>();
@@ -27,6 +31,49 @@ export interface EmailConfig {
   fromAddress: string;
   fromName?: string | null;
   replyTo?: string | null;
+  /** Praticienne au nom de qui part l'e-mail : ses échecs d'envoi sont notés sur son compte. */
+  ownerId?: number;
+}
+
+/** Expéditeur affiché. Virgule, chevrons ou guillemets dans un nom faisaient refuser l'envoi. */
+function fromHeader(cfg: EmailConfig): string {
+  const name = subjectText(cfg.fromName ?? "").replace(/[<>",;:\\]/g, " ").replace(/\s+/g, " ").trim();
+  return name ? `${name} <${cfg.fromAddress}>` : cfg.fromAddress;
+}
+
+/**
+ * Échec d'envoi dit à la praticienne : quoi faire, sans recopier la réponse du prestataire.
+ * `ownKey` : l'envoi passait par sa propre clé Resend, donc par des réglages à elle.
+ */
+export function sendErrorMessage(error: string, ownKey: boolean): string {
+  if (/invalid.{0,40}(`?to`?\b|recipient)|recipient.{0,40}(invalid|reject)/i.test(error)) {
+    return "L'adresse e-mail d'une cliente a été refusée. Vérifiez-la dans sa fiche.";
+  }
+  if (!ownKey) return "Le service d'envoi de Naturo Pro n'a pas répondu. Les prochains e-mails seront envoyés dès son retour.";
+  if (/domain is not verified|testing emails/i.test(error)) {
+    return "Votre adresse d'expéditeur n'est pas validée chez Resend. Validez votre domaine sur resend.com, ou retirez votre clé pour envoyer avec l'adresse de Naturo Pro.";
+  }
+  if (/api key|unauthori[sz]ed|forbidden|restricted/i.test(error)) {
+    return "Resend refuse votre clé d'envoi. Créez une nouvelle clé sur resend.com, puis collez-la dans Paramètres.";
+  }
+  if (/quota|rate limit|too many|limit/i.test(error)) {
+    return "La limite d'envoi de votre compte Resend est atteinte. Les envois reprendront quand elle sera levée.";
+  }
+  if (/fetch|network|timeout|timed out|socket|ECONN|ENOTFOUND|resolve/i.test(error)) {
+    return "Resend n'a pas répondu au dernier envoi.";
+  }
+  return "Resend a refusé le dernier envoi. Vérifiez votre clé et votre adresse d'expéditeur dans Paramètres.";
+}
+
+/** Note le résultat sur le compte. Un problème ici ne doit pas faire croire à un e-mail non parti. */
+async function noteResult(cfg: EmailConfig, res: SendResult): Promise<void> {
+  if (!cfg.ownerId) return;
+  try {
+    const { storage } = await import("./storage");
+    await storage.recordEmailResult(cfg.ownerId, res.ok ? null : sendErrorMessage(res.error, cfg.provider !== "emailit"));
+  } catch (e: any) {
+    console.error(`[email] état d'envoi non noté user=${cfg.ownerId} :`, e?.message || e);
+  }
 }
 
 export interface EmailAttachment {
@@ -76,12 +123,14 @@ export async function sendEmail(
   attachments?: EmailAttachment[],
   headers?: Record<string, string>,
 ): Promise<SendResult> {
-  const res = await sendEmailOnce(cfg, to, subject, html, text, attachments, headers);
-  if (res.ok) return res;
-  const fallback = unverifiedDomainFallback(cfg, res.error, getSystemEmailConfig());
-  if (!fallback) return res;
-  console.warn(`[email] domaine de ${cfg.fromAddress} non vérifié chez Resend — envoi par la config système`);
-  return sendEmailOnce(fallback, to, subject, html, text, attachments, headers);
+  let res = await sendEmailOnce(cfg, to, subject, html, text, attachments, headers);
+  const fallback = res.ok ? null : unverifiedDomainFallback(cfg, res.error, getSystemEmailConfig());
+  if (fallback) {
+    console.warn(`[email] domaine non vérifié chez Resend user=${cfg.ownerId ?? "?"} : envoi par la configuration système`);
+    res = await sendEmailOnce(fallback, to, subject, html, text, attachments, headers);
+  }
+  await noteResult(cfg, res);
+  return res;
 }
 
 async function sendEmailOnce(
@@ -101,9 +150,7 @@ async function sendEmailOnce(
   }
   try {
     const resend = getResend(cfg.apiKey);
-    const from = cfg.fromName
-      ? `${cfg.fromName} <${cfg.fromAddress}>`
-      : cfg.fromAddress;
+    const from = fromHeader(cfg);
     const payload: any = { from, to, subject, html, text };
     if (cfg.replyTo) payload.replyTo = cfg.replyTo;
     if (headers && Object.keys(headers).length) payload.headers = headers;
@@ -140,7 +187,7 @@ async function sendViaEmailit(
   headers?: Record<string, string>,
 ): Promise<SendResult> {
   try {
-    const from = cfg.fromName ? `${cfg.fromName} <${cfg.fromAddress}>` : cfg.fromAddress;
+    const from = fromHeader(cfg);
     const payload: any = { from, to, subject, html };
     if (text) payload.text = text;
     if (cfg.replyTo) payload.reply_to = cfg.replyTo;
@@ -172,181 +219,14 @@ async function sendViaEmailit(
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers de formatage
 // ─────────────────────────────────────────────────────────────────────────────
-function escapeHtml(s: string | null | undefined): string {
-  if (!s) return "";
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function formatPrice(cents: number | null | undefined): string {
-  if (!cents) return "—";
-  return `${(cents / 100).toFixed(2).replace(".", ",")} €`;
-}
-
-const FR_DAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
-const FR_MONTHS = [
-  "janvier", "février", "mars", "avril", "mai", "juin",
-  "juillet", "août", "septembre", "octobre", "novembre", "décembre",
-];
-
-/**
- * Formate une date ms epoch dans le fuseau applicatif (APP_TZ) pour affichage humain.
- * Ex: "vendredi 8 mai 2026 à 14h30"
- */
+/** « vendredi 8 mai 2026 à 14:30 », à l'heure du cabinet. */
 export function formatRdvDate(startAtMs: number, tz = APP_TZ): string {
-  const d = new Date(startAtMs);
-  // On utilise toLocaleString pour récupérer les composants en TZ cible
-  const parts = new Intl.DateTimeFormat("fr-FR", {
-    timeZone: tz,
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).formatToParts(d);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
-  const weekday = get("weekday");
-  const day = get("day");
-  const month = get("month");
-  const year = get("year");
-  const hour = get("hour");
-  const minute = get("minute");
-  return `${weekday} ${day} ${month} ${year} à ${hour}h${minute}`;
+  return formatDateHeureCabinet(startAtMs, tz);
 }
 
-/** Récupère "HH:MM" dans un TZ donné */
+/** « 14:30 », à l'heure du cabinet. */
 export function formatRdvTime(startAtMs: number, tz = APP_TZ): string {
-  const parts = new Intl.DateTimeFormat("fr-FR", {
-    timeZone: tz,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(startAtMs));
-  const get = (t: string) => parts.find((p) => p.type === t)?.value || "";
-  return `${get("hour")}h${get("minute")}`;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Templates HTML
-// ─────────────────────────────────────────────────────────────────────────────
-
-const EMAIL_BASE_STYLES = `
-  body { margin: 0; padding: 0; background-color: #f7faf9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; color: #1a1a1a; }
-  .wrap { max-width: 560px; margin: 0 auto; padding: 24px 16px; }
-  .card { background: #ffffff; border-radius: 12px; padding: 32px 28px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
-  h1 { font-size: 22px; font-weight: 700; color: #186749; margin: 0 0 16px; }
-  h2 { font-size: 16px; font-weight: 600; color: #186749; margin: 24px 0 8px; }
-  p { font-size: 15px; line-height: 1.55; margin: 0 0 12px; }
-  .info { background: #f7faf9; border-left: 3px solid #186749; padding: 14px 16px; border-radius: 6px; margin: 16px 0; font-size: 14px; }
-  .info strong { color: #186749; }
-  .btn-row { margin: 28px 0 8px; text-align: center; }
-  .btn { display: inline-block; padding: 12px 24px; border-radius: 8px; font-weight: 600; font-size: 15px; text-decoration: none; margin: 0 6px 8px; }
-  .btn-primary { background: #186749; color: #ffffff; }
-  .btn-secondary { background: #f0f5f3; color: #186749; border: 1px solid #d6e0dc; }
-  .footer { font-size: 12px; color: #6b7a76; text-align: center; margin-top: 24px; padding: 12px; }
-  .footer a { color: #6b7a76; }
-  table.recap { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
-  table.recap th { text-align: left; padding: 8px; background: #f7faf9; color: #186749; font-weight: 600; border-bottom: 2px solid #d6e0dc; }
-  table.recap td { padding: 10px 8px; border-bottom: 1px solid #eef2f0; vertical-align: top; }
-  table.recap tr:last-child td { border-bottom: none; }
-  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
-  .badge-confirmed { background: #d1f0e0; color: #186749; }
-  .badge-pending   { background: #fff4d6; color: #8b6500; }
-  .badge-cancelled { background: #fde2e2; color: #a83232; }
-`;
-
-function emailShell(title: string, bodyHtml: string, footerNote?: string): string {
-  return `<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>${EMAIL_BASE_STYLES}</style>
-</head><body>
-<div class="wrap">
-  <div class="card">${bodyHtml}</div>
-  <div class="footer">${footerNote ? footerNote : "Email automatique — merci de ne pas répondre."}</div>
-</div>
-</body></html>`;
-}
-
-// ─── Template : Rappel J-1 client ────────────────────────────────────────────
-export interface ReminderTemplateData {
-  clientFirstName: string;
-  practitionerName: string;
-  practitionerEmail?: string | null;
-  practitionerPhone?: string | null;
-  rdvDateText: string;        // "vendredi 8 mai 2026 à 14h30"
-  categoryName?: string | null;
-  durationMinutes?: number | null;
-  priceCents?: number | null;
-  location?: string | null;
-  paymentStatus?: string | null;
-  confirmUrl: string;
-  cancelUrl: string;
-  notesBefore?: string | null;
-}
-
-export function renderReminderEmail(d: ReminderTemplateData): { subject: string; html: string; text: string } {
-  const subject = `Rappel : votre rendez-vous demain (${d.rdvDateText.split(" à ")[1] || ""})`;
-  const priceStr = d.priceCents ? formatPrice(d.priceCents) : null;
-  const paymentLabel: Record<string, string> = {
-    paid: "Payé",
-    partial: "Acompte versé",
-    unpaid: "Non payé",
-  };
-  const paymentStr = d.paymentStatus ? paymentLabel[d.paymentStatus] || "Non payé" : null;
-
-  const body = `
-    <h1>Bonjour ${escapeHtml(d.clientFirstName)},</h1>
-    <p>Petit rappel : nous nous voyons <strong>demain</strong> pour votre rendez-vous.</p>
-
-    <div class="info">
-      <p><strong>Date</strong> : ${escapeHtml(d.rdvDateText)}</p>
-      ${d.categoryName ? `<p><strong>Prestation</strong> : ${escapeHtml(d.categoryName)}${d.durationMinutes ? ` — ${d.durationMinutes} min` : ""}${priceStr ? ` — ${priceStr}` : ""}</p>` : ""}
-      ${d.location ? `<p><strong>Lieu</strong> : ${escapeHtml(d.location)}</p>` : ""}
-      ${paymentStr ? `<p><strong>Paiement</strong> : ${escapeHtml(paymentStr)}</p>` : ""}
-    </div>
-
-    <p>Pouvez-vous me confirmer votre présence ?</p>
-
-    <div class="btn-row">
-      <a href="${escapeHtml(d.confirmUrl)}" class="btn btn-primary">✓ Je confirme</a>
-      <a href="${escapeHtml(d.cancelUrl)}" class="btn btn-secondary">Annuler le rendez-vous</a>
-    </div>
-
-    <h2>À très vite,</h2>
-    <p style="margin-top:0;">${escapeHtml(d.practitionerName)}<br>
-    ${d.practitionerEmail ? `<a href="mailto:${escapeHtml(d.practitionerEmail)}" style="color:#186749;">${escapeHtml(d.practitionerEmail)}</a>` : ""}
-    ${d.practitionerPhone ? ` — ${escapeHtml(d.practitionerPhone)}` : ""}</p>
-  `;
-
-  const html = emailShell(
-    subject,
-    body,
-    `Si les boutons ne fonctionnent pas, copiez ce lien : ${d.confirmUrl}`,
-  );
-
-  const text = [
-    `Bonjour ${d.clientFirstName},`,
-    ``,
-    `Petit rappel : nous nous voyons demain pour votre rendez-vous.`,
-    ``,
-    `Date : ${d.rdvDateText}`,
-    d.categoryName ? `Prestation : ${d.categoryName}${d.durationMinutes ? ` (${d.durationMinutes} min)` : ""}${priceStr ? ` — ${priceStr}` : ""}` : "",
-    d.location ? `Lieu : ${d.location}` : "",
-    paymentStr ? `Paiement : ${paymentStr}` : "",
-    ``,
-    `✓ Confirmer : ${d.confirmUrl}`,
-    `✗ Annuler : ${d.cancelUrl}`,
-    ``,
-    `À très vite,`,
-    d.practitionerName,
-  ].filter(Boolean).join("\n");
-
-  return { subject, html, text };
+  return formatHeureCabinet(startAtMs, tz);
 }
 
 // ─── Template : Récap quotidien praticienne ─────────────────────────────────
@@ -368,63 +248,44 @@ export interface RecapTemplateData {
   appUrl: string;          // pour lien "Ouvrir mon agenda"
 }
 
+/** État d'un rendez-vous du jour, dit à la praticienne. */
+function recapStatus(r: RecapAppointmentRow): { label: string; color: string } {
+  if (r.status === "blocked") return { label: "Bloqué", color: "#526f5d" };
+  if (r.status === "cancelled" || r.clientCancelled) return { label: "Annulé", color: "#b42318" };
+  if (r.status === "pending") return { label: "Demande à valider", color: "#7a5600" };
+  if (r.clientConfirmed) return { label: "Venue confirmée", color: "#186749" };
+  return { label: "Pas encore confirmé par la cliente", color: "#526f5d" };
+}
+
 export function renderRecapEmail(d: RecapTemplateData): { subject: string; html: string; text: string } {
   const subject = `Vos rendez-vous du jour — ${d.dateText}`;
+  const hours = (r: RecapAppointmentRow) => `${formatRdvTime(r.startAtMs)} – ${formatRdvTime(r.endAtMs)}`;
+  // Une fiche par rendez-vous : quatre colonnes ne tiennent pas sur un téléphone.
+  const rows = d.rows.map((r) => {
+    const status = recapStatus(r);
+    const detail = [r.categoryName, r.location].filter(Boolean).map((v) => escapeHtml(v)).join(" · ");
+    return `<div style="padding:12px 0;border-top:1px solid #cff2da;">
+<div style="font-size:16px;"><strong>${hours(r)}</strong> ${escapeHtml(r.clientName)}</div>
+${detail ? `<div style="font-size:14px;color:#526f5d;">${detail}</div>` : ""}<div style="font-size:14px;color:${status.color};">${status.label}</div></div>`;
+  }).join("");
 
-  const tableRows = d.rows.length === 0
-    ? `<tr><td colspan="4" style="text-align:center; color:#6b7a76; padding:20px;">Aucun rendez-vous prévu aujourd'hui.</td></tr>`
-    : d.rows.map((r) => {
-        const time = formatRdvTime(r.startAtMs);
-        const endTime = formatRdvTime(r.endAtMs);
-        let badge = "";
-        if (r.status === "blocked") {
-          badge = `<span class="badge badge-pending">Bloqué</span>`;
-        } else if (r.status === "cancelled" || r.clientCancelled) {
-          badge = `<span class="badge badge-cancelled">Annulé</span>`;
-        } else if (r.clientConfirmed) {
-          badge = `<span class="badge badge-confirmed">Confirmé</span>`;
-        } else {
-          badge = `<span class="badge badge-pending">En attente</span>`;
-        }
-        return `<tr>
-          <td><strong>${time}</strong> – ${endTime}</td>
-          <td>${escapeHtml(r.clientName)}</td>
-          <td>${escapeHtml(r.categoryName || "—")}${r.location ? `<br><span style="color:#6b7a76; font-size:12px;">${escapeHtml(r.location)}</span>` : ""}</td>
-          <td>${badge}</td>
-        </tr>`;
-      }).join("");
-
-  const body = `
+  const html = emailShell(subject, `
     <h1>Bonjour ${escapeHtml(d.practitionerFirstName)},</h1>
-    <p>Voici votre planning pour <strong>${escapeHtml(d.dateText)}</strong> :</p>
-    <table class="recap">
-      <thead><tr><th>Heure</th><th>Client</th><th>Prestation</th><th>Statut</th></tr></thead>
-      <tbody>${tableRows}</tbody>
-    </table>
-    <div class="btn-row">
-      <a href="${escapeHtml(d.appUrl)}/#/app/agenda" class="btn btn-primary">Ouvrir mon agenda</a>
-    </div>
-    <p style="font-size:13px; color:#6b7a76;">Belle journée à vous.</p>
-  `;
-
-  const html = emailShell(subject, body, "Récap quotidien — Naturo Pro");
+    <p>Voici votre planning pour <strong>${escapeHtml(d.dateText)}</strong>.</p>
+    ${rows || `<p class="muted">Aucun rendez-vous prévu aujourd'hui.</p>`}
+    ${emailButtons({ href: `${d.appUrl}/#/app/agenda`, label: "Ouvrir mon agenda" })}
+  `, { footer: FOOTER_SYSTEM });
 
   const text = [
     `Bonjour ${d.practitionerFirstName},`,
     ``,
-    `Voici votre planning pour ${d.dateText} :`,
+    `Voici votre planning pour ${d.dateText}.`,
     ``,
-    ...d.rows.map((r) => {
-      const time = formatRdvTime(r.startAtMs);
-      const status = r.status === "blocked" ? "[Bloqué]"
-        : r.status === "cancelled" || r.clientCancelled ? "[Annulé]"
-        : r.clientConfirmed ? "[Confirmé]" : "[En attente]";
-      return `${time}  ${r.clientName}  ${r.categoryName || "—"}  ${status}`;
-    }),
-    d.rows.length === 0 ? "Aucun rendez-vous prévu aujourd'hui." : "",
+    ...d.rows.map((r) => [hours(r), r.clientName, r.categoryName, r.location, recapStatus(r).label].filter(Boolean).join(" · ")),
+    ...(d.rows.length === 0 ? ["Aucun rendez-vous prévu aujourd'hui."] : []),
     ``,
     `Ouvrir mon agenda : ${d.appUrl}/#/app/agenda`,
-  ].filter(Boolean).join("\n");
+  ].join("\n");
 
   return { subject, html, text };
 }
@@ -440,32 +301,13 @@ export function renderClientCancellationEmail(opts: {
   const body = `
     <h1>Annulation reçue</h1>
     <p>Bonjour ${escapeHtml(opts.practitionerFirstName)},</p>
-    <p><strong>${escapeHtml(opts.clientName)}</strong> vient d'annuler son rendez-vous du <strong>${escapeHtml(opts.rdvDateText)}</strong> via le lien envoyé dans l'email de rappel.</p>
+    <p><strong>${escapeHtml(opts.clientName)}</strong> vient d'annuler son rendez-vous du <strong>${escapeHtml(opts.rdvDateText)}</strong> en ligne.</p>
     <p>Le créneau est désormais libre dans votre agenda.</p>
-    <div class="btn-row">
-      <a href="${escapeHtml(opts.appUrl)}/#/app/agenda" class="btn btn-primary">Ouvrir mon agenda</a>
-    </div>
+    ${emailButtons({ href: `${opts.appUrl}/#/app/agenda`, label: "Ouvrir mon agenda" })}
   `;
-  const html = emailShell(subject, body);
-  const text = `${opts.clientName} a annulé son RDV du ${opts.rdvDateText}. Créneau libéré.`;
+  const html = emailShell(subject, body, { footer: FOOTER_SYSTEM });
+  const text = `${opts.clientName} a annulé son rendez-vous du ${opts.rdvDateText}. Le créneau est libre dans votre agenda.`;
   return { subject, html, text };
-}
-
-/**
- * Nettoie une valeur destinée à un OBJET d'email.
- *
- * Un objet est un en-tête, pas du HTML : l'échapper affichait les entités telles
- * quelles au destinataire. Seuls les caractères de contrôle (retours à la ligne, qui
- * permettraient d'injecter un en-tête) sont retirés.
- */
-function sujetSur(v: string): string {
-  // Filtrage par code de caractere : on retire les caracteres de controle
-  // (dont CR/LF, seul vrai risque sur un en-tete) sans toucher aux apostrophes,
-  // esperluettes et accents, qui doivent arriver tels quels dans la boite de reception.
-  return Array.from(String(v ?? ""))
-    .filter((c) => { const n = c.charCodeAt(0); return n >= 32 && n !== 127; })
-    .join("")
-    .trim();
 }
 
 // ─── Template : Demande d'avis Google ────────────────────────────────────────
@@ -476,36 +318,20 @@ export interface ReviewRequestTemplateData {
 }
 
 export function renderReviewRequestEmail(d: ReviewRequestTemplateData): { subject: string; html: string; text: string } {
-  // L'objet n'est PAS du HTML : escapeHtml y transformait « L'Atelier » en
-  // « L&#39;Atelier » dans la boîte de réception. On neutralise seulement les retours
-  // à la ligne, qui sont le vrai risque sur un en-tête d'email.
-  const subject = `Votre avis compte beaucoup pour ${sujetSur(d.practitionerName)}`;
-  const body = `
-    <h1>Bonjour ${escapeHtml(d.clientFirstName)},</h1>
-    <p>Merci d'avoir pris le temps de me consulter. J'espère que notre séance vous a été utile et bénéfique.</p>
-    <p>Si vous en avez envie, un avis Google m'aiderait vraiment à faire connaître mon cabinet et à accompagner de nouveaux clients sur leur chemin de santé naturelle.</p>
-    <p>Cela ne prend que 2 minutes et fait vraiment la différence — merci infiniment !</p>
-    <div class="btn-row">
-      <a href="${escapeHtml(d.googleReviewUrl)}" class="btn btn-primary">Laisser un avis Google</a>
-    </div>
-    <p style="font-size:13px;color:#6b7a76;">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br><span style="word-break:break-all;">${escapeHtml(d.googleReviewUrl)}</span></p>
-    <h2>À bientôt,</h2>
-    <p style="margin-top:0;">${escapeHtml(d.practitionerName)}</p>
-  `;
-  const html = emailShell(subject, body, "Email automatique — Naturo Pro");
-  const text = [
-    `Bonjour ${d.clientFirstName},`,
-    ``,
-    `Merci d'avoir pris le temps de me consulter. J'espère que notre séance vous a été utile.`,
-    ``,
-    `Si vous en avez envie, un avis Google m'aiderait vraiment à faire connaître mon cabinet :`,
-    d.googleReviewUrl,
-    ``,
-    `Merci infiniment !`,
-    ``,
-    `À bientôt,`,
-    d.practitionerName,
-  ].join("\n");
+  const subject = `Votre avis compte beaucoup pour ${subjectText(d.practitionerName)}`;
+  const hello = d.clientFirstName.trim() ? `Bonjour ${d.clientFirstName.trim()},` : "Bonjour,";
+  const lines = [
+    "Merci d'avoir pris le temps de me consulter. J'espère que notre séance vous a été utile.",
+    "Si vous en avez envie, un avis Google m'aiderait vraiment à faire connaître mon cabinet.",
+    "Cela ne prend que deux minutes. Merci !",
+  ];
+  const html = emailShell(subject, `
+    <h1>${escapeHtml(hello)}</h1>
+    ${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("")}
+    ${emailButtons({ href: d.googleReviewUrl, label: "Laisser un avis Google" })}
+    <p>À bientôt,<br>${escapeHtml(d.practitionerName)}</p>
+  `, { brand: d.practitionerName });
+  const text = [hello, "", ...lines, "", `Laisser un avis Google : ${d.googleReviewUrl}`, "", "À bientôt,", d.practitionerName, "", FOOTER_REPLY].join("\n");
   return { subject, html, text };
 }
 
@@ -529,20 +355,22 @@ export function renderWelcomeVerifyEmail(opts: {
   verifyUrl: string;
   appUrl: string;
 }): { subject: string; html: string; text: string } {
-  const subject = "Bienvenue sur Naturo Pro — confirmez votre email";
-  const body = `
-    <h1>Bienvenue ${escapeHtml(opts.firstName)} 👋</h1>
-    <p>Merci d'avoir créé votre compte <strong>Naturo Pro</strong>, le logiciel pensé pour les naturopathes.</p>
-    <p>Votre essai gratuit de <strong>30 jours</strong> a démarré. Pour activer votre compte, confirmez votre adresse email :</p>
-    <div class="btn-row">
-      <a href="${escapeHtml(opts.verifyUrl)}" class="btn btn-primary">Confirmer mon email</a>
-    </div>
-    <p style="font-size:13px;color:#666;">Ou copiez ce lien dans votre navigateur :<br><span style="word-break:break-all;">${escapeHtml(opts.verifyUrl)}</span></p>
-    <p>Pendant vos 30 jours d'essai, vous accédez à <strong>toutes les fonctionnalités</strong> sans aucune limite : agenda, fiches clients, page de réservation publique, factures, rappels automatiques par email…</p>
+  const subject = "Bienvenue sur Naturo Pro — confirmez votre e-mail";
+  const html = emailShell(subject, `
+    <h1>Bienvenue ${escapeHtml(opts.firstName)},</h1>
+    <p>Votre compte <strong>Naturo Pro</strong> est créé et votre essai gratuit de <strong>${TRIAL_DAYS} jours</strong> a démarré.</p>
+    <p>Pour l'activer, confirmez votre adresse e-mail :</p>
+    ${emailButtons({ href: opts.verifyUrl, label: "Confirmer mon e-mail" })}
+    <p class="muted">Ou copiez ce lien dans votre navigateur :<br><span style="word-break:break-all;">${escapeHtml(opts.verifyUrl)}</span></p>
+    <p>Pendant l'essai, vous avez accès à toutes les fonctions : agenda, fiches clients, page de réservation, factures et rappels par e-mail.</p>
     <p>À très vite,<br>L'équipe Naturo Pro</p>
-  `;
-  const html = emailShell(subject, body, "Naturo Pro — votre cabinet en mode pro");
-  const text = `Bienvenue ${opts.firstName} ! Confirmez votre email : ${opts.verifyUrl}`;
+  `, { footer: FOOTER_SYSTEM });
+  const text = [
+    `Bienvenue ${opts.firstName},`, "",
+    `Votre compte Naturo Pro est créé et votre essai gratuit de ${TRIAL_DAYS} jours a démarré.`,
+    `Pour l'activer, confirmez votre adresse e-mail : ${opts.verifyUrl}`, "",
+    "À très vite,", "L'équipe Naturo Pro",
+  ].join("\n");
   return { subject, html, text };
 }
 
@@ -551,17 +379,18 @@ export function renderPasswordResetEmail(opts: {
   resetUrl: string;
 }): { subject: string; html: string; text: string } {
   const subject = "Réinitialisation de votre mot de passe Naturo Pro";
-  const body = `
+  const html = emailShell(subject, `
     <h1>Réinitialisation du mot de passe</h1>
     <p>Bonjour ${escapeHtml(opts.firstName)},</p>
-    <p>Vous avez demandé à réinitialiser votre mot de passe Naturo Pro. Cliquez sur le bouton ci-dessous pour choisir un nouveau mot de passe :</p>
-    <div class="btn-row">
-      <a href="${escapeHtml(opts.resetUrl)}" class="btn btn-primary">Choisir un nouveau mot de passe</a>
-    </div>
-    <p style="font-size:13px;color:#666;">Ce lien expire dans <strong>1 heure</strong>. Si vous n'êtes pas à l'origine de cette demande, vous pouvez ignorer cet email — votre mot de passe restera inchangé.</p>
-    <p style="font-size:13px;color:#666;">Lien complet :<br><span style="word-break:break-all;">${escapeHtml(opts.resetUrl)}</span></p>
-  `;
-  const html = emailShell(subject, body);
-  const text = `Réinitialisez votre mot de passe : ${opts.resetUrl}`;
+    <p>Vous avez demandé à changer votre mot de passe Naturo Pro. Cliquez sur le bouton pour en choisir un nouveau :</p>
+    ${emailButtons({ href: opts.resetUrl, label: "Choisir un nouveau mot de passe" })}
+    <p>Ce lien expire dans <strong>1 heure</strong>. Si la demande ne vient pas de vous, ignorez cet e-mail : votre mot de passe ne change pas.</p>
+    <p class="muted">Ou copiez ce lien dans votre navigateur :<br><span style="word-break:break-all;">${escapeHtml(opts.resetUrl)}</span></p>
+  `, { footer: FOOTER_SYSTEM });
+  const text = [
+    `Bonjour ${opts.firstName},`, "",
+    `Pour choisir un nouveau mot de passe Naturo Pro : ${opts.resetUrl}`,
+    "Ce lien expire dans 1 heure. Si la demande ne vient pas de vous, ignorez cet e-mail.",
+  ].join("\n");
   return { subject, html, text };
 }

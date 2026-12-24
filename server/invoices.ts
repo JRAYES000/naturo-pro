@@ -4,6 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import type { Invoice, InvoiceItem, User } from "@shared/schema-active";
 import { APP_TZ } from "./timezone";
+import { emailButtons, emailShell } from "./email-templates/defaults";
 import {
   buildInvoiceDocument, facturxXmlFor, FRANCHISE_MENTION,
   type PractitionerSnapshot, type VatRegime,
@@ -229,29 +230,15 @@ export function renderInvoiceEmail(opts: {
   const docLabel = opts.isDevis ? "Devis" : opts.isAvoir ? "Avoir" : "Facture";
   const article = opts.isDevis ? "le devis" : opts.isAvoir ? "l'avoir" : "la facture";
   const subject = `${docLabel} ${opts.invoiceNumber} — ${opts.practitionerName}`;
-  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${escapeHtml(subject)}</title>
-<style>
-  body { margin:0; padding:0; background:#f7faf9; font-family: -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif; color:#1a1a1a; }
-  .wrap { max-width:560px; margin:0 auto; padding:24px 16px; }
-  .card { background:#fff; border-radius:12px; padding:32px 28px; box-shadow:0 1px 3px rgba(0,0,0,0.05); }
-  h1 { color:#1b4332; font-size:20px; margin:0 0 16px; }
-  p { font-size:15px; line-height:1.55; margin:0 0 12px; }
-  .info { background:#f7faf9; border-left:3px solid #1b4332; padding:14px 16px; border-radius:6px; margin:16px 0; font-size:14px; }
-  .footer { font-size:12px; color:#6b7a76; text-align:center; margin-top:24px; }
-  .btn { display:inline-block; background:#186749; color:#fff !important; text-decoration:none; font-weight:700; padding:12px 20px; border-radius:10px; }
-</style></head><body>
-<div class="wrap"><div class="card">
-  <h1>Bonjour ${escapeHtml(opts.clientFirstName || "")},</h1>
+  const html = emailShell(subject, `
+  <h1>Bonjour${opts.clientFirstName ? ` ${escapeHtml(opts.clientFirstName)}` : ""},</h1>
   <p>Veuillez trouver ci-joint ${article} <strong>${escapeHtml(opts.invoiceNumber)}</strong>.</p>
   <div class="info">
     <p><strong>Montant total :</strong> ${formatPriceCents(Math.abs(opts.totalCents))}</p>
   </div>
-  ${opts.actionUrl ? `<p style="margin:20px 0"><a class="btn" href="${escapeHtml(opts.actionUrl)}">${escapeHtml(opts.actionLabel || "Voir le document")}</a></p>` : ""}
+  ${opts.actionUrl ? emailButtons({ href: opts.actionUrl, label: opts.actionLabel || "Voir le document" }) : ""}
   ${opts.notes ? `<p>${escapeHtml(opts.notes)}</p>` : ""}
-  <p>Bien cordialement,<br>${escapeHtml(opts.practitionerName)}</p>
-</div>
-<div class="footer">Email automatique — Naturo Pro</div>
-</div></body></html>`;
+  <p>Bien cordialement,<br>${escapeHtml(opts.practitionerName)}</p>`, { brand: opts.practitionerName });
   const text = [
     `Bonjour ${opts.clientFirstName || ""},`,
     ``,

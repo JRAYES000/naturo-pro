@@ -72,6 +72,8 @@ test("email du lien de connexion : invitation et lien demandé", () => {
   const lien = renderPortalLinkEmail({ practitionerName: "Marie", url: "https://app/x", invite: false, validity: "30 minutes" });
   assert.match(lien.subject, /lien de connexion/);
   assert.match(lien.text, /Ouvrir mon espace : https:\/\/app\/x/);
+  const partage = renderPortalLinkEmail({ firstName: "Lou", practitionerName: "Marie", url: "https://app/x", invite: false, validity: "30 minutes", nameInSubject: true });
+  assert.equal(partage.subject, "Lou, votre lien de connexion — Marie");
 });
 
 let userId = 0;
@@ -106,6 +108,14 @@ test("lien de connexion : usage unique, expiration ; rendez-vous retrouvés par 
   await storage.createAppointment({ userId: u.id, clientId: c.id, startAt: now + 2 * 86400000, endAt: now + 2 * 86400000 + 3600000, status: "confirmed" } as any);
   await storage.createAppointment({ userId: u.id, clientId: null, startAt: now + 3 * 86400000, endAt: now + 3 * 86400000 + 3600000, status: "confirmed", clientEmail: "autre@example.invalid" } as any);
   assert.equal((await storage.listAppointmentsForPortal(u.id, c.id, c.email)).length, 2);
+
+  // La mère et la fille partagent une adresse : chacune ne voit que ses rendez-vous.
+  const fille = await storage.createClient(u.id, { firstName: "Lou", lastName: "M", email: c.email } as any);
+  await storage.createAppointment({ userId: u.id, clientId: fille.id, startAt: now + 4 * 86400000, endAt: now + 4 * 86400000 + 3600000, status: "confirmed", clientEmail: c.email } as any);
+  assert.equal((await storage.listAppointmentsForPortal(u.id, c.id, c.email)).length, 2);
+  assert.deepEqual((await storage.listActiveClientsByEmail(u.id, ` ${c.email!.toUpperCase()} `)).map((x) => x.firstName).sort(), ["Lou", "Léa"]);
+  await storage.updateClient(fille.id, { archivedAt: now } as any);
+  assert.equal((await storage.listActiveClientsByEmail(u.id, c.email!)).length, 1);
 
   // Observance : un relevé par jour, le second remplace le premier.
   const p = await storage.createProgram({ userId: u.id, clientId: c.id, title: "Programme", content: "[]", status: "sent" } as any);

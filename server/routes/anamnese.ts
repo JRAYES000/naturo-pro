@@ -14,8 +14,8 @@ import { genToken } from "./helpers/tokens";
 import { SYSTEM_PROMPT, completeText, AI_DAILY_LIMIT } from "../mistral";
 import { programmeFromMarkdown } from "./helpers/programme-bridge";
 import { recordEvent } from "../analytics";
-import { sendEmail, getSystemEmailConfig } from "../email";
-import { getEmailConfigForUser } from "./helpers/email-sending";
+import { sendEmail } from "../email";
+import { getClientEmailConfig } from "./helpers/email-sending";
 
 // ── Schémas de validation ─────────────────────────────────────────────────────
 
@@ -252,7 +252,7 @@ export function registerAnamneseRoutes(app: Express): void {
     if (!to) return res.status(400).json({ message: "Aucune adresse email : renseignez l'email de la cliente ou saisissez-en un." });
 
     const user = await storage.getUserById(req.userId!);
-    const cfg = getEmailConfigForUser(user) || getSystemEmailConfig();
+    const cfg = getClientEmailConfig(user);
     if (!cfg) return res.status(400).json({ message: "Configuration email manquante (clé Resend + adresse expéditeur)" });
 
     const tpl = resp.templateId ? await storage.getAnamnesisTemplate(resp.templateId) : null;
