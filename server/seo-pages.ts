@@ -22,7 +22,7 @@
 // Normalisation de casse partagée avec le client (A4) : les deux côtés doivent
 // produire exactement le même nom, sinon Google — qui indexe le DOM après
 // exécution du JS — retient la version client, non normalisée.
-import { titleCase } from "@shared/display-name";
+import { fitTitle, practitionerTitle, titleCase } from "@shared/display-name";
 
 /**
  * Échappement HTML minimal. Défini ici plutôt qu'importé de static.ts : ce module
@@ -82,31 +82,12 @@ export function citySlug(city: string): string {
 
 // (titleCase est importé en tête de fichier et ré-exporté ici pour les appelants
 // qui l'attendaient dans ce module.)
-export { titleCase };
+export { fitTitle, titleCase };
 
 /** Prix en centimes → "60 €" / "62,50 €". */
 export function formatPrice(cents: number): string {
   const euros = cents / 100;
   return Number.isInteger(euros) ? `${euros} €` : `${euros.toFixed(2).replace(".", ",")} €`;
-}
-
-/**
- * Ajuste un `<title>` à `max` caractères (audit Ubersuggest du 15/09/2026 : trois
- * titres dépassaient 65 caractères).
- *
- * `core` + `suffix` si ça tient, sinon `core` seul, et si `core` seul dépasse
- * encore `max`, une troncature propre sur une frontière de mot avec « … ». Sert
- * aux DEUX gabarits dont le dépassement dépend d'une donnée variable (nom de
- * ville, nom de praticien) : renderCityPage ici, et buildSeoHead dans static.ts.
- */
-export function fitTitle(core: string, suffix = " | Naturo Pro", max = 65): string {
-  const withSuffix = `${core}${suffix}`;
-  if (withSuffix.length <= max) return withSuffix;
-  if (core.length <= max) return core;
-  const truncated = core.slice(0, max - 1);
-  const lastSpace = truncated.lastIndexOf(" ");
-  const base = lastSpace > 0 ? truncated.slice(0, lastSpace) : truncated;
-  return `${base}…`;
 }
 
 /**
@@ -296,7 +277,7 @@ export function renderDirectoryIndex(base: string, profiles: SeoProfile[]): stri
   <p class="lead">Chaque fiche de cet annuaire réunit la présentation du praticien, ses spécialités, l'adresse
   du cabinet quand il en a un, et la liste de ses prestations avec leur durée et leur tarif. Le bouton de
   réservation ouvre directement les créneaux réellement disponibles dans son agenda : pas de rappel
-  téléphonique ni de délai de réponse, la confirmation arrive par email dès que le créneau est choisi.</p>
+  téléphonique ni de délai de réponse, la confirmation arrive par e-mail, parfois après validation du praticien.</p>
 
   <h2>Pourquoi certaines fiches n'apparaissent pas encore</h2>
   <p class="lead">Une fiche n'entre dans cet annuaire, et dans les pages par ville, que si elle est suffisamment
@@ -518,9 +499,9 @@ export function renderProfileBody(p: SeoProfile): string {
 
   return `<div style="max-width:760px;margin:0 auto;padding:28px 20px;font-family:'Nunito',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1a1a1a;line-height:1.65">
   <h1 style="font-size:1.9rem;margin:0 0 4px;color:${BRAND.dark}">${esc(name)}</h1>
-  <p style="margin:0 0 14px;font-weight:700;color:${BRAND.primary}">Naturopathe${p.city ? ` à ${esc(titleCase(p.city))}` : ""}</p>
+  <p style="margin:0 0 14px;font-weight:700;color:${BRAND.primary}">${esc(practitionerTitle(p.city))}</p>
   ${where ? `<p>${esc(where)}</p>` : ""}
-  ${bio ? `<p>${esc(bio)}</p>` : ""}
+  ${bio.split(/\n\s*\n/).filter(Boolean).map((para) => `<p>${esc(para.trim())}</p>`).join("\n  ")}
   ${specialties}
   ${services}
   <p><a href="/naturopathes">Annuaire des naturopathes</a></p>

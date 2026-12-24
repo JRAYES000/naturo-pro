@@ -38,7 +38,7 @@ import type {
   ClientPortalToken, ProgramCheckin, Medication,
 } from "@shared/schema-active";
 import type { AiDiscussion } from "@shared/schema";
-import { eq, ne, and, gt, gte, lt, lte, desc, like, or, sql, isNull, inArray, notInArray } from "drizzle-orm";
+import { eq, and, gt, gte, lt, lte, desc, like, or, sql, isNull, inArray, notInArray } from "drizzle-orm";
 import { db, DB_DRIVER } from "./db";
 import { isDuplicateKeyError } from "./errors";
 import type { SeoProfile } from "./seo-pages";

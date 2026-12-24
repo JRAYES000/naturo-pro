@@ -25,3 +25,25 @@ export function titleCase(s: string): string {
   if (trimmed !== trimmed.toUpperCase() && trimmed !== trimmed.toLowerCase()) return trimmed;
   return trimmed.replace(/[^\s'-]+/g, (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
 }
+
+/**
+ * Titre d'onglet et de résultat de recherche, 65 caractères au plus : `core` et son suffixe s'ils
+ * tiennent, sinon `core` seul, sinon une coupe entre deux mots.
+ */
+export function fitTitle(core: string, suffix = " | Naturo Pro", max = 65): string {
+  if (core.length + suffix.length <= max) return `${core}${suffix}`;
+  if (core.length <= max) return core;
+  const cut = core.slice(0, max - 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${lastSpace > 0 ? cut.slice(0, lastSpace) : cut}…`;
+}
+
+/** « Naturopathe à Lyon ». Jamais « certifiée » : rien ne le vérifie. */
+export const practitionerTitle = (city?: string | null): string =>
+  `Naturopathe${city?.trim() ? ` à ${titleCase(city)}` : ""}`;
+
+/** Titre de la page d'une praticienne, identique côté serveur et côté navigateur. Une ville trop longue est retirée entière. */
+export function profileTitle(name: string, city?: string | null): string {
+  const full = `${titleCase(name)} — ${practitionerTitle(city)}`;
+  return fitTitle(full.length <= 65 ? full : `${titleCase(name)} — Naturopathe`);
+}

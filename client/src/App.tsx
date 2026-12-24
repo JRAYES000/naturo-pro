@@ -113,7 +113,8 @@ function AppRouter() {
 
       <Route path="/p/:slug" component={PublicPage} />
       <Route path="/p/:slug/book/:catId?" component={BookingFlow} />
-      <Route path="/manage/:token" component={BookingManage} />
+      {/* `key` : passer d'un rendez-vous à un autre repart d'une page neuve. */}
+      <Route path="/manage/:token">{(p) => <BookingManage key={p.token} />}</Route>
       <Route path="/anamnese/:token" component={AnamnesePublic} />
       <Route path="/espace/connexion/:slug" component={PortalLogin} />
       <Route path="/espace/acces/:token" component={PortalAccess} />

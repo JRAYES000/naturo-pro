@@ -1,10 +1,13 @@
-import { CABINET_TZ } from "@shared/format";
+import { CABINET_TZ, formatTarif } from "@shared/format";
 
 // Heure du cabinet, durées, prix : écrits une seule fois, pour l'écran, le serveur et les e-mails.
 export {
   CABINET_TZ, durationLabel, formatDateCabinet, formatDateHeureCabinet, formatHeureCabinet, formatJourCabinet,
   formatPrice, formatTarif,
 } from "@shared/format";
+
+/** Tarif d'une prestation vu par une cliente. Jamais pour un total de facture. */
+export const publicPrice = (cents: number): string => (cents > 0 ? formatTarif(cents) : "Gratuit");
 
 /** La visiteuse lit-elle une autre heure que le cabinet ? Bruxelles non, la Réunion oui. */
 export function fuseauDifferentDuCabinet(at: Date = new Date()): boolean {

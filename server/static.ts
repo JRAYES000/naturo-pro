@@ -24,10 +24,12 @@ import type { Express, Request, Response } from 'express';
 import fs from "node:fs";
 import path from "node:path";
 import { storage } from "./storage";
+import { publicProfile } from "./routes/public";
+import { profileTitle } from "@shared/display-name";
 import {
   esc, citySlug, titleCase, groupByCity, isIndexable, renderDirectoryIndex,
   renderCityPage, renderSoftwarePage, renderProfileBody, buildProfileJsonLd,
-  renderHomeBody, buildHomeJsonLd, formatPrice, fitTitle, renderRegisterBody,
+  renderHomeBody, buildHomeJsonLd, formatPrice, renderRegisterBody,
   REGISTER_TITLE, REGISTER_DESCRIPTION, renderLoginBody, LOGIN_TITLE,
   LOGIN_DESCRIPTION, type SeoProfile,
 } from "./seo-pages";
@@ -115,12 +117,22 @@ function ogSizedImage(url: string): string {
 }
 
 /**
+ * Données de la fiche, posées dans la page : React affiche tout de suite la vraie page au lieu
+ * d'un squelette. Sans la photo importée, trop lourde, que l'API rend ensuite.
+ */
+export function publicDataScript(profile: ReturnType<typeof publicProfile>): string {
+  const embedded = !!profile.naturo.photoUrl?.startsWith("data:");
+  const data = { ...profile, naturo: { ...profile.naturo, ...(embedded ? { photoUrl: null, photoPending: true } : {}) } };
+  return `<script type="application/json" id="public-data">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
+}
+
+/**
  * <head> SEO d'une fiche praticien : title, description, canonical, Open Graph,
  * JSON-LD, et noindex quand la fiche est trop incomplète pour mériter l'index.
  */
 export function buildSeoHead(p: SeoProfile, url: string, canonical: string): string {
   const name = titleCase(p.name);
-  const title = fitTitle(`${name} — Naturopathe${p.city ? ` à ${titleCase(p.city)}` : ""}`);
+  const title = profileTitle(p.name, p.city);
   const desc = buildMetaDescription(p);
   const img = p.photoUrl && /^https?:\/\//.test(p.photoUrl) ? p.photoUrl : "";
   const ogImg = img ? ogSizedImage(img) : "";
@@ -306,9 +318,10 @@ export function applySeoHead(html: string, seoHead: string): string {
 
   const charset = cleaned.match(/<meta\s+charset=["'][^"']*["']\s*\/?>/i);
   if (charset) {
-    return cleaned.replace(charset[0], `${charset[0]}\n    ${seoHead}`);
+    // Fonctions, pas des chaînes : un « $& » saisi dans une fiche serait interprété par replace().
+    return cleaned.replace(charset[0], () => `${charset[0]}\n    ${seoHead}`);
   }
-  return cleaned.replace(/<head>/, `<head>\n    ${seoHead}`);
+  return cleaned.replace(/<head>/, () => `<head>\n    ${seoHead}`);
 }
 
 /**
@@ -319,7 +332,7 @@ export function applySeoHead(html: string, seoHead: string): string {
  * tout le monde, humains compris, et il dit la même chose que la page React.
  */
 export function applySeoBody(html: string, bodyHtml: string): string {
-  return html.replace(/<div id="root">\s*<\/div>/, `<div id="root">${bodyHtml}</div>`);
+  return html.replace(/<div id="root">\s*<\/div>/, () => `<div id="root">${bodyHtml}</div>`);
 }
 
 /**
@@ -536,7 +549,9 @@ export function registerSeoRoutes(app: Express) {
       const proto = (req.headers["x-forwarded-proto"] as string) || req.protocol;
       const url = `${proto}://${req.headers.host}/p/${p.slug}`;
       const canonical = canonicalProfileUrl(baseUrl(), p.slug);
-      const seoHead = buildSeoHead(p, url, canonical);
+      const u = await storage.getUserBySlug(p.slug);
+      const data = u ? `\n    ${publicDataScript(publicProfile(u, await storage.listCategories(u.id)))}` : "";
+      const seoHead = buildSeoHead(p, url, canonical) + data;
       const seoBody = renderProfileBody(p);
 
       if (process.env.NODE_ENV !== "production") {

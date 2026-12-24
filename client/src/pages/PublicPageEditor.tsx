@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
-  ExternalLink, Save, Globe, Copy, Check, Link as LinkIcon, AlertCircle, RotateCcw, Upload,
-  Image as ImageIcon, User, FileText, MapPin, Share2, Palette, Wand2, Undo2, Search,
+  ExternalLink, Globe, Copy, Link as LinkIcon, AlertCircle, RotateCcw, Upload,
+  User, FileText, MapPin, Share2, Palette, Wand2, Search,
 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
@@ -12,7 +12,15 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Field } from "@/components/Field";
+import { LoadError } from "@/components/LoadError";
+import { Loading } from "@/components/Loading";
+import { PractitionerPhoto } from "@/components/PractitionerPhoto";
+import { SaveBar } from "@/components/SaveBar";
+import { useCopyBookingLink } from "@/hooks/use-copy";
 import { useToast } from "@/hooks/use-toast";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
+import { isPrimaryDarkened } from "@/lib/brand-theme";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { SpecialtiesInput } from "@/components/SpecialtiesInput";
@@ -22,7 +30,7 @@ import { tenantPathUrl } from "@/lib/tenant";
 import { QrCodeCard } from "@/components/QrCode";
 import {
   BIO_RECOMMENDED, COLOR_PRESETS, DEFAULT_ACCENT, DEFAULT_PRIMARY, completeness, parseSpecialties,
-  primaryIsReadable, slugError, slugify, socialHref, type CompletenessField,
+  slugError, slugify, socialHref, typeSlug, type CompletenessField,
 } from "@/lib/public-page";
 
 // Suggestions de spécialités naturo courantes (alignées sur l'onboarding).
@@ -56,6 +64,9 @@ function resizeImageFile(file: File): Promise<string> {
         canvas.height = Math.round(img.height * scale);
         const ctx = canvas.getContext("2d");
         if (!ctx) return reject(new Error("Canvas non disponible"));
+        // Le JPEG n'a pas de transparence : sans fond, un logo détouré devient noir.
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         resolve(canvas.toDataURL("image/jpeg", 0.8));
       };
@@ -88,17 +99,27 @@ function fromUser(u: any) {
 }
 type Draft = ReturnType<typeof fromUser>;
 
-const same = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Champs modifiés seulement : un onglet resté ouvert n'écrase pas ce qui a changé ailleurs. L'état
+ * de publication n'en fait jamais partie, l'interrupteur l'envoie seul.
+ */
+function changes(draft: Draft, saved: Draft): Partial<Draft> {
+  return Object.fromEntries(Object.entries(draft).filter(([key, value]) =>
+    key !== "publicPageEnabled" && !same(value, saved[key as keyof Draft])));
+}
 
 /** Champ ciblé par un clic sur un élément manquant de la complétude. */
 const FIELD_IDS: Record<CompletenessField, string> = {
-  name: "pp-name", photoUrl: "pp-photo", bio: "pp-bio", city: "pp-city", phone: "pp-phone", specialties: "pp-specialties",
+  name: "pp-name", photoUrl: "pp-photo", bio: "pp-bio", city: "pp-city", specialties: "pp-specialties",
 };
 
-function focusField(field: CompletenessField) {
-  const el = document.getElementById(FIELD_IDS[field]);
+function focusField(id: string) {
+  const el = document.getElementById(id);
   if (!el) return;
-  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
   const target = el.matches("input, textarea, button, label") ? el : el.querySelector<HTMLElement>("input, textarea, button");
   setTimeout(() => (target as HTMLElement | null)?.focus({ preventScroll: true }), 300);
 }
@@ -109,7 +130,7 @@ function Section({ icon: Icon, title, hint, children }: { icon: typeof User; tit
       <div className="flex items-start gap-2 border-b border-border pb-2">
         <Icon className="h-4 w-4 text-primary mt-1 shrink-0" />
         <div>
-          <h3 className="text-base">{title}</h3>
+          <h2 className="text-base">{title}</h2>
           {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
         </div>
       </div>
@@ -125,25 +146,22 @@ function SocialField({ id, label, kind, value, placeholder, onChange, testId }: 
   const href = socialHref(kind, value);
   const invalid = !!value.trim() && !href;
   return (
-    <div>
-      <Label htmlFor={id}>{label}</Label>
-      <Input id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
-        className={invalid ? "border-destructive" : ""} data-testid={testId} />
-      {invalid ? (
-        <p className="text-xs text-destructive mt-1">Format non reconnu : ce lien ne sera pas affiché.</p>
-      ) : href ? (
-        <a href={href} target="_blank" rel="noreferrer" className="text-xs text-muted-foreground hover:text-primary mt-1 truncate block">
-          {href.replace(/^https?:\/\/(www\.)?/, "")}
-        </a>
-      ) : null}
-    </div>
+    <Field
+      label={label}
+      error={invalid && "Format non reconnu : ce lien ne sera pas affiché."}
+      help={href && (
+        <a href={href} target="_blank" rel="noreferrer" className="block truncate hover:text-primary">{href.replace(/^https?:\/\/(www\.)?/, "")}</a>
+      )}
+    >
+      <Input id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} data-testid={testId} />
+    </Field>
   );
 }
 
 export default function PublicPageEditor() {
   const { toast } = useToast();
   const { user, refetch } = useAuth();
-  const { data } = useQuery<{ user: any }>({ queryKey: ["/api/profile"] });
+  const { data, error: loadError, refetch: reload } = useQuery<{ user: any }>({ queryKey: ["/api/profile"] });
   // A11 — état d'indexation calculé côté serveur (mêmes règles que le sitemap).
   const { data: seo } = useQuery<{ indexable: boolean; missing: string[] }>({
     queryKey: ["/api/profile/seo"],
@@ -164,30 +182,25 @@ export default function PublicPageEditor() {
     });
     prevSaved.current = saved;
   }, [saved]);
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  // Champ refusé par le serveur : l'erreur s'affiche dessous, jusqu'à la prochaine frappe.
+  const [refused, setRefused] = useState<{ field: string; message: string } | null>(null);
+  const errorOf = (field: keyof Draft) => refused?.field === field && refused.message;
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
+    setDraft((d) => ({ ...d, [key]: value }));
+    setRefused((e) => (e?.field === key ? null : e));
+  };
 
   // La publication s'enregistre seule (interrupteur) : elle ne compte pas comme modification en attente.
-  const dirty = !!saved && !same({ ...draft, publicPageEnabled: saved.publicPageEnabled }, saved);
-  const slugErr = slugError(draft.slug);
-  const slugChanged = !!saved?.slug && draft.slug !== saved.slug;
+  const dirty = !!saved && !!prevSaved.current && !same({ ...draft, publicPageEnabled: saved.publicPageEnabled }, saved);
+  const slugChanged = !!saved && draft.slug !== saved.slug;
+  // Une ancienne adresse hors format n'empêche pas d'enregistrer le reste.
+  const slugErr = slugChanged ? slugError(draft.slug) : null;
   const { pct, missing } = completeness(draft);
   const bioLength = draft.bio.trim().length;
-  const readable = primaryIsReadable(draft.primaryColor);
 
   const liveSlug = saved?.slug || user?.slug || "";
   const publicUrl = liveSlug ? tenantPathUrl(liveSlug) : "";
-  const [copied, setCopied] = useState(false);
-  async function copyPublicUrl() {
-    if (!publicUrl) return;
-    try {
-      await navigator.clipboard.writeText(publicUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-      toast({ title: "Lien copié" });
-    } catch {
-      toast({ title: "Impossible de copier", variant: "destructive" });
-    }
-  }
+  const copyPublicUrl = useCopyBookingLink(liveSlug);
 
   function afterSave() {
     queryClient.invalidateQueries({ queryKey: ["/api/profile"] });
@@ -196,16 +209,16 @@ export default function PublicPageEditor() {
     refetch();
   }
   function saveError(e: any) {
-    const taken = e?.status === 409;
-    toast({
-      title: taken ? "Adresse déjà prise" : "Erreur",
-      description: taken ? "Une autre praticienne utilise déjà cette adresse : choisissez-en une autre." : e?.message,
-      variant: "destructive",
-    });
+    const field = e?.body?.field as string | undefined;
+    if (field && document.getElementById(`pp-${field}`)) {
+      setRefused({ field, message: e.message });
+      focusField(`pp-${field}`);
+    }
+    toast({ title: "Enregistrement refusé", description: e?.message, variant: "destructive" });
   }
 
   const saveMut = useMutation({
-    mutationFn: async () => apiRequest("PATCH", "/api/profile", draft),
+    mutationFn: async () => apiRequest("PATCH", "/api/profile", changes(draft, saved!)),
     onSuccess: () => {
       afterSave();
       toast({ title: "Page publique enregistrée", variant: "success" });
@@ -226,7 +239,9 @@ export default function PublicPageEditor() {
       afterSave();
       toast({
         title: enabled ? "Votre page est en ligne" : "Votre page est hors ligne",
-        description: enabled ? "Vos clientes peuvent réserver dès maintenant." : "Votre lien affiche désormais « Page introuvable ».",
+        description: enabled
+          ? "Vos clientes peuvent réserver dès maintenant."
+          : `Votre lien affiche désormais « Page introuvable ».${cityMissing ? " Pour la remettre en ligne, il faudra indiquer votre ville." : ""}`,
         variant: enabled ? "success" : undefined,
       });
     },
@@ -236,10 +251,9 @@ export default function PublicPageEditor() {
     },
   });
 
-  const canSave = dirty && !slugErr && !saveMut.isPending;
-  const save = () => { if (canSave) saveMut.mutate(); };
+  const save = () => { if (dirty && !slugErr && !saveMut.isPending) saveMut.mutate(); };
 
-  // Ctrl/Cmd + S pour enregistrer, alerte avant de quitter avec des modifications en cours.
+  // Ctrl/Cmd + S pour enregistrer.
   const saveRef = useRef(save);
   saveRef.current = save;
   useEffect(() => {
@@ -252,28 +266,33 @@ export default function PublicPageEditor() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  useEffect(() => {
-    if (!dirty) return;
-    const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [dirty]);
+  useUnsavedGuard(dirty);
 
   const online = !!saved?.publicPageEnabled;
   const cityMissing = !draft.city.trim();
 
+  if (!saved) {
+    return (
+      <AppLayout>
+        <SubNav group="page-publique" tabs={PAGE_PUBLIQUE_TABS} />
+        <PageHeader title="Page publique" icon={Globe} />
+        {loadError ? <LoadError what="votre page" error={loadError} onRetry={reload} /> : <Loading />}
+      </AppLayout>
+    );
+  }
+
   return (
     <AppLayout>
-      <div className="max-w-6xl pb-24">
+      <div className="pb-24">
         <SubNav group="page-publique" tabs={PAGE_PUBLIQUE_TABS} />
         <PageHeader
           title="Page publique"
           subtitle="Votre vitrine en ligne : présentation, prestations et réservation."
           icon={Globe}
           actions={publicUrl && (
-            <a href={publicUrl} target="_blank" rel="noreferrer" className="text-sm font-bold text-primary inline-flex items-center gap-1 hover:underline" data-testid="link-preview-public">
-              Voir ma page <ExternalLink className="h-3.5 w-3.5" />
-            </a>
+            <Button asChild variant="outline" data-testid="link-preview-public">
+              <a href={publicUrl} target="_blank" rel="noreferrer">Voir ma page <ExternalLink aria-hidden="true" /></a>
+            </Button>
           )}
         />
 
@@ -281,12 +300,12 @@ export default function PublicPageEditor() {
             réservent ne reçoivent AUCUNE confirmation, sans que rien ne le signale. */}
         {data?.user && !data.user.hasResendApiKey && (
           <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 px-4 py-3 text-sm flex items-start gap-2" data-testid="banner-email-not-configured">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              <strong>Votre envoi d'emails n'est pas configuré.</strong> Les rappels J-1 à vos clientes sont{" "}
-              <strong>inactifs</strong>, et les confirmations de réservation partent (au mieux) avec l'expéditeur
-              générique Naturo Pro. Configurez votre clé Resend et votre adresse expéditeur dans{" "}
-              <a href="/#/app/settings" className="underline font-semibold">Paramètres → Rappels email</a>.
+              <strong>Votre envoi d'e-mails n'est pas configuré.</strong> Les rappels de la veille à vos clientes sont{" "}
+              <strong>inactifs</strong>, et les confirmations de réservation partent, au mieux, avec l'expéditeur
+              générique Naturo Pro. Ajoutez votre clé Resend et votre adresse d'expéditeur dans{" "}
+              <a href="/#/app/settings?section=rappels" className="font-semibold underline">Paramètres, rappels</a>.
             </span>
           </div>
         )}
@@ -307,30 +326,35 @@ export default function PublicPageEditor() {
                   {online
                     ? "Vos clientes peuvent la consulter et réserver."
                     : cityMissing
-                      ? "Indiquez la ville de votre cabinet pour pouvoir la publier."
+                      ? <span id="pp-publish-help">Pour la publier, indiquez d'abord la ville de votre cabinet.</span>
                       : "Personne ne peut la consulter tant qu'elle n'est pas publiée."}
                 </p>
               </div>
             </div>
-            <label className="flex items-center gap-2 text-sm font-bold cursor-pointer">
+            <label className="flex items-center gap-2 text-sm font-bold cursor-pointer tactile:min-h-11">
               {online ? "Publiée" : "Publier"}
               <Switch
                 checked={draft.publicPageEnabled}
-                disabled={publishMut.isPending || (!draft.publicPageEnabled && cityMissing)}
-                onCheckedChange={(v) => { set("publicPageEnabled", v); publishMut.mutate(v); }}
+                disabled={publishMut.isPending}
+                onCheckedChange={(v) => {
+                  if (v && cityMissing) return focusField("pp-city");
+                  set("publicPageEnabled", v);
+                  publishMut.mutate(v);
+                }}
                 aria-label="Publier la page"
+                aria-describedby={cityMissing && !online ? "pp-publish-help" : undefined}
                 data-testid="switch-public-enabled"
               />
             </label>
           </div>
           {cityMissing && !online && (
-            <button type="button" onClick={() => focusField("city")} className="text-xs font-bold text-amber-700 hover:underline" data-testid="button-goto-city">
-              Renseigner la ville
-            </button>
+            <Button type="button" variant="outline" size="sm" onClick={() => focusField("pp-city")} data-testid="button-goto-city">
+              <MapPin aria-hidden="true" /> Renseigner la ville
+            </Button>
           )}
 
           <div>
-            <Label htmlFor="pp-public-url" className="flex items-center gap-1.5"><LinkIcon className="h-3.5 w-3.5 text-primary" /> Votre lien à partager</Label>
+            <Label htmlFor="pp-public-url" className="flex items-center gap-1.5"><LinkIcon className="h-3.5 w-3.5 text-primary" aria-hidden="true" /> Votre lien à partager</Label>
             <div className="flex items-stretch gap-2 mt-1">
               <Input
                 id="pp-public-url"
@@ -340,23 +364,12 @@ export default function PublicPageEditor() {
                 onClick={(e) => (e.target as HTMLInputElement).select()}
                 data-testid="input-public-url"
               />
-              <Button type="button" variant="outline" onClick={copyPublicUrl} className="shrink-0" data-testid="button-copy-public-url">
-                {copied ? <Check /> : <Copy />}
-                <span className="hidden sm:inline">{copied ? "Copié" : "Copier"}</span>
+              <Button type="button" variant="outline" onClick={copyPublicUrl} className="shrink-0" aria-label="Copier mon lien" data-testid="button-copy-public-url">
+                <Copy aria-hidden="true" /> <span className="hidden sm:inline">Copier</span>
               </Button>
-              <a
-                href={publicUrl}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Ouvrir ma page dans un nouvel onglet"
-                className="inline-flex items-center justify-center px-3 rounded-md border border-input bg-background hover:bg-secondary text-sm font-bold shrink-0"
-                data-testid="link-open-public-url"
-              >
-                <ExternalLink className="h-4 w-4" />
-              </a>
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              À mettre dans votre signature d'email, vos SMS, votre bio Instagram ou votre fiche Google.
+              À mettre dans votre signature d'e-mail, vos SMS, votre bio Instagram ou votre fiche Google.
             </p>
           </div>
         </div>
@@ -364,12 +377,12 @@ export default function PublicPageEditor() {
         {/* Complétude + référencement, regroupés : ce qui manque, en un clic. */}
         <div className="card-naturo mb-5 space-y-3" data-testid="card-completeness">
           <div className="flex items-center justify-between">
-            <p className="font-bold text-sm">Complétude de votre page</p>
-            <span className={`text-sm font-bold ${pct === 100 ? "text-primary" : "text-amber-700"}`}>{pct}%</span>
+            <h2 className="text-base">Complétude de votre page</h2>
+            <span className={`text-sm font-bold ${pct >= 80 ? "text-primary" : "text-amber-700"}`}>{pct}&nbsp;%</span>
           </div>
           <div className="h-2.5 rounded-full bg-secondary overflow-hidden">
             <div
-              className={`h-full rounded-full transition-all ${pct === 100 ? "bg-primary" : "bg-amber-500"}`}
+              className={`h-full rounded-full transition-all ${pct >= 80 ? "bg-primary" : "bg-amber-500"}`}
               style={{ width: `${pct}%` }}
               data-testid="bar-completeness"
             />
@@ -381,8 +394,8 @@ export default function PublicPageEditor() {
                 <button
                   key={m.field}
                   type="button"
-                  onClick={() => focusField(m.field)}
-                  className="px-2 py-0.5 rounded-sm bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 font-medium"
+                  onClick={() => focusField(FIELD_IDS[m.field])}
+                  className="rounded-sm border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-800 hover:bg-amber-100 tactile:min-h-11 tactile:px-3"
                   data-testid={`button-complete-${m.field}`}
                 >
                   {m.label}
@@ -420,69 +433,45 @@ export default function PublicPageEditor() {
         <div className="grid grid-cols-1 lg:grid-cols-[1fr,360px] gap-5 items-start">
           <div className="card-naturo space-y-8">
             <Section icon={User} title="Identité">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <Label htmlFor="pp-name">Nom affiché</Label>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label="Nom affiché" error={errorOf("name")}>
                   <Input id="pp-name" value={draft.name} onChange={(e) => set("name", e.target.value)} data-testid="input-name" />
-                </div>
+                </Field>
                 <div>
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="pp-slug">Adresse de la page</Label>
-                    {draft.name.trim() && slugify(draft.name) !== draft.slug && (
-                      <button type="button" onClick={() => set("slug", slugify(draft.name))}
-                        className="text-xs text-muted-foreground hover:text-primary inline-flex items-center gap-1" data-testid="button-slug-from-name">
-                        <Wand2 className="h-3 w-3" /> Depuis le nom
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-muted-foreground">/p/</span>
+                  <Field
+                    label="Adresse de la page"
+                    error={slugErr ? <span data-testid="text-slug-error">{slugErr}</span> : errorOf("slug")}
+                    help={slugChanged ? (
+                      <span className="text-amber-700" data-testid="text-slug-change-warning">
+                        {online ? "Les liens et QR codes déjà partagés ne fonctionneront plus." : "Les liens et QR codes déjà partagés ne fonctionneront plus, même une fois la page remise en ligne."}
+                      </span>
+                    ) : <span className="block truncate">{tenantPathUrl(draft.slug).replace("https://", "")}</span>}
+                  >
                     <Input
-                      id="pp-slug"
-                      value={draft.slug}
-                      onChange={(e) => set("slug", e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
-                      className={slugErr ? "border-destructive" : ""}
+                      id="pp-slug" value={draft.slug} autoCapitalize="none" spellCheck={false}
+                      onChange={(e) => set("slug", typeSlug(e.target.value))}
+                      onBlur={() => { if (draft.slug.endsWith("-")) set("slug", slugify(draft.slug)); }}
                       data-testid="input-slug"
                     />
-                  </div>
-                  {slugErr ? (
-                    <p className="text-xs text-destructive flex items-center gap-1 mt-1" data-testid="text-slug-error">
-                      <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {slugErr}
-                    </p>
-                  ) : slugChanged && online ? (
-                    <p className="text-xs text-amber-700 flex items-start gap-1 mt-1" data-testid="text-slug-change-warning">
-                      <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                      Les liens et QR codes déjà partagés ne fonctionneront plus.
-                    </p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground mt-1 truncate">{tenantPathUrl(draft.slug)}</p>
+                  </Field>
+                  {draft.name.trim() && slugify(draft.name) !== draft.slug && (
+                    <Button type="button" variant="ghost" size="sm" className="-ml-3 mt-1" onClick={() => set("slug", slugify(draft.name))} data-testid="button-slug-from-name">
+                      <Wand2 aria-hidden="true" /> Reprendre mon nom
+                    </Button>
                   )}
                 </div>
               </div>
 
               <div>
-                <Label>Photo de profil</Label>
+                <p className="mb-1.5 text-sm font-semibold">Photo de profil</p>
                 <div className="flex items-center gap-3">
-                  {draft.photoUrl ? (
-                    <img
-                      src={draft.photoUrl}
-                      alt="Aperçu"
-                      className="h-16 w-16 rounded-full object-cover border border-input shrink-0"
-                      onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                      onLoad={(e) => { (e.target as HTMLImageElement).style.display = ""; }}
-                      data-testid="img-photo-preview"
-                    />
-                  ) : (
-                    <div className="h-16 w-16 rounded-full bg-secondary flex items-center justify-center text-muted-foreground shrink-0">
-                      <ImageIcon className="h-6 w-6" />
-                    </div>
-                  )}
+                  <PractitionerPhoto name={draft.name || "?"} photoUrl={draft.photoUrl} className="h-16 w-16 text-2xl" />
                   <div className="flex flex-col gap-2">
                     <label id="pp-photo" tabIndex={0}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); (e.currentTarget.querySelector("input") as HTMLInputElement)?.click(); } }}
-                      className="inline-flex items-center gap-2 px-3 py-2 rounded-md border border-input bg-background hover:bg-secondary text-sm font-bold cursor-pointer w-fit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                      className="inline-flex min-h-9 w-fit cursor-pointer items-center gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm font-semibold hover:bg-secondary tactile:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                       data-testid="label-upload-photo">
-                      <Upload className="h-4 w-4" />
+                      <Upload className="h-4 w-4" aria-hidden="true" />
                       {draft.photoUrl ? "Changer la photo" : "Importer une photo"}
                       <input
                         type="file"
@@ -493,6 +482,15 @@ export default function PublicPageEditor() {
                           const input = e.target;
                           const file = input.files?.[0];
                           if (!file) return;
+                          // Photo d'iPhone : le navigateur ne sait pas la lire.
+                          if (/hei[cf]$/i.test(file.type) || /\.hei[cf]$/i.test(file.name)) {
+                            toast({
+                              title: "Format HEIC non pris en charge",
+                              description: "Enregistrez la photo en JPEG ou PNG, ou choisissez-la directement depuis votre téléphone.", variant: "destructive",
+                            });
+                            input.value = "";
+                            return;
+                          }
                           // Garde-fou large : le fichier d'origine n'a plus besoin d'être déjà
                           // compressé (resizeImageFile s'en charge) — seuil élevé pour éviter
                           // uniquement un cas dégénéré qui ferait ramer le navigateur.
@@ -504,46 +502,37 @@ export default function PublicPageEditor() {
                           try {
                             set("photoUrl", await resizeImageFile(file));
                           } catch {
-                            toast({ title: "Image invalide", description: "Ce fichier ne peut pas être utilisé comme photo.", variant: "destructive" });
+                            toast({ title: "Photo illisible", description: "Choisissez une image JPEG, PNG ou WebP.", variant: "destructive" });
                           }
                           input.value = "";
                         }}
                       />
                     </label>
                     {draft.photoUrl && (
-                      <button
-                        type="button"
-                        onClick={() => set("photoUrl", "")}
-                        className="text-xs text-muted-foreground hover:text-destructive w-fit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                        data-testid="button-remove-photo"
-                      >
+                      <Button type="button" variant="ghost" size="sm" className="w-fit" onClick={() => set("photoUrl", "")} data-testid="button-remove-photo">
                         Retirer la photo
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
-                <p className="text-xs text-muted-foreground mt-1">
+                <p className="mt-2 text-xs text-muted-foreground">
                   Un portrait souriant, de face, sur fond clair : c'est la première chose que vos clientes regardent.
                 </p>
-                <details className="mt-1">
-                  <summary className="text-xs text-muted-foreground cursor-pointer">Ou coller une URL d'image</summary>
-                  <Input
-                    value={draft.photoUrl.startsWith("data:") ? "" : draft.photoUrl}
-                    onChange={(e) => set("photoUrl", e.target.value)}
-                    placeholder="https://…"
-                    className="mt-1"
-                    data-testid="input-photo"
-                  />
-                </details>
+                {/^https?:/.test(draft.photoUrl) && !draft.photoUrl.startsWith("https://images.unsplash.com/") && (
+                  <p className="mt-1 text-xs text-amber-700" data-testid="text-external-photo">
+                    Cette photo vient d'un autre site et ne s'affiche pas sur votre page. Importez-la depuis votre appareil.
+                  </p>
+                )}
               </div>
             </Section>
 
             <Section icon={FileText} title="Présentation" hint="Votre parcours, votre approche, ce que vos clientes viennent chercher.">
               <div>
-                <Label htmlFor="pp-bio">Bio</Label>
-                <Textarea id="pp-bio" rows={7} value={draft.bio} onChange={(e) => set("bio", e.target.value)}
-                  placeholder="Ex. : Naturopathe certifiée depuis 2019, je vous accompagne sur la digestion, le sommeil et la gestion du stress…"
-                  data-testid="input-bio" />
+                <Field label="Texte de présentation" error={errorOf("bio")}>
+                  <Textarea id="pp-bio" rows={7} value={draft.bio} onChange={(e) => set("bio", e.target.value)}
+                    placeholder="Ex. : Naturopathe à Lyon depuis 2019, je vous accompagne sur la digestion, le sommeil et la gestion du stress…"
+                    data-testid="input-bio" />
+                </Field>
                 {/* Aide à la rédaction (Action 18, 07/08/2026) — seuil aligné sur le critère
                     SEO réel (Onglet 2, Cocon 8) : une bio trop courte prive la fiche de son
                     potentiel de référencement local, indépendamment de son intérêt pour un
@@ -554,47 +543,47 @@ export default function PublicPageEditor() {
                       style={{ width: `${Math.min(100, (bioLength / BIO_RECOMMENDED) * 100)}%` }} />
                   </div>
                   <p className={`text-xs shrink-0 ${bioLength >= BIO_RECOMMENDED ? "text-muted-foreground" : "text-amber-700"}`} data-testid="text-bio-counter">
-                    {bioLength} / {BIO_RECOMMENDED} {bioLength >= BIO_RECOMMENDED ? "— longueur recommandée atteinte" : "caractères recommandés"}
+                    {bioLength} / {BIO_RECOMMENDED} caractères recommandés
                   </p>
                 </div>
               </div>
               <div id="pp-specialties">
-                <Label>Spécialités</Label>
+                <Label htmlFor="pp-specialties-input" className="mb-1.5 block">Spécialités</Label>
                 <SpecialtiesInput
+                  id="pp-specialties-input"
                   value={draft.specialties}
                   onChange={(next) => set("specialties", next)}
                   suggestions={SPECIALTY_SUGGESTIONS}
                 />
                 <p className="text-xs text-muted-foreground mt-1">
-                  Tapez une spécialité puis Entrée, ou cliquez une suggestion.
+                  Tapez une spécialité puis Entrée, ou choisissez une suggestion.
                 </p>
               </div>
             </Section>
 
             <Section icon={MapPin} title="Coordonnées" hint="La ville est indispensable pour apparaître dans les recherches locales.">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <Label htmlFor="pp-city">Ville {cityMissing && <span className="text-amber-700 font-normal">(obligatoire pour publier)</span>}</Label>
-                  <Input id="pp-city" value={draft.city} onChange={(e) => set("city", e.target.value)} data-testid="input-city" />
-                  {cityMissing && (
-                    <p className="text-xs text-amber-700 mt-1" data-testid="text-city-warning">
-                      Sans ville, votre fiche n'apparaît pas sur « naturopathe [votre ville] », les recherches les plus fréquentes.
-                    </p>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field
+                  label="Ville" error={errorOf("city")}
+                  help={cityMissing && (
+                    <span className="text-amber-700" data-testid="text-city-warning">
+                      Obligatoire pour publier. Sans ville, votre fiche n'apparaît pas sur « naturopathe [votre ville] ».
+                    </span>
                   )}
-                </div>
-                <div>
-                  <Label htmlFor="pp-phone">Téléphone</Label>
-                  <Input id="pp-phone" type="tel" value={draft.phone} onChange={(e) => set("phone", e.target.value)} data-testid="input-phone" />
-                </div>
+                >
+                  <Input id="pp-city" value={draft.city} onChange={(e) => set("city", e.target.value)} autoComplete="address-level2" data-testid="input-city" />
+                </Field>
+                <Field label="Téléphone" optional error={errorOf("phone")} help="Non affiché sur votre page. Il figure dans les e-mails de rendez-vous.">
+                  <Input id="pp-phone" type="tel" value={draft.phone} onChange={(e) => set("phone", e.target.value)} autoComplete="tel" data-testid="input-phone" />
+                </Field>
               </div>
-              <div>
-                <Label htmlFor="pp-address">Adresse du cabinet</Label>
-                <Input id="pp-address" value={draft.address} onChange={(e) => set("address", e.target.value)} placeholder="12 rue des Lilas" data-testid="input-address" />
-              </div>
+              <Field label="Adresse du cabinet" optional error={errorOf("address")}>
+                <Input id="pp-address" value={draft.address} onChange={(e) => set("address", e.target.value)} placeholder="12 rue des Lilas" autoComplete="street-address" data-testid="input-address" />
+              </Field>
             </Section>
 
             <Section icon={Share2} title="Réseaux et site" hint="Affichés sous votre présentation, sur votre page publique.">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <SocialField id="pp-instagram" label="Instagram" kind="instagram" value={draft.instagram} placeholder="@pseudo ou URL"
                   onChange={(v) => set("instagram", v)} testId="input-instagram" />
                 <SocialField id="pp-facebook" label="Facebook" kind="facebook" value={draft.facebook} placeholder="URL de la page"
@@ -614,7 +603,7 @@ export default function PublicPageEditor() {
                       type="button"
                       onClick={() => setDraft((d) => ({ ...d, primaryColor: p.primary, accentColor: p.accent }))}
                       aria-pressed={active}
-                      className={`flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-md border text-xs font-bold ${active ? "border-primary bg-secondary" : "border-input hover:bg-secondary"}`}
+                      className={`flex items-center gap-2 rounded-md border py-1.5 pl-1.5 pr-3 text-xs font-bold tactile:min-h-11 ${active ? "border-primary bg-secondary" : "border-input hover:bg-secondary"}`}
                       data-testid={`button-preset-${p.name.toLowerCase()}`}
                     >
                       <span className="flex">
@@ -648,38 +637,26 @@ export default function PublicPageEditor() {
                   <span>Couleur d'accent</span>
                 </label>
                 {(draft.primaryColor !== DEFAULT_PRIMARY || draft.accentColor !== DEFAULT_ACCENT) && (
-                  <button
-                    type="button"
+                  <Button
+                    type="button" variant="ghost" size="sm" data-testid="button-reset-colors"
                     onClick={() => setDraft((d) => ({ ...d, primaryColor: DEFAULT_PRIMARY, accentColor: DEFAULT_ACCENT }))}
-                    className="text-xs text-muted-foreground hover:text-primary inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                    data-testid="button-reset-colors"
                   >
-                    <RotateCcw className="h-3 w-3" /> Réinitialiser
-                  </button>
+                    <RotateCcw aria-hidden="true" /> Couleurs d'origine
+                  </Button>
                 )}
               </div>
-              {!readable && (
-                <p className="text-xs text-amber-700 flex items-start gap-1" data-testid="text-color-contrast-warning">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                  Couleur principale trop claire : le texte blanc des boutons « Prendre rendez-vous » sera difficile à lire.
+              {isPrimaryDarkened(draft.primaryColor) && (
+                <p className="text-xs text-muted-foreground" data-testid="text-color-contrast-warning">
+                  Couleur claire : nous la fonçons un peu pour que le texte reste lisible.
                 </p>
               )}
             </Section>
-
-            <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-border">
-              <Button onClick={save} disabled={!canSave} data-testid="button-save-public-page">
-                <Save /> {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
-              </Button>
-              <span className="text-xs text-muted-foreground">
-                {dirty ? "Modifications non enregistrées (Ctrl + S)" : "Tout est enregistré."}
-              </span>
-            </div>
           </div>
 
           {/* Aperçu live + QR code */}
           <div className="lg:sticky lg:top-4 space-y-5">
             <div>
-              <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2">Aperçu en direct</p>
+              <h2 className="mb-2 text-base">Aperçu</h2>
               <PublicPagePreview
                 name={draft.name}
                 bio={draft.bio}
@@ -701,22 +678,7 @@ export default function PublicPageEditor() {
         </div>
       </div>
 
-      {/* Barre d'enregistrement flottante, visible dès qu'une modification attend. */}
-      {dirty && (
-        <div
-          className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-40 rounded-lg bg-card shadow-lg px-4 py-3 flex items-center gap-3"
-          role="status"
-          data-testid="bar-unsaved-changes"
-        >
-          <span className="text-sm font-bold flex-1 sm:flex-none">Modifications non enregistrées</span>
-          <Button variant="ghost" size="sm" onClick={() => saved && setDraft(saved)} disabled={saveMut.isPending} data-testid="button-discard-changes">
-            <Undo2 /><span className="hidden sm:inline">Annuler</span>
-          </Button>
-          <Button size="sm" onClick={save} disabled={!canSave} data-testid="button-save-bar">
-            <Save /> {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
-          </Button>
-        </div>
-      )}
+      <SaveBar dirty={dirty} saving={saveMut.isPending} canSave={!slugErr} onSave={save} onDiscard={() => { setDraft(saved); setRefused(null); }} />
     </AppLayout>
   );
 }

@@ -19,6 +19,7 @@ import { type AuthedRequest } from "../auth";
 import { formatRdvDate } from "../email";
 import { createCheckoutSession, retrieveCheckoutSession } from "../stripe";
 import { zodMessage } from "../zod-message";
+import { buildIcsForAppointment } from "../ics";
 import { appointmentPlace } from "@shared/appointment-place";
 import { appointmentPayment } from "@shared/appointment-payment";
 import { bookingContactSchema, homeLocation } from "@shared/booking-form";
@@ -343,6 +344,8 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
         practitionerName: u?.name ?? null,
         practitionerSlug: slug,
         practitionerPhotoUrl: u?.photoUrl || null,
+        // Déjà en signature de chaque e-mail de rendez-vous : le délai dépassé, il faut pouvoir écrire.
+        practitionerEmail: u?.emailReplyTo || u?.email || null,
         primaryColor: u?.primaryColor || null,
         accentColor: u?.accentColor || null,
         clientFirstName: appt.clientFirstName,
@@ -355,6 +358,26 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
       requiresApproval: bookingRules(u).requiresApproval,
       maxDaysAhead: u?.bookingMaxDaysAhead || null,
     });
+  });
+
+  /** Même identifiant d'événement que la pièce jointe de l'e-mail : l'ajouter deux fois ne crée pas de doublon. */
+  app.get("/api/public/manage/:token/rendez-vous.ics", async (req, res) => {
+    const appt = await storage.getAppointmentByCancelToken(req.params.token);
+    const u = appt && (await storage.getUserById(appt.userId));
+    if (!appt || !u || estAnnule(appt) || appt.status === "pending") return res.status(404).json({ message: "Lien invalide ou expiré" });
+    const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
+    res.type("text/calendar").set("Content-Disposition", 'attachment; filename="rendez-vous.ics"').send(buildIcsForAppointment({
+      uid: `${appt.id}@app.ecole-naturo.fr`,
+      startMs: appt.startAt,
+      durationMin: dureeRdv(appt, cat),
+      summary: `${cat?.name || "Rendez-vous"} avec ${u.name}`,
+      description: `Déplacer ou annuler : ${APP_URL}${manageLink(req.params.token)}`,
+      location: placeOf(appt, cat, u).label,
+      organizerName: u.name,
+      organizerEmail: u.email,
+      attendeeName: `${appt.clientFirstName || ""} ${appt.clientLastName || ""}`.trim() || "Cliente",
+      attendeeEmail: appt.clientEmail || u.email,
+    }));
   });
 
   app.post("/api/public/manage/:token/cancel", async (req, res) => {

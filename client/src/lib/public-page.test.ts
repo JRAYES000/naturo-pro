@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  COLOR_PRESETS, completeness, contrastRatio, primaryIsReadable, slugError, slugify, socialHref,
+  COLOR_PRESETS, completeness, contrastRatio, displayBio, slugError, slugify, socialHref, typeSlug,
 } from "./public-page";
+import { brandThemeVars, hexToHsl, isPrimaryDarkened, readablePrimary } from "./brand-theme";
 
 test("socialHref — pseudo, @pseudo, domaine nu et URL complète", () => {
   assert.equal(socialHref("instagram", "@marie.naturo"), "https://www.instagram.com/marie.naturo");
@@ -18,21 +19,35 @@ test("socialHref — pseudo, @pseudo, domaine nu et URL complète", () => {
 test("slugify et slugError", () => {
   assert.equal(slugify("Marie Dupré — Naturopathe"), "marie-dupre-naturopathe");
   assert.equal(slugError(slugify("Élodie")), null);
+  assert.equal(slugify(`${"a".repeat(59)} bis`), "a".repeat(59), "coupé avant de retirer le tiret de bord");
+  assert.equal(typeSlug("Zoé Lé-"), "zoe-le-");
   assert.equal(slugError("ab"), "Au moins 3 caractères.");
   assert.equal(slugError("-abc"), "Ne doit pas commencer ni finir par un tiret.");
 });
 
 test("completeness — la bio compte à partir de la longueur recommandée", () => {
-  const full = { name: "M", photoUrl: "x", bio: "a".repeat(300), city: "Lyon", phone: "06", specialties: ["Sommeil"] };
+  const full = { name: "M", photoUrl: "x", bio: "a".repeat(300), city: "Lyon", specialties: ["Sommeil"] };
   assert.equal(completeness(full).pct, 100);
   const short = completeness({ ...full, bio: "courte" });
-  assert.equal(short.pct, 83);
+  assert.equal(short.pct, 80);
   assert.deepEqual(short.missing.map((m) => m.field), ["bio"]);
 });
 
 test("contraste — palettes proposées lisibles, couleur trop claire signalée", () => {
   assert.equal(contrastRatio("#000000", "#ffffff"), 21);
   assert.equal(contrastRatio("nope", "#ffffff"), null);
-  for (const p of COLOR_PRESETS) assert.ok(primaryIsReadable(p.primary), p.name);
-  assert.equal(primaryIsReadable("#f5f5a0"), false);
+  for (const p of COLOR_PRESETS) {
+    assert.equal(isPrimaryDarkened(p.primary), false, p.name);
+    assert.equal((brandThemeVars(p.primary, p.accent) as any)["--primary-foreground"], "0 0% 100%", p.name);
+  }
+  for (const claire of ["#7ac74f", "#d4b800", "#e0a030", "#f5f5a0", "#40e0d0", "#ffffff"]) {
+    assert.equal(isPrimaryDarkened(claire), true, claire);
+    const { h, s } = hexToHsl(claire), dark = readablePrimary(claire);
+    assert.deepEqual([dark.h, dark.s], [h, s], "même teinte");
+  }
+});
+
+test("displayBio — paragraphes gardés, lignes vides en trop retirées", () => {
+  assert.equal(displayBio(" Un.\n\n\n\nDeux.\nTrois. "), "Un.\n\nDeux.\nTrois.");
+  assert.match(displayBio("  "), /^Naturopathe à votre écoute/);
 });

@@ -5,14 +5,16 @@ import { resolve } from "node:path";
 import express from "express";
 import {
   buildSitemapXml, buildRobotsTxt, buildMetaDescription, buildLlmsTxt,
-  applySeoHead, applySeoBody, applyNoindex, isSpaPath, registerSeoRoutes,
+  applySeoHead, applySeoBody, applyNoindex, isSpaPath, publicDataScript, registerSeoRoutes,
 } from "./static";
 import {
   citySlug, titleCase, isIndexable, missingForIndexing, groupByCity,
   MIN_PROFILES_PER_CITY, fitTitle, renderRegisterBody, renderHomeBody,
   renderDirectoryIndex, renderSoftwarePage, REGISTER_TITLE, renderLoginBody,
-  LOGIN_TITLE, LOGIN_DESCRIPTION, REGISTER_DESCRIPTION, type SeoProfile,
+  LOGIN_TITLE, LOGIN_DESCRIPTION, REGISTER_DESCRIPTION, renderProfileBody, type SeoProfile,
 } from "./seo-pages";
+import { publicProfile } from "./routes/public";
+import { profileTitle } from "@shared/display-name";
 
 /** Compte les mots d'un fragment HTML (balises et entités retirées). */
 function countWords(html: string): number {
@@ -378,4 +380,26 @@ test("GET /register redirige en 301 vers /inscription", async () => {
   } finally {
     server.close();
   }
+});
+
+// ── Données de la fiche posées dans la page ──────────────────────────────────
+
+test("publicDataScript — la bio ne peut pas fermer le script, la photo importée reste dehors", () => {
+  const user = { name: "Claire", slug: "claire", bio: "</script><b>x</b>", photoUrl: "data:image/jpeg;base64,AAAA", stripeSecretKey: "sk_test_x" };
+  const html = publicDataScript(publicProfile(user, []));
+  assert.equal(html.match(/<\/script>/g)?.length, 1);
+  assert.doesNotMatch(html, /base64|sk_test_x/);
+  const data = JSON.parse(html.replace(/^<script[^>]*>|<\/script>$/g, ""));
+  assert.equal(data.naturo.bio, user.bio);
+  assert.equal(data.naturo.photoPending, true);
+});
+
+test("profileTitle — une ville qui ne tient pas est retirée entière, jamais coupée après « à »", () => {
+  assert.equal(profileTitle("Claire Petit", "lyon"), "Claire Petit — Naturopathe à Lyon | Naturo Pro");
+  assert.equal(profileTitle("Marie-Charlotte de la Rochefoucauld", "Saint-Rémy-en-Bouzemont"), "Marie-Charlotte de la Rochefoucauld — Naturopathe | Naturo Pro");
+});
+
+test("renderProfileBody — une présentation en deux paragraphes donne deux paragraphes", () => {
+  const html = renderProfileBody({ name: "Claire", bio: "Un.\n\nDeux <b>.", specialties: [], services: [] } as any);
+  assert.match(html, /<p>Un\.<\/p>\s*<p>Deux &lt;b&gt;\.<\/p>/);
 });
