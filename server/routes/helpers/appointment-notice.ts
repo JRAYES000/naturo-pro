@@ -4,6 +4,7 @@
  */
 import type { Appointment, User } from "@shared/schema-active";
 import { appointmentPlace } from "@shared/appointment-place";
+import { noticePossible } from "@shared/booking";
 import { storage } from "../../storage";
 import { sendEmail, formatRdvDate } from "../../email";
 import { emailShell } from "../../email-templates/defaults";
@@ -14,10 +15,6 @@ import { buildReminderContext } from "./reminders";
 
 const esc = (s: string | null | undefined) =>
   String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-
-/** Un blocage, un import Google ou un rendez-vous passé ne concernent pas la cliente. */
-export const noticePossible = (a: Pick<Appointment, "status" | "source" | "startAt">, now = Date.now()): boolean =>
-  a.status !== "blocked" && a.source !== "google" && a.startAt > now;
 
 export function renderMovedEmail(d: {
   firstName: string; practitionerName: string; before: string; after: string;

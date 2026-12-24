@@ -304,39 +304,3 @@
   .border.active-elevate-2:not(.no-active-interaction-elevate)::after,
   .border.hover-elevate:not(.no-hover-interaction-elevate)::after { inset: -1px; }
 }
-
-/* react-big-calendar adjustments — green theme */
-.rbc-calendar { font-family: var(--font-sans); }
-.rbc-toolbar { gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
-.rbc-toolbar button {
-  border-radius: 10px !important;
-  border: 1px solid hsl(var(--border)) !important;
-  background: hsl(var(--card)) !important;
-  color: hsl(var(--foreground)) !important;
-  padding: .4rem .9rem !important;
-  font-weight: 600;
-  box-shadow: none !important; /* rbc ajoute une ombre sur .rbc-active : filet OU ombre */
-}
-.rbc-toolbar button.rbc-active, .rbc-toolbar button:hover {
-  background: hsl(var(--primary)) !important;
-  color: hsl(var(--primary-foreground)) !important;
-  border-color: hsl(var(--primary)) !important;
-}
-.rbc-toolbar-label { font-weight: 700; font-size: 1.1rem; letter-spacing: -0.02em; color: hsl(var(--heading)); }
-.rbc-month-view, .rbc-time-view, .rbc-agenda-view {
-  border-radius: 12px; border: 1px solid hsl(var(--border));
-  background: hsl(var(--card));
-  overflow: hidden;
-}
-.rbc-header { background: hsl(var(--secondary)); color: hsl(var(--secondary-foreground)); font-weight: 600; padding: .5rem 0; border-color: hsl(var(--border)); }
-.rbc-today { background: hsl(var(--secondary) / 0.45); }
-.rbc-event {
-  background: hsl(var(--primary)) !important;
-  border: none !important;
-  border-radius: 6px !important;
-  padding: 4px 8px !important;
-  font-weight: 600;
-}
-.rbc-event.rbc-selected { background: hsl(var(--heading)) !important; }
-.rbc-time-slot, .rbc-day-bg + .rbc-day-bg, .rbc-month-row { border-color: hsl(var(--border)); }
-.rbc-off-range-bg { background: hsl(var(--muted)); }

@@ -6,7 +6,8 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { storage } from "../storage";
 import { zonedTimeKey, zonedTimeToUtc } from "../timezone";
-import { renderMovedEmail, noticePossible } from "./helpers/appointment-notice";
+import { noticePossible } from "@shared/booking";
+import { renderMovedEmail } from "./helpers/appointment-notice";
 import { registerAppointmentRoutes } from "./appointments";
 
 const J = 86400000, H = 3600000;
