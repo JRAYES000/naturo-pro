@@ -195,6 +195,7 @@ export function renderSeoPage(opts: {
   const ld = opts.jsonLd
     ? `\n<script type="application/ld+json">${JSON.stringify(opts.jsonLd).replace(/</g, "\\u003c")}</script>`
     : "";
+  // Espace insécable avant la ponctuation double : jamais de « ? » seul en début de ligne.
   return `<!doctype html>
 <html lang="fr">
 <head>
@@ -224,7 +225,7 @@ export function renderSeoPage(opts: {
   </nav>
 </div></header>
 <main>
-${opts.bodyHtml}
+${opts.bodyHtml.replace(/ ([:;?!»])/g, "\u00a0$1")}
 </main>
 <footer><div class="wrap">
   <p>Naturo Pro, le logiciel des naturopathes.</p>

@@ -112,7 +112,7 @@ function FaqItem({ q, a }: { q: string; a: string }) {
         aria-expanded={open}
         data-testid={`faq-toggle-${q.slice(0, 12)}`}
       >
-        <span className="font-display text-lg group-hover:text-primary transition-colors text-heading">{q}</span>
+        <span className="font-display text-lg group-hover:text-primary transition-colors text-heading">{q.replace(" ?", "\u00a0?")}</span>
         <ChevronDown className={`h-5 w-5 text-primary shrink-0 transition-transform duration-300 ${open ? "rotate-180" : ""}`} />
       </button>
       {open && <p className="text-muted-foreground leading-relaxed pb-5 -mt-1 max-w-[62ch]">{a}</p>}
@@ -265,7 +265,7 @@ export default function Landing() {
         <div className="max-w-6xl mx-auto px-6">
           <SectionHeading
             title="Votre communication, sans y passer vos soirées."
-            lead="Unique parmi les logiciels de naturopathie : un studio qui rédige avec vous vos publications Instagram et Facebook, dans votre ton, à partir de votre vraie pratique."
+            lead={"Unique parmi les logiciels de naturopathie\u00a0: un studio qui rédige avec vous vos publications Instagram et Facebook, dans votre ton, à partir de votre vraie pratique."}
           />
           <div className="mt-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-9">
             {STUDIO.map((f) => (

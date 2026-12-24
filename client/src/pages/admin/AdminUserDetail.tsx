@@ -16,7 +16,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { PLAN_STATUS } from "@/lib/status";
-import { AdminLoadError, PlanBadge, canExtendTrial, trialNote, useAccountActions, type AdminUser } from "./accounts";
+import { AdminLoadError, PlanBadge, activity, canExtendTrial, trialNote, useAccountActions, type AdminUser } from "./accounts";
 
 function toLocalInput(ts?: number | null): string {
   if (!ts) return "";
@@ -145,9 +145,7 @@ function Account({ u }: { u: AdminUser }) {
             <Info label="Inscription">{formatDate(u.createdAt)}</Info>
             <Info label="E-mail vérifié">{u.emailVerifiedAt ? formatDate(u.emailVerifiedAt) : "Non"}</Info>
             <Info label="Configuration terminée">{u.onboardingCompletedAt ? formatDate(u.onboardingCompletedAt) : "Non"}</Info>
-            <Info label="Activité">
-              {u._stats.appointments} rendez-vous, {u._stats.clients} clientes, {u._stats.invoices} factures
-            </Info>
+            <Info label="Activité">{activity(u).join(", ")}</Info>
           </dl>
         </section>
 

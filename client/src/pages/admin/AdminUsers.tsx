@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
-import { AdminLoadError, PlanBadge, canExtendTrial, trialNote, useAccountActions, type AdminUser } from "./accounts";
+import { AdminLoadError, PlanBadge, activity, canExtendTrial, trialNote, useAccountActions, type AdminUser } from "./accounts";
 
 const shortDate = (ts: number) => new Date(ts).toLocaleDateString("fr-FR");
 
@@ -93,8 +93,10 @@ export default function AdminUsers() {
                     <tr key={u.id} data-testid={`row-user-${u.id}`}>
                       {/* max-w-0 : la colonne prend la place restante et coupe un nom ou un e-mail trop long. */}
                       <td className="w-full max-w-0 md:w-[38%]">
-                        <Link href={`/admin/users/${u.id}`} className="block truncate font-semibold hover:text-primary tactile:py-1">{u.name}</Link>
-                        <p className="truncate text-muted-foreground">{u.email}</p>
+                        <Link href={`/admin/users/${u.id}`} className="group block">
+                          <span className="block truncate font-semibold group-hover:text-primary">{u.name}</span>
+                          <span className="block truncate text-muted-foreground">{u.email}</span>
+                        </Link>
                         <p className="hidden truncate text-xs text-muted-foreground md:block">/p/{u.slug}</p>
                       </td>
                       <td className="whitespace-nowrap">
@@ -105,7 +107,7 @@ export default function AdminUsers() {
                       <td className="hidden xl:table-cell"><YesNo yes={!!u.onboardingCompletedAt} /></td>
                       <td className="hidden whitespace-nowrap md:table-cell">{shortDate(u.createdAt)}</td>
                       <td className="hidden whitespace-nowrap text-muted-foreground xl:table-cell">
-                        {u._stats.appointments} RDV · {u._stats.clients} clientes · {u._stats.invoices} factures
+                        {activity(u).join(" · ").replace("rendez-vous", "RDV")}
                       </td>
                       <td className="pl-0">
                         <div className="flex items-center justify-end gap-1">
