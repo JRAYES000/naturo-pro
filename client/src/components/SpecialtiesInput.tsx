@@ -58,7 +58,7 @@ export function SpecialtiesInput({
   return (
     <div>
       <div
-        className="flex flex-wrap items-center gap-2 rounded-md border border-input bg-background px-3 py-2 min-h-11 focus-within:ring-2 focus-within:ring-ring"
+        className="flex flex-wrap items-center gap-2 rounded-md border border-input bg-card px-3 py-2 min-h-11 focus-within:ring-2 focus-within:ring-ring"
         data-testid="chips-specialties"
       >
         {value.map((tag, idx) => (
@@ -81,7 +81,7 @@ export function SpecialtiesInput({
         ))}
         <input
           id={id}
-          className="min-w-[140px] flex-1 bg-transparent py-1 text-base outline-none md:text-sm"
+          className="min-w-[140px] flex-1 bg-transparent py-1 text-base outline-none placeholder:text-muted-foreground tactile:min-h-11 md:text-sm"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onKeyDown}

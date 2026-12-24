@@ -129,7 +129,7 @@ export default function Availability() {
                               variant="ghost" size="sm" aria-expanded={copyMenuFor === d.dow} data-testid={`button-copy-from-${d.dow}`}
                               onClick={() => { setCopyMenuFor(copyMenuFor === d.dow ? null : d.dow); setCopyTargets(new Set()); }}
                             >
-                              <CopyPlus aria-hidden="true" /> Copier sur…
+                              <CopyPlus className="hidden sm:block" aria-hidden="true" /> Copier sur…
                             </Button>
                           )}
                           <Button variant="ghost" size="sm" onClick={() => add(d.dow)} data-testid={`button-add-${d.dow}`}>
@@ -239,7 +239,7 @@ function BookingRulesSection() {
     return (
       <Field label={label} help={help}>
         <select
-          className="h-10 w-full rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 md:text-sm"
+          className="h-10 w-full rounded-md border border-input bg-card px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 md:text-sm"
           value={value ?? ""} onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))} data-testid={testid}
         >
           {known.map(([v, l]) => <option key={String(v)} value={v ?? ""}>{l}</option>)}
@@ -255,12 +255,12 @@ function BookingRulesSection() {
         <p className="text-sm text-muted-foreground">Chaque réglage est enregistré dès que vous le changez.</p>
       </div>
       <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3 sm:items-start">
-        {select("Délai minimum avant un rendez-vous", u.bookingMinNoticeHours ?? 2, NOTICE_CHOICES, (v) => save.mutate({ bookingMinNoticeHours: v ?? 0 }), "select-min-notice")}
+        {select("Délai avant un rendez-vous", u.bookingMinNoticeHours ?? 2, NOTICE_CHOICES, (v) => save.mutate({ bookingMinNoticeHours: v ?? 0 }), "select-min-notice")}
         {select("Réservable jusqu'à", u.bookingMaxDaysAhead || null, AHEAD_CHOICES, (v) => save.mutate({ bookingMaxDaysAhead: v }), "select-max-ahead")}
         {select("Annulation ou report en ligne", u.bookingCancelNoticeHours || 0, CANCEL_CHOICES, (v) => save.mutate({ bookingCancelNoticeHours: v ?? 0 }), "select-cancel-notice", "Passé ce délai, la cliente doit vous contacter.")}
       </div>
       <label className="flex cursor-pointer items-start gap-3">
-        <Checkbox checked={!!u.bookingRequiresApproval} onCheckedChange={(v) => save.mutate({ bookingRequiresApproval: !!v })} data-testid="checkbox-requires-approval" />
+        <Checkbox checked={!!u.bookingRequiresApproval} onCheckedChange={(v) => save.mutate({ bookingRequiresApproval: !!v })} aria-label="Valider chaque demande avant confirmation" data-testid="checkbox-requires-approval" />
         <span className="text-sm">
           <span className="font-semibold">Valider chaque demande avant confirmation</span>
           <span className="block text-muted-foreground">
@@ -270,7 +270,7 @@ function BookingRulesSection() {
         </span>
       </label>
       <label className="flex cursor-pointer items-start gap-3">
-        <Checkbox checked={u.bookingNewClientsAllowed !== false} onCheckedChange={(v) => save.mutate({ bookingNewClientsAllowed: !!v })} data-testid="checkbox-new-clients" />
+        <Checkbox checked={u.bookingNewClientsAllowed !== false} onCheckedChange={(v) => save.mutate({ bookingNewClientsAllowed: !!v })} aria-label="Accepter les nouvelles clientes en ligne" data-testid="checkbox-new-clients" />
         <span className="text-sm">
           <span className="font-semibold">Accepter les nouvelles clientes en ligne</span>
           <span className="block text-muted-foreground">Décoché, seules les clientes déjà enregistrées, avec la même adresse e-mail, peuvent réserver sur votre page.</span>
@@ -359,7 +359,7 @@ function BlockedDatesSection() {
         </div>
 
         <label className="flex w-fit cursor-pointer items-center gap-2 text-sm tactile:min-h-11">
-          <Checkbox checked={form.allDay} onCheckedChange={(v) => set({ allDay: !!v })} data-testid="checkbox-blocked-all-day" />
+          <Checkbox checked={form.allDay} onCheckedChange={(v) => set({ allDay: !!v })} aria-label="Journée entière" data-testid="checkbox-blocked-all-day" />
           Journée entière
         </label>
         {!form.allDay && (
