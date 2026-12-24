@@ -40,8 +40,11 @@ Trois accès s'y ajoutent (octobre 2026), tous maison et sans dépendance :
   devis acceptés en ligne, factures réglées par Stripe Checkout (clé de la praticienne) ; le
   rattrapage Stripe du cron traite aussi ces sessions (`metadata.kind = "invoice"`).
 
-Clés de services tiers de la praticienne (Brevo) : chiffrées avec `token-crypto` et un
-`purpose` propre ; ne jamais les renvoyer au front (`publicUser` les retire).
+Clés de services tiers de la praticienne (Brevo, Stripe, Resend) : chiffrées avec `token-crypto` et
+un `purpose` propre ; ne jamais les renvoyer au front (`publicUser` les retire). Pour Stripe et
+Resend, `storage` chiffre à l'écriture et déchiffre à la lecture (`server/user-keys.ts`) : le reste
+du code voit la clé en clair. Changer `SESSION_SECRET` les rend illisibles, chaque praticienne
+devrait alors les recoller.
 
 ## État de la production
 
@@ -56,9 +59,20 @@ docker logs --since 2m naturo-pro                          # « migrations MySQL
 ```
 
 Environ 15 s de coupure. Les migrations de `migrations-mysql/` se jouent au démarrage. Retour
-arrière : `docker tag naturo-pro:avant-<date> naturo-pro:local`, puis la même ligne `up -d`. L'image
-gardée disparaît la nuit suivante (nettoyage du VPS) ; ensuite, revenir au commit voulu dans `src` et
-reconstruire.
+arrière : `docker tag naturo-pro:avant-<date> naturo-pro:local`, puis la même ligne `up -d`. **Vers
+une image d'avant la migration `0017`, remettre d'abord les clés en clair**, sinon paiements et
+e-mails des praticiennes s'arrêtent :
+
+```bash
+docker exec -i naturo-pro node - < /opt/naturo-pro/src/script/desceller-cles.cjs
+```
+
+L'image gardée disparaît la nuit suivante (nettoyage du VPS) ; ensuite, revenir au commit voulu dans
+`src` et reconstruire.
+
+Passage horaire : la crontab du VPS (minute 5) appelle `POST /api/internal/run-crons`, seule adresse
+interne, en-tête `X-Internal-Token`. Elle répond 500 si une tâche échoue, et rejoue les mêmes tâches
+que l'application, sous le même verrou : aucun envoi en double.
 
 Le workflow `Déploiement` (`deploy.yml`) visait l'ancien hébergeur et échouait à chaque push
 depuis la migration : désactivé le 24/12/2026 (`gh workflow enable "Déploiement"` pour le remettre).

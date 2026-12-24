@@ -20,7 +20,8 @@ présente.
 
 **Depuis le 28/11/2026, l'app tourne en Docker sur le VPS** (`/opt/naturo-pro`, conteneurs
 `naturo-pro` et `naturo-pro-db`) et **la mise en ligne se fait à la main**, une fois la CI verte.
-Un push seul ne met rien en ligne. Le workflow `Déploiement` visait l'ancien hébergeur : désactivé
+Un push seul ne met rien en ligne. **Revenir à une image d'avant la migration `0017` : jouer
+d'abord `script/desceller-cles.cjs`.** Le workflow `Déploiement` visait l'ancien hébergeur : désactivé
 le 24/12/2026. ↗
 
 ## Contexte business ↗
@@ -39,7 +40,9 @@ le 24/12/2026. ↗
   y compris sur domaine non vérifié. Plus aucun Mailjet. ↗
 - IA : **OpenRouter uniquement**, malgré les noms `server/mistral.ts` et `mistral-embed`. ↗
 - Node 24, sans champ `engines` dans `package.json` ; `@types/node` encore en 20.x.
-- Fuseaux cabinet / visiteuse : lire `server/timezone.ts` avant d'y toucher (source de bugs).
+- **Heure du cabinet (Europe/Paris) partout**, espace praticienne compris : afficher par
+  `shared/format.ts`, comparer des jours par `shared/cabinet-period.ts`. Jamais l'heure de
+  l'appareil. Visiteuse dans un autre fuseau : lire `server/timezone.ts` avant d'y toucher.
 - **Facture électronique 2026** : `server/einvoicing/` (Factur-X EN 16931 en PDF/A-3, un seul
   modèle pour PDF et XML). Numéro légal attribué à l'**émission** (brouillon = `BROUILLON-…`),
   avoir = `docType "avoir"` à montants positifs. Règles, sources et lot 1B (Super PDP) :
@@ -61,13 +64,15 @@ le 24/12/2026. ↗
 ## Conventions
 
 ### Frontend
-- **API via `apiRequest`** (`@/lib/queryClient`), jamais `fetch()` brut. Les deux exceptions de
-  `Settings.tsx` (export RGPD, suppression de compte) ne font pas précédent.
+- **API via `apiRequest`** (`@/lib/queryClient`), sans exception, jamais `fetch()` brut.
 - TanStack Query v5 : forme objet `useQuery({ queryKey, queryFn })`, query keys en tableau
   hiérarchique (`['/api/clients', clientId]`, pas de template string),
   `queryClient.invalidateQueries({ queryKey: [...] })` après chaque mutation.
 - **Wouter + `useHashLocation`** : URLs `/#/agenda`, jamais path-based.
-  `<Router hook={useHashLocation}>` enveloppe `<Switch>`.
+  `<Router hook={useHashLocation}>` enveloppe `<Switch>`. Le hook vient de `@/lib/hash-location`,
+  pas de Wouter, qui traîne les `?paramètres` d'une page à la suivante.
+- **Saisie non enregistrée** : `useUnsavedGuard(dirty)` dans une page, `useDialogGuard` dans une
+  fenêtre.
 - Formulaires : `useForm` + `zodResolver` + insert schema de `@shared/schema.ts`.
 - Test IDs : `data-testid="button-{action}-{target}"` (interactif),
   `data-testid="text-{content}-{id}"` (affichage dynamique).
@@ -85,7 +90,8 @@ le 24/12/2026. ↗
 
 ### Backend
 - **Tout passe par `storage`**, jamais de Drizzle direct dans les routes. **Zod sur chaque body**
-  avant la DB.
+  avant la DB, refus rendu par `zodMessage` (`server/zod-message.ts`).
+- **Lien absolu : `appUrl()`** (`server/app-url.ts`). E-mail : `emailShell` ou `renderUserTemplate`.
 - **Drizzle better-sqlite3 est synchrone** : `.get()` (un), `.all()` (liste), `.run()`
   (mutation). Ne jamais destructurer le query builder.
 - **Nouvelle table = 3 fichiers** : `shared/schema.ts`, `shared/schema-mysql.ts`,
