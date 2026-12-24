@@ -13,6 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useConfirm } from "@/hooks/use-confirm";
 
 interface BrevoState {
   connected: boolean;
@@ -30,6 +31,7 @@ const KEY = ["/api/integrations/brevo"];
 
 export function BrevoSettings() {
   const { toast } = useToast();
+  const confirm = useConfirm();
   const { data } = useQuery<BrevoState>({ queryKey: KEY });
   const [apiKey, setApiKey] = useState("");
   const [sender, setSender] = useState("");
@@ -69,7 +71,7 @@ export function BrevoSettings() {
     <div className="card-naturo space-y-4" data-testid="section-brevo">
       <div className="flex items-center gap-2">
         <MessageSquareText className="h-5 w-5 text-heading" />
-        <h2 className="font-bold">Brevo : newsletter et rappels SMS</h2>
+        <h3 className="text-lg">Rappels par SMS et newsletter (Brevo)</h3>
       </div>
       {!data?.connected ? (
         <div className="space-y-2">
@@ -93,7 +95,14 @@ export function BrevoSettings() {
               Compte <strong>{data.account?.companyName || data.account?.email || "Brevo"}</strong>
               {data.account?.smsCredits != null ? ` · ${data.account.smsCredits} crédit(s) SMS` : ""}
             </span>
-            <Button variant="ghost" size="sm" onClick={() => disconnect.mutate()} className="text-destructive" data-testid="button-brevo-disconnect">
+            <Button variant="ghost" size="sm" onClick={async () => {
+              if (await confirm({
+                title: "Déconnecter Brevo ?",
+                description: "Les rappels par SMS et la synchronisation de vos contacts s'arrêtent. Votre compte Brevo reste en place.",
+                confirmLabel: "Déconnecter",
+                destructive: true,
+              })) disconnect.mutate();
+            }} className="text-destructive" data-testid="button-brevo-disconnect">
               <Unplug /> Déconnecter
             </Button>
           </div>

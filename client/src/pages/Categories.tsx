@@ -5,6 +5,7 @@ import { AppLayout } from "@/components/AppLayout";
 import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
 import { HelpNote, HelpTip } from "@/components/HelpNote";
 import { PageHeader } from "@/components/PageHeader";
+import { ExampleNotice } from "@/components/ExampleNotice";
 import { EmptyState } from "@/components/EmptyState";
 import { useConfirm } from "@/hooks/use-confirm";
 import { Button } from "@/components/ui/button";
@@ -71,6 +72,7 @@ export default function CategoriesPage() {
             </Button>
           }
         />
+        <ExampleNotice />
 
         {/* Lot 4 (action C9) — visible surtout si une prestation Visio existe sans connexion Google */}
         {cats.some(c => c.location === "visio") && <GoogleStatusBanner visioContext />}

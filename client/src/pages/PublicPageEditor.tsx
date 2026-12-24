@@ -7,6 +7,7 @@ import {
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
 import { PageHeader } from "@/components/PageHeader";
+import { ExampleNotice } from "@/components/ExampleNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -276,6 +277,7 @@ export default function PublicPageEditor() {
             </a>
           )}
         />
+        <ExampleNotice />
 
         {/* Lot 5 (QC Page publique) — sans configuration email, les clientes qui
             réservent ne reçoivent AUCUNE confirmation, sans que rien ne le signale. */}
@@ -286,7 +288,7 @@ export default function PublicPageEditor() {
               <strong>Votre envoi d'emails n'est pas configuré.</strong> Les rappels J-1 à vos clientes sont{" "}
               <strong>inactifs</strong>, et les confirmations de réservation partent (au mieux) avec l'expéditeur
               générique Naturo Pro. Configurez votre clé Resend et votre adresse expéditeur dans{" "}
-              <a href="/#/app/settings" className="underline font-semibold">Paramètres → Rappels email</a>.
+              <a href="/?section=rappels#/app/settings" className="underline font-semibold">Paramètres → E-mails et rappels</a>.
             </span>
           </div>
         )}
@@ -574,7 +576,7 @@ export default function PublicPageEditor() {
             <Section icon={MapPin} title="Coordonnées" hint="La ville est indispensable pour apparaître dans les recherches locales.">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <Label htmlFor="pp-city">Ville {cityMissing && <span className="text-amber-700 font-normal">(obligatoire pour publier)</span>}</Label>
+                  <Label htmlFor="pp-city">Ville {cityMissing && <span className="text-amber-700 font-normal">({data?.user?.publicPageEnabled ? "recommandée" : "obligatoire pour publier"})</span>}</Label>
                   <Input id="pp-city" value={draft.city} onChange={(e) => set("city", e.target.value)} data-testid="input-city" />
                   {cityMissing && (
                     <p className="text-xs text-amber-700 mt-1" data-testid="text-city-warning">
