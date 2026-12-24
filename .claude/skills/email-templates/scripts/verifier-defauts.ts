@@ -1,7 +1,8 @@
 /**
  * Rend chaque template e-mail par défaut de Naturo Pro et signale tout `{{…}}` resté
  * dans le sujet ou le HTML (variable mal orthographiée, absente de TemplateVars, bloc
- * `{{#if}}` mal fermé). Lecture seule : ni base de données, ni envoi.
+ * `{{#if}}` mal fermé). Avertit aussi, sans échouer, des variables absentes de l'éditeur
+ * (client/src/lib/template-vars.ts). Lecture seule : ni base de données, ni envoi.
  *
  * Usage, depuis la racine du dépôt naturo-pro :
  *   npx tsx .claude/skills/email-templates/scripts/verifier-defauts.ts
@@ -10,8 +11,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const load = (file: string) =>
-  import(pathToFileURL(resolve(process.cwd(), "server/email-templates", file)).href);
+const load = (file: string) => import(pathToFileURL(resolve(process.cwd(), file)).href);
 
 // Une valeur par clé de TemplateVars (render.ts). Nouvelle variable = une ligne ici.
 const FULL: Record<string, string> = {
@@ -34,8 +34,8 @@ const EMPTY = Object.fromEntries(Object.keys(FULL).map((k) => [k, ""]));
 const LEFTOVER = /\{\{[^}]*\}\}/g;
 
 async function main(): Promise<void> {
-  const { DEFAULT_TEMPLATES } = await load("defaults.ts");
-  const { renderTemplate } = await load("render.ts");
+  const { DEFAULT_TEMPLATES } = await load("server/email-templates/defaults.ts");
+  const { renderTemplate } = await load("server/email-templates/render.ts");
 
   let failures = 0;
   for (const kind of Object.keys(DEFAULT_TEMPLATES)) {
@@ -50,6 +50,10 @@ async function main(): Promise<void> {
       }
     }
   }
+  const { TEMPLATE_VARS } = await load("client/src/lib/template-vars.ts");
+  const known = new Set(TEMPLATE_VARS.map((v: { placeholder: string }) => v.placeholder));
+  const missing = Object.keys(FULL).map((k) => `{{${k}}}`).filter((p) => !known.has(p));
+  if (missing.length > 0) console.log(`ATTENTION  absentes de TEMPLATE_VARS : ${missing.join(" ")}`);
   console.log(failures === 0 ? "Aucun {{…}} restant." : `${failures} rendu(s) avec des {{…}} restants.`);
   process.exit(failures === 0 ? 0 : 1);
 }
