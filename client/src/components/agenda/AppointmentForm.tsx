@@ -60,6 +60,7 @@ export function AppointmentForm({ target, cats, clients, onClose }: { target: Fo
   const editing = target.mode === "edit" ? target.appt : null;
   const initialPlace = editing?.location?.trim() ?? "";
   const knownPlace = PLACES.some(([v]) => v === initialPlace.toLowerCase());
+  const inherited = !initialPlace || initialPlace === cats.find((c) => c.id === editing?.categoryId)?.location;
 
   const [initial] = useState(() => ({
     categoryId: editing?.categoryId ? String(editing.categoryId) : editing || cats.length !== 1 ? "" : String(cats[0].id),
@@ -69,8 +70,8 @@ export function AppointmentForm({ target, cats, clients, onClose }: { target: Fo
     date: target.mode === "edit" ? dateKey(target.appt.startAt) : target.date,
     time: target.mode === "edit" ? timeKey(target.appt.startAt) : target.time,
     status: editing?.status ?? "confirmed",
-    place: !initialPlace ? SAME : knownPlace ? initialPlace.toLowerCase() : "autre",
-    address: knownPlace ? "" : initialPlace,
+    place: inherited ? SAME : knownPlace ? initialPlace.toLowerCase() : "autre",
+    address: knownPlace || inherited ? "" : initialPlace,
     meetLink: editing?.googleMeetLink ?? "",
     notes: editing?.notesBefore ?? "",
     paymentStatus: editing?.paymentStatus ?? "unpaid",
@@ -146,7 +147,7 @@ export function AppointmentForm({ target, cats, clients, onClose }: { target: Fo
         const touched = {
           categoryId: form.categoryId !== initial.categoryId,
           startAt: values.startAt !== editing.startAt, endAt: values.endAt !== editing.endAt,
-          location: form.place !== initial.place || form.address !== initial.address,
+          location: form.place !== initial.place || form.address !== initial.address || (form.place === SAME && form.categoryId !== initial.categoryId),
           googleMeetLink: form.meetLink !== initial.meetLink,
           notesBefore: form.notes !== initial.notes,
           paymentStatus: form.paymentStatus !== initial.paymentStatus,
