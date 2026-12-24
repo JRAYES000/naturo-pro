@@ -40,13 +40,17 @@ Tout vient de `tailwind.config.ts`, `client/src/index.css` et `components/ui/` :
 - **En-tête** : `PageHeader` (un seul h1 par page, actions qui se replient). Titres de carte en `h2` `text-lg`.
 - **Boutons** : un seul bouton plein par zone ; le reste en `outline` ou `ghost`. Suppression en `ghost` rouge ou dans un menu « Plus d'actions », toujours confirmée par `useConfirm`. Ni taille, ni gras, ni rayon ajoutés à la main ; `size="lg"` pour l'action principale d'une page publique. Les icônes d'un `Button` ne portent ni marge ni taille.
 - **Sous le doigt** : 44 px au moins, variante Tailwind `tactile:` (écran tactile seulement).
-- **Champs** : `Field` relie libellé, aide et erreur. Une erreur nomme le champ et la façon de corriger.
-- **Quatre états par écran** : chargement (`Loading`), panne (`LoadError`, testée avant l'état vide), vide (`EmptyState` avec une action), contenu.
+- **Champs** : `Field` relie libellé, aide et erreur. Une erreur nomme le champ et la façon de corriger. Un champ facultatif le dit (`Field optional`) ; pas d'astérisque sur les autres.
+- **Message dans la page** : `Notice` (`info`, `success`, `warning`, `danger`), avec son action. Jamais d'encart coloré écrit à la main.
+- **Filtres au-dessus d'une liste** : `FilterChip`, dans un `role="group"` nommé. Allumé = vert plein, éteint = filet.
+- **Fenêtre de saisie** : `DialogFooter` avec « Annuler » (`outline`) puis l'action ; pied collé en bas quand la fenêtre est longue.
+- **Quatre états par écran** : chargement (`Loading`), panne (`LoadError`, testée avant l'état vide), vide (`EmptyState` avec une action), contenu. Page vide : le bouton est dans le message, pas une seconde fois dans l'en-tête.
 - **Saisie en cours** : `useUnsavedGuard(dirty)` ; page longue : `SaveBar`.
 - **Statuts** : `StatusBadge` et `lib/status.ts`, seule source des libellés et des couleurs.
-- **Pages publiques à message unique** (lien expiré, introuvable, merci) : `PublicMessage`, toujours avec une issue.
+- **Pages publiques à message unique** (lien expiré, introuvable, merci) : `PublicMessage`, toujours avec une issue. Lien mort : « Ce lien n'est plus valable » et « Revenir à l'accueil ».
+- **Mode sombre** : l'espace de la praticienne seulement. Une couleur posée hors jeton porte sa variante `dark:` ; les tons de statut sont exportés par `lib/status.ts`. Un aperçu de page publique reste clair (`.theme-clair`).
 - **Ce qui flotte** : `surface-overlay` (ombre seule, sans filet).
-- **Dates, durées, prix, lieu** : `shared/format.ts` et `shared/appointment-place.ts`, à l'écran, dans les e-mails et sur les pages du serveur.
+- **Dates, durées, prix, lieu** : `shared/format.ts` et `shared/appointment-place.ts`, à l'écran, dans les e-mails et sur les pages du serveur. Trois formes de date : `formatJourCabinet` pour un rendez-vous, `formatDateCabinet` pour une création ou une modification, `formatDateCourteCabinet` (« 24 déc. 2026 ») dans un tableau ou une ligne serrée. Durée puis prix, séparés par « · ».
 
 ## Vocabulaire
 - **cliente(s)** pour les personnes suivies ; « client » seulement dans les mentions comptables et légales.
@@ -54,4 +58,5 @@ Tout vient de `tailwind.config.ts`, `client/src/index.css` et `components/ui/` :
 - **rendez-vous** en toutes lettres pour la cliente ; « RDV » toléré dans l'espace privé quand la place manque.
 - **Mon espace cliente**, **Paramètres**, **Google Agenda**, **Modèles d'e-mails**, **e-mail** (jamais « email », « mail » ni « Réglages »).
 - **compte gratuit** (jamais « socle gratuit »), **essai gratuit**.
+- **Nouveau X** ou **Nouvelle X** pour ouvrir une fenêtre, **Créer** pour la valider.
 - Vouvoiement partout.
