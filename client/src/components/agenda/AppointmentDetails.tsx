@@ -158,7 +158,7 @@ export function AppointmentDetails({ appt, cats, clients, onClose, onEdit, onReq
           <DialogHeader>
             <DialogTitle className="[overflow-wrap:anywhere]">
               {appt.clientId ? (
-                <Link href={`/app/clients/${appt.clientId}`} className="rounded-sm underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="link-appointment-client">{name}</Link>
+                <Link href={`/app/clients/${appt.clientId}`} className="rounded-sm underline-offset-4 tactile:inline-flex tactile:min-h-11 tactile:items-center hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid="link-appointment-client">{name}</Link>
               ) : name}
             </DialogTitle>
             <DialogDescription className="first-letter:uppercase">
