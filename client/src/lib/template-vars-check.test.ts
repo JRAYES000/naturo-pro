@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { findUnknownTemplateVars } from "./template-vars-check";
-import { addConfirmButton, TEMPLATE_VARS, varName, withChips, withoutChips } from "./template-vars";
+import { addConfirmButton, TEMPLATE_VARS, varName, subjectFromLabels, subjectWithLabels, withChips, withoutChips } from "./template-vars";
 import { DEFAULT_TEMPLATES } from "../../../server/email-templates/defaults";
 import { TEMPLATE_VAR_NAMES } from "../../../server/email-templates/render";
 
@@ -35,6 +35,11 @@ test("étiquettes : aller et retour sans perte, liens et fautes de frappe intact
   assert.match(vu, /href="\{\{cancelLink\}\}"/);
   // Le navigateur réécrit les attributs de l'étiquette après une frappe.
   assert.equal(withoutChips('<b><span style="color:red" data-var="client.name" contenteditable="false">Nom <i>x</i></span></b>'), "<b>{{client.name}}</b>");
+});
+
+test("objet : noms français entre crochets, code du modèle à l'enregistrement", () => {
+  for (const t of Object.values(DEFAULT_TEMPLATES)) assert.equal(subjectFromLabels(subjectWithLabels(t.subject)), t.subject);
+  assert.equal(subjectWithLabels("RDV {{appointment.time}} [urgent] {{faute}}"), "RDV [Heure] [urgent] {{faute}}");
 });
 
 test("ancien rappel : le bouton de confirmation rejoint les boutons existants", () => {

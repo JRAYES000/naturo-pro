@@ -58,9 +58,9 @@ function ReminderTable({ entries, active }: { entries: ReminderLogEntry[]; activ
         <TableHeader>
           <TableRow>
             <TableHead className="hidden pl-6 sm:table-cell">Rendez-vous</TableHead>
-            <TableHead className="pl-4 sm:pl-4">Cliente</TableHead>
+            <TableHead className="pl-6 sm:pl-4">Cliente</TableHead>
             <TableHead className="hidden md:table-cell">E-mail</TableHead>
-            <TableHead className="pr-4 text-right sm:text-left">Rappel</TableHead>
+            <TableHead className="pr-6 text-right sm:text-left">Rappel</TableHead>
             <TableHead className="hidden pr-6 lg:table-cell">Envoyé le</TableHead>
           </TableRow>
         </TableHeader>
@@ -70,7 +70,7 @@ function ReminderTable({ entries, active }: { entries: ReminderLogEntry[]; activ
               <TableCell className="hidden whitespace-nowrap pl-6 text-sm font-medium sm:table-cell">
                 <span data-testid={`text-scheduled-${e.id}`}>{shortDate(e.scheduledAt)}</span>
               </TableCell>
-              <TableCell className="pl-4 text-sm">
+              <TableCell className="pl-6 text-sm sm:pl-4">
                 <span className="font-semibold [overflow-wrap:anywhere] sm:font-normal" data-testid={`text-client-${e.id}`}>{e.clientName}</span>
                 {/* Au téléphone, une fiche sur deux lignes au lieu d'une colonne de date étroite. */}
                 <span className="mt-0.5 block text-muted-foreground sm:hidden">{shortDate(e.scheduledAt)}</span>
@@ -78,8 +78,8 @@ function ReminderTable({ entries, active }: { entries: ReminderLogEntry[]; activ
               <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
                 <span className="[overflow-wrap:anywhere]" data-testid={`text-email-${e.id}`}>{e.clientEmail ?? "—"}</span>
               </TableCell>
-              <TableCell className="pr-4 text-right sm:text-left">
-                {e.status === "pending" && !active
+              <TableCell className="pr-6 text-right sm:text-left">
+                {(e.status === "pending" || e.status === "late") && !active
                   ? <StatusBadge domain="reminder" status="disabled" label="Ne partira pas" />
                   : <StatusBadge domain="reminder" status={e.status} />}
               </TableCell>

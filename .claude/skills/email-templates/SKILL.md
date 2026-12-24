@@ -7,33 +7,38 @@ description: >
   aux clients et praticiens.
 ---
 
-# Templates email
+# Modèles d'e-mails
 
-Les templates email sont **éditables en DB par l'utilisateur** depuis `/app/email-templates`.
-La liste des kinds fait foi dans le type `EmailKind` (`server/email-templates/defaults.ts`) ;
-aujourd'hui quatre :
-- `confirmation` : envoyé au client après booking
-- `reminder_d1` : rappel automatique J-1
-- `cancellation` : notification au praticien quand un client annule via `/manage/:token`
-- `relance` : envoyé au client `RELANCE_DAYS` jours après son dernier RDV s'il n'en a pas de
-  nouveau planifié (`server/routes/helpers/reminders.ts`). Opt-in : la séquence ne s'active
-  que si la praticienne a enregistré ce template depuis `/app/email-templates`. Variable
-  propre : `bookingLink` (lien de prise de RDV de la page publique).
+La praticienne modifie quatre e-mails depuis `/app/email-templates`. La liste fait foi dans le
+type `EmailKind` (`server/email-templates/defaults.ts`) :
+- `confirmation` : rendez-vous confirmé, avec le fichier agenda ;
+- `reminder_d1` : rappel de la veille, automatique ou envoyé à la main (`buildReminder`) ;
+- `cancellation` : rendez-vous annulé, avec le retrait du fichier agenda ;
+- `relance` : `RELANCE_DAYS` jours après le dernier rendez-vous. Allumée par l'interrupteur
+  (`users.followupEnabled` ; `null` = compte d'avant l'interrupteur, actif s'il a un modèle).
+  Enregistrer le texte ne l'allume pas.
 
-Le helper `renderUserTemplate(userId, kind, vars)` (dans `server/email-templates/render-user.ts`) :
-1. Cherche un template personnalisé en DB
-2. Sinon utilise `getDefaultTemplate(kind)` de `defaults.ts`
-3. Interpole les variables `{{x.y}}` et les blocs conditionnels `{{#if x.y}}...{{/if}}`
-4. Retourne `null` en cas d'erreur DB pour permettre le fallback hardcodé
+**Rendu** : `renderUserTemplate(userId, kind, vars, options)` lit le modèle enregistré, sinon celui
+d'origine (aussi quand la base ne répond pas), et rend toujours `{ subject, html, text }`.
 
-**Variables disponibles** : la liste fait foi dans l'interface `TemplateVars`
-(`server/email-templates/render.ts`) : `client.name`, `client.email`, `appointment.date`,
-`appointment.time`, `appointment.duration`, `appointment.category`, `appointment.address`,
-`appointment.meetLink`, `practitioner.name`, `practitioner.email`, `cancelLink`,
-`bookingLink`. Une variable absente du contexte reste telle quelle (`{{x.y}}`) dans l'e-mail.
+**Variables** : `TEMPLATE_VAR_NAMES` (`render.ts`), remplies par `appointmentVars`
+(`appointment-vars.ts`) pour l'envoi comme pour l'aperçu. Une nouvelle variable s'ajoute aux deux et
+à `client/src/lib/template-vars.ts` : un test compare les listes.
+- Connue mais vide : la ligne « Libellé : » ou le bouton disparaît. Inconnue : elle reste visible.
+- `{{appointment.date}}` contient l'heure, sauf à côté de `{{appointment.time}}`.
+- `{{#if x}}…{{/if}}` n'est plus lu que pour les anciens modèles enregistrés.
+- Un modèle enregistré qui dit « demain » en dur ne sert que la veille.
 
-Ajouter un kind : le type `EmailKind`, `DEFAULT_TEMPLATES` (`defaults.ts`) et `VALID_KINDS`
-(`server/routes/email-templates.ts`).
+**Habillage** : `emailShell(titre, corps, options)` pour tout e-mail, `emailButtons` pour les
+boutons. Le corps est inséré tel quel : échapper les données avant.
 
-**Après modification** : `npm test`, puis rendre les quatre kinds par défaut et vérifier
-qu'aucun `{{…}}` ne reste dans le HTML produit.
+**Qui envoie** (`server/routes/helpers/email-sending.ts`) :
+- à une cliente : `getClientEmailConfig`, clé de la praticienne sinon envoi système à son nom ;
+- à la praticienne : `getEmailConfigOrSystem` ;
+- rappels automatiques, avis, relance et récapitulatif : clé de la praticienne seulement
+  (`getEmailConfigForUser`), pour ne pas ouvrir d'un coup ces envois à tous les comptes.
+
+Ajouter un modèle : `EmailKind`, `DEFAULT_TEMPLATES` et `VALID_KINDS`
+(`server/routes/email-templates.ts`), puis `KINDS` dans la page.
+
+**Après modification** : `render.test.ts` vérifie qu'aucun `{{…}}` ne reste dans les quatre modèles.
