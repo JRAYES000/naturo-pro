@@ -1,5 +1,5 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import {
   Calendar, Users, Tag, Globe, ArrowRight, CheckCircle2, StickyNote, Megaphone, ListChecks, Circle, X, Download,
@@ -13,10 +13,11 @@ import { PageHeader } from "@/components/PageHeader";
 import { StatBand, StatCell, StatCellSkeleton } from "@/components/StatBand";
 import { EmptyState } from "@/components/EmptyState";
 import { LoadError } from "@/components/LoadError";
-import { durationLabel, formatDateShort, formatHeureCabinet, formatJourCabinet, formatPrice } from "@/lib/format";
+import { durationLabel, formatDateShort, formatHeureCabinet, formatJourCabinet, formatPrice, plural } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest, queryClient, SESSION_KEY } from "@/lib/queryClient";
 import type { Appointment, Client, AppointmentCategory } from "@shared/schema";
+import { appointmentPlace } from "@shared/appointment-place";
 import { useAuth } from "@/lib/auth";
 import { invalidateBilling } from "@/lib/invoicing";
 import type { InvoiceRow } from "@/lib/invoices-list";
@@ -42,6 +43,10 @@ interface StatsOverview {
 }
 
 const DAY = 86400000;
+/** Rendez-vous montrés sous « Prochains rendez-vous » : la suite est dans l'agenda. */
+const UPCOMING_MAX = 5;
+/** Consultations à marquer terminées montrées d'emblée. */
+const TO_CLOSE_MAX = 4;
 
 /** Horloge à la minute : « dans 25 min » et « Aujourd'hui » restent justes si l'onglet reste ouvert. */
 function useNow(stepMs = 60000): number {
@@ -61,12 +66,14 @@ export default function Dashboard() {
   // Fenêtre de chargement figée au montage : ne relance pas la requête chaque minute.
   const [range] = useState(() => ({ from: Date.now() - 30 * DAY, to: Date.now() + 14 * DAY }));
 
-  const { data: appts, isLoading, error, refetch } = useQuery<Appointment[]>({
+  const { data: appts, isLoading, error: apptsError, refetch } = useQuery<Appointment[]>({
     // Préfixe /api/appointments : c'est ce que les mutations de l'agenda invalident.
     queryKey: ["/api/appointments", "dashboard", range.from, range.to],
     queryFn: async () => (await apiRequest("GET", `/api/appointments?from=${range.from}&to=${range.to}`)).json(),
   });
-  const { data: clients } = useQuery<Client[]>({ queryKey: ["/api/clients"] });
+  // Une relecture ratée ne cache pas la journée déjà connue.
+  const error = appts ? null : apptsError;
+  const { data: clients, isLoading: clientsLoading } = useQuery<Client[]>({ queryKey: ["/api/clients"] });
   const { data: cats } = useQuery<AppointmentCategory[]>({ queryKey: ["/api/categories"] });
   const billing = useQuery<InvoiceRow[]>({ queryKey: ["/api/invoices"], enabled: full });
 
@@ -95,12 +102,16 @@ export default function Dashboard() {
   const activeClients = clients?.filter((c) => !c.archivedAt).length;
   const load = { loading: isLoading, error, onRetry: refetch };
 
-  const heure = new Date(now).getHours();
+  const heure = Number(formatHeureCabinet(now).slice(0, 2));
   const salutation = heure >= 5 && heure < 12 ? "Bonjour" : heure >= 12 && heure < 18 ? "Bon après-midi" : "Bonsoir";
-  const dateDuJour = formatJourCabinet(now);
-  const resume = today.length === 0
-    ? "aucun rendez-vous aujourd'hui"
-    : `${today.length} rendez-vous aujourd'hui`;
+  // Sans les rendez-vous, l'en-tête ne dit rien de la journée : une panne passerait pour une journée vide.
+  const resume = appts && `, ${today.length || "aucun"} rendez-vous aujourd'hui`;
+  const activity = [
+    { label: "RDV aujourd'hui", value: appts && today.length, loading: isLoading, testid: "stat-today" },
+    { label: "7 prochains jours", value: appts && weekCount, loading: isLoading, sub: "rendez-vous à venir", testid: "stat-week" },
+    { label: "Clientes", value: activeClients, loading: clientsLoading, testid: "stat-clients" },
+    { label: "Séances terminées", value: appts && completed30, loading: isLoading, sub: "30 derniers jours", testid: "stat-completed" },
+  ];
 
   return (
     <AppLayout>
@@ -108,7 +119,7 @@ export default function Dashboard() {
       <div className="flex flex-col sm:block">
         <PageHeader
           title={`${salutation} ${user?.name?.split(" ")[0] ?? ""}`.trim()}
-          subtitle={`${dateDuJour.charAt(0).toUpperCase()}${dateDuJour.slice(1)}, ${resume}`}
+          subtitle={<span className="inline-block first-letter:uppercase">{formatJourCabinet(now)}{resume}</span>}
         />
 
         <QuickActions slug={user?.slug} full={full} />
@@ -124,7 +135,7 @@ export default function Dashboard() {
             toClose={toClose}
             todo={todo}
             loading={isLoading || billing.isLoading}
-            error={error ?? billing.error}
+            error={error ?? (billing.data ? null : billing.error)}
             onRetry={() => { if (error) void refetch(); if (billing.error) void billing.refetch(); }}
           />
         </div>
@@ -134,15 +145,14 @@ export default function Dashboard() {
 
           <h2 className="mb-3 text-lg">Activité</h2>
           <StatBand className="mb-6">
-            <StatCell label="RDV aujourd'hui" value={appts ? today.length : "…"} testid="stat-today" />
-            <StatCell label="7 prochains jours" value={appts ? weekCount : "…"} sub="rendez-vous à venir" testid="stat-week" />
-            <StatCell label="Clientes" value={activeClients ?? "…"} testid="stat-clients" />
-            <StatCell label="Séances terminées" value={appts ? completed30 : "…"} sub="30 derniers jours" testid="stat-completed" />
+            {activity.map(({ loading, value, ...cell }) => loading
+              ? <StatCellSkeleton key={cell.testid} />
+              : <StatCell key={cell.testid} value={value ?? "—"} {...cell} />)}
           </StatBand>
 
-          <div className="mb-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <UpcomingCard className="lg:col-span-2" upcoming={upcoming} now={now} catById={catById} {...load} />
-            <div className="space-y-4">
+          <div className="mb-8 grid grid-cols-1 gap-4 lg:grid-cols-3">
+            <UpcomingCard className="lg:col-span-2" slug={user?.slug} upcoming={upcoming} now={now} catById={catById} {...load} />
+            <div className="grid content-start gap-4">
               <ShortcutsCard slug={user?.slug} full={full} />
               <NoteToSelfCard initial={(user as { dashboardNote?: string | null } | null)?.dashboardNote ?? ""} />
             </div>
@@ -199,7 +209,7 @@ function TodayCard({ today, nextUp, now, catById, full, loading, error, onRetry,
 }) {
   return (
     <section className={`card-naturo ${className}`} data-testid="card-today">
-      <div className="flex items-center justify-between mb-4">
+      <div className="mb-2 flex items-center justify-between">
         <h2 className="text-lg">Aujourd'hui</h2>
         <Link href="/app/agenda" className="inline-flex shrink-0 items-center gap-1 text-sm font-bold text-primary tactile:min-h-11" data-testid="link-agenda-today">
           Agenda <ArrowRight className="h-4 w-4" />
@@ -220,45 +230,76 @@ function TodayCard({ today, nextUp, now, catById, full, loading, error, onRetry,
           )}
         </div>
       ) : (
-        <ol className="space-y-2">
+        <ol className="divide-y divide-border">
           {today.map((a) => {
             const isNext = nextUp?.id === a.id;
-            const past = a.endAt <= now;
-            const cat = a.categoryId ? catById.get(a.categoryId) : undefined;
             return (
-              <li
-                key={a.id}
-                className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border p-3 ${isNext ? "border-primary bg-secondary/50" : "border-border"}`}
-                data-testid={`today-row-${a.id}`}
-              >
-                <ApptTime appt={a} muted={past} />
-                <div className="min-w-0 flex-1 basis-32">
-                  <ClientName appt={a} />
-                  <p className="text-sm text-muted-foreground">
-                    {cat?.name ?? "Rendez-vous"}, {durationLabel(Math.round((a.endAt - a.startAt) / 60000))}
-                    {a.status === "completed" && " · terminé"}
-                    {a.status === "pending" && " · à valider"}
-                  </p>
-                  {isNext && (
+              <li key={a.id} className="py-1" data-testid={`today-row-${a.id}`}>
+                <ApptRow
+                  appt={a}
+                  cat={catById.get(a.categoryId ?? 0)}
+                  muted={a.endAt <= now}
+                  className={isNext ? "-mx-3 rounded-md bg-secondary/60 px-3" : ""}
+                  badge={isNext && (
                     <p className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-primary" data-testid="badge-next">
                       <Clock className="h-3 w-3" aria-hidden="true" />{untilLabel(a.startAt, a.endAt, now)}
                     </p>
                   )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <ApptPlace appt={a} />
-                  {full && isNext && a.clientId && (
+                  action={full && isNext && a.clientId && (
                     <Button asChild size="sm" variant="outline" data-testid={`button-note-${a.id}`}>
                       <Link href={`/app/notes/${a.id}`}><NotebookPen />Note</Link>
                     </Button>
                   )}
-                </div>
+                />
               </li>
             );
           })}
         </ol>
       )}
     </section>
+  );
+}
+
+/** Un rendez-vous : heure, cliente, prestation, lieu. Même ligne pour aujourd'hui et les jours suivants. */
+function ApptRow({ appt, cat, muted, badge, action, className = "" }: {
+  appt: Appointment; cat?: AppointmentCategory; muted?: boolean; badge?: ReactNode; action?: ReactNode; className?: string;
+}) {
+  const place = appointmentPlace(appt.location || cat?.location, {}, "praticienne");
+  const PlaceIcon = place.kind === "visio" ? Video : MapPin;
+  const details = [
+    cat?.name ?? "Rendez-vous",
+    durationLabel(Math.round((appt.endAt - appt.startAt) / 60000)),
+    appt.status === "completed" && "terminé",
+    appt.status === "pending" && "à\u00a0valider",
+  ];
+  return (
+    <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 py-2 ${className}`}>
+      <ApptTime appt={appt} muted={muted} />
+      <div className="min-w-0 flex-1 basis-32">
+        <ClientName appt={appt} />
+        <p className="text-sm text-muted-foreground">{details.filter(Boolean).join("\u00a0· ")}</p>
+        {/* Au téléphone, seul un lieu inhabituel se dit ; le lien de visio, s'il existe, est déjà un bouton. */}
+        {place.kind !== "cabinet" && !appt.googleMeetLink && (
+          <p className="mt-0.5 flex items-start gap-1 text-sm text-muted-foreground md:hidden">
+            <PlaceIcon className="mt-1 h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">{place.label}</span>
+          </p>
+        )}
+        {badge}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {appt.googleMeetLink ? (
+          <Button asChild size="sm" variant="outline" data-testid={`button-join-${appt.id}`}>
+            <a href={appt.googleMeetLink} target="_blank" rel="noreferrer"><Video />Visio</a>
+          </Button>
+        ) : (
+          <span className="hidden max-w-48 items-center gap-1 text-xs text-muted-foreground md:inline-flex" title={place.label}>
+            <PlaceIcon className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{place.label}</span>
+          </span>
+        )}
+        {action}
+      </div>
+    </div>
   );
 }
 
@@ -278,30 +319,15 @@ function ApptTime({ appt, muted = false }: { appt: Appointment; muted?: boolean 
   );
 }
 
+const clientName = (a: Appointment) => `${a.clientFirstName ?? ""} ${a.clientLastName ?? ""}`.trim() || "Cliente";
+
 function ClientName({ appt }: { appt: Appointment }) {
-  const name = `${appt.clientFirstName ?? ""} ${appt.clientLastName ?? ""}`.trim() || "Cliente";
   return appt.clientId ? (
-    <Link href={`/app/clients/${appt.clientId}`} className="block font-bold hover:text-primary [overflow-wrap:anywhere]" data-testid={`link-client-${appt.id}`}>
-      {name}
+    <Link href={`/app/clients/${appt.clientId}`} className="block rounded-sm font-bold hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [overflow-wrap:anywhere] tactile:-my-2.5 tactile:py-2.5" data-testid={`link-client-${appt.id}`}>
+      {clientName(appt)}
     </Link>
   ) : (
-    <p className="font-bold [overflow-wrap:anywhere]">{name}</p>
-  );
-}
-
-function ApptPlace({ appt }: { appt: Appointment }) {
-  if (appt.googleMeetLink) {
-    return (
-      <Button asChild size="sm" variant="outline" className="shrink-0" data-testid={`button-join-${appt.id}`}>
-        <a href={appt.googleMeetLink} target="_blank" rel="noreferrer"><Video />Visio</a>
-      </Button>
-    );
-  }
-  if (!appt.location) return null;
-  return (
-    <span className="hidden md:inline-flex items-center gap-1 text-xs text-muted-foreground max-w-40 truncate shrink-0">
-      <MapPin className="h-3 w-3 shrink-0" />{appt.location}
-    </span>
+    <p className="font-bold [overflow-wrap:anywhere]">{clientName(appt)}</p>
   );
 }
 
@@ -311,6 +337,7 @@ function TodoCard({ toClose, todo, loading, error, onRetry, className = "" }: Lo
   toClose: Appointment[]; todo: ReturnType<typeof billingTodo>; className?: string;
 }) {
   const { toast } = useToast();
+  const [all, setAll] = useState(false);
   const closeMut = useMutation({
     mutationFn: async (id: number) => (await apiRequest("PATCH", `/api/appointments/${id}`, { status: "completed" })).json(),
     onSuccess: ({ autoInvoice }: { autoInvoice?: "created" | "failed" }) => {
@@ -323,13 +350,15 @@ function TodoCard({ toClose, todo, loading, error, onRetry, className = "" }: Lo
     onError: (e: Error) => toast({ title: "Impossible de mettre à jour ce rendez-vous", description: e.message, variant: "destructive" }),
   });
   const total = toClose.length + todo.lateCount + todo.draftCount;
-  const more = toClose.length - 4;
+  const shown = all ? toClose : toClose.slice(0, TO_CLOSE_MAX);
+  const more = toClose.length - shown.length;
 
   return (
     <section className={`card-naturo ${className}`} data-testid="card-todo">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-lg">À faire</h2>
-        {total > 0 && <span className="rounded-sm bg-secondary px-2 py-0.5 text-xs font-bold text-primary" data-testid="text-todo-count">{total}</span>}
+        {/* Compte faux tant qu'une des deux listes manque. */}
+        {total > 0 && !loading && !error && <span className="rounded-sm bg-secondary px-2 py-0.5 text-xs font-bold text-primary" data-testid="text-todo-count">{total}</span>}
       </div>
       {loading ? (
         <div className="space-y-2" aria-busy="true">{Array.from({ length: 2 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
@@ -340,57 +369,52 @@ function TodoCard({ toClose, todo, loading, error, onRetry, className = "" }: Lo
           <CheckCircle2 className="h-4 w-4 text-primary" aria-hidden="true" />Tout est à jour.
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="divide-y divide-border">
           {toClose.length > 0 && (
-            <div>
-              <p className="mb-2 text-sm font-semibold text-muted-foreground">Consultations à clôturer ({toClose.length})</p>
-              <ul className="space-y-1.5">
-                {toClose.slice(0, 4).map((a) => (
-                  <li key={a.id} className="flex items-center gap-2" data-testid={`todo-close-${a.id}`}>
-                    <div className="min-w-0 flex-1 text-sm">
-                      <ClientName appt={a} />
-                      <p className="text-xs text-muted-foreground">
-                        <Link href={withIntent("/app/agenda", { id: a.id })} className="underline-offset-4 hover:underline">{formatDateShort(a.startAt)} à {formatHeureCabinet(a.startAt)}</Link>
-                      </p>
-                    </div>
+            <div className="pb-2">
+              <p className="mb-1 text-sm font-semibold text-muted-foreground">Consultations à marquer terminées ({toClose.length})</p>
+              <ul className="divide-y divide-border">
+                {shown.map((a) => (
+                  <li key={a.id} className="flex items-center gap-2 py-2" data-testid={`todo-close-${a.id}`}>
+                    <Link
+                      href={withIntent("/app/agenda", { id: a.id })}
+                      className="group block min-w-0 flex-1 rounded-sm text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11"
+                      title="Ouvrir dans l'agenda"
+                      data-testid={`link-todo-${a.id}`}
+                    >
+                      <span className="block font-bold group-hover:text-primary [overflow-wrap:anywhere]">{clientName(a)}</span>
+                      <span className="block text-xs text-muted-foreground">{formatDateShort(a.startAt)} à {formatHeureCabinet(a.startAt)}</span>
+                    </Link>
                     <Button
                       size="sm"
                       variant="outline"
                       className="shrink-0"
                       disabled={closeMut.isPending}
                       onClick={() => closeMut.mutate(a.id)}
-                      aria-label={`Clôturer la consultation de ${`${a.clientFirstName ?? ""} ${a.clientLastName ?? ""}`.trim() || "cette cliente"}`}
+                      aria-label={`Marquer terminée la consultation de ${clientName(a)}`}
                       data-testid={`button-close-appt-${a.id}`}
                     >
-                      <Check />Clôturer
+                      <Check />Terminé
                     </Button>
                   </li>
                 ))}
               </ul>
               {more > 0 && (
-                <Link href="/app/agenda" className="mt-1.5 inline-flex items-center text-sm font-bold text-primary tactile:min-h-11">
-                  Voir {more > 1 ? `les ${more} autres` : "la dernière"} dans l'agenda
-                </Link>
+                <Button variant="ghost" size="sm" className="-ml-3 text-primary" onClick={() => setAll(true)} data-testid="button-show-all-to-close">
+                  Voir {more > 1 ? `les ${more} autres` : "la dernière"}
+                </Button>
               )}
             </div>
           )}
           {todo.lateCount > 0 && (
-            <Link href={withIntent("/app/invoices", { filter: "retard" })} className="flex items-center gap-2 rounded-md border border-destructive/30 p-2.5 text-sm tactile:min-h-11 hover:bg-destructive/5" data-testid="todo-overdue">
-              <AlertCircle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-              <span className="flex-1">
-                <strong>{todo.lateCount} facture{todo.lateCount > 1 ? "s" : ""} en retard</strong> : {formatPrice(todo.lateCents)} à encaisser
-              </span>
-              <ArrowRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            </Link>
+            <TodoLink filter="retard" icon={<AlertCircle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />} testid="todo-overdue">
+              <strong>{plural(todo.lateCount, "facture")} en retard</strong> : {formatPrice(todo.lateCents)} à encaisser
+            </TodoLink>
           )}
           {todo.draftCount > 0 && (
-            <Link href={withIntent("/app/invoices", { filter: "brouillons" })} className="flex items-center gap-2 rounded-md border border-border p-2.5 text-sm tactile:min-h-11 hover:bg-secondary/40" data-testid="todo-drafts">
-              <FileWarning className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-              <span className="flex-1">
-                <strong>{todo.draftCount} brouillon{todo.draftCount > 1 ? "s" : ""}</strong> de facture à émettre
-              </span>
-              <ArrowRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            </Link>
+            <TodoLink filter="brouillons" icon={<FileWarning className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />} testid="todo-drafts">
+              <strong>{plural(todo.draftCount, "brouillon")}</strong> de facture à émettre
+            </TodoLink>
           )}
         </div>
       )}
@@ -398,15 +422,27 @@ function TodoCard({ toClose, todo, loading, error, onRetry, className = "" }: Lo
   );
 }
 
+function TodoLink({ filter, icon, children, testid }: { filter: "retard" | "brouillons"; icon: ReactNode; children: ReactNode; testid: string }) {
+  return (
+    <Link href={withIntent("/app/invoices", { filter })} className="flex items-center gap-2 rounded-sm py-3 text-sm hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" data-testid={testid}>
+      {icon}
+      <span className="min-w-0 flex-1">{children}</span>
+      <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+    </Link>
+  );
+}
+
 // ── Prochains rendez-vous, groupés par jour ──────────────────────────────────
 
-function UpcomingCard({ upcoming, now, catById, loading, error, onRetry, className = "" }: Load & {
-  upcoming: Appointment[]; now: number; catById: Map<number, AppointmentCategory>; className?: string;
+function UpcomingCard({ slug, upcoming, now, catById, loading, error, onRetry, className = "" }: Load & {
+  slug?: string; upcoming: Appointment[]; now: number; catById: Map<number, AppointmentCategory>; className?: string;
 }) {
-  const groups = useMemo(() => groupByDay(upcoming.slice(0, 10)), [upcoming]);
+  const groups = useMemo(() => groupByDay(upcoming.slice(0, UPCOMING_MAX)), [upcoming]);
+  const more = upcoming.length - UPCOMING_MAX;
+  const copyBookingLink = useCopyBookingLink(slug);
   return (
-    <section className={`card-naturo ${className}`} data-testid="card-upcoming">
-      <div className="flex items-center justify-between mb-4">
+    <section className={`card-naturo flex flex-col ${className}`} data-testid="card-upcoming">
+      <div className="mb-2 flex items-center justify-between">
         <h2 className="text-lg">Prochains rendez-vous</h2>
         <Link href="/app/agenda" className="inline-flex shrink-0 items-center gap-1 text-sm font-bold text-primary tactile:min-h-11" data-testid="link-agenda">
           Agenda <ArrowRight className="h-4 w-4" />
@@ -415,44 +451,40 @@ function UpcomingCard({ upcoming, now, catById, loading, error, onRetry, classNa
       {loading ? (
         <div className="space-y-3" aria-busy="true">{Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-14 w-full" />)}</div>
       ) : error ? (
-        <LoadError what="vos prochains rendez-vous" error={error} onRetry={onRetry} card={false} />
+        <div className="my-auto"><LoadError what="vos prochains rendez-vous" error={error} onRetry={onRetry} card={false} /></div>
       ) : groups.length === 0 ? (
-        <EmptyState
-          icon={Calendar}
-          title="Aucun rendez-vous dans les 14 prochains jours"
-          description="Partagez votre lien de réservation pour remplir votre agenda."
-          card={false}
-        />
+        <div className="my-auto">
+          <EmptyState
+            icon={Calendar}
+            title="Aucun rendez-vous dans les 14 prochains jours"
+            description="Partagez votre lien de réservation pour remplir votre agenda."
+            card={false}
+            action={copyBookingLink && (
+              <Button variant="outline" onClick={copyBookingLink} data-testid="button-copy-booking-link-empty">
+                <Link2 />Copier mon lien de réservation
+              </Button>
+            )}
+          />
+        </div>
       ) : (
         <div className="space-y-4">
           {groups.map((g) => (
             <div key={g.day}>
-              <p className="mb-1.5 text-sm font-semibold text-muted-foreground first-letter:uppercase">
+              <p className="text-sm font-semibold text-muted-foreground first-letter:uppercase">
                 {dayHeading(g.day, now)}
               </p>
-              <ul className="divide-y divide-border rounded-md border border-border">
-                {g.items.map((a) => {
-                  const cat = a.categoryId ? catById.get(a.categoryId) : undefined;
-                  return (
-                    <li key={a.id} className="flex items-center gap-3 p-3" data-testid={`appt-row-${a.id}`}>
-                      <ApptTime appt={a} />
-                      <div className="min-w-0 flex-1">
-                        <ClientName appt={a} />
-                        <p className="text-sm text-muted-foreground">
-                          {cat?.name ?? "Rendez-vous"}, {durationLabel(Math.round((a.endAt - a.startAt) / 60000))}
-                          {a.status === "pending" && " · à valider"}
-                        </p>
-                      </div>
-                      <ApptPlace appt={a} />
-                    </li>
-                  );
-                })}
+              <ul className="divide-y divide-border">
+                {g.items.map((a) => (
+                  <li key={a.id} className="py-1" data-testid={`appt-row-${a.id}`}>
+                    <ApptRow appt={a} cat={catById.get(a.categoryId ?? 0)} />
+                  </li>
+                ))}
               </ul>
             </div>
           ))}
-          {upcoming.length > 10 && (
+          {more > 0 && (
             <Link href="/app/agenda" className="inline-flex items-center text-sm font-bold text-primary tactile:min-h-11">
-              Voir {upcoming.length > 11 ? `les ${upcoming.length - 10} autres` : "le dernier"} dans l'agenda
+              Voir {more > 1 ? `les ${more} autres` : "le dernier"} dans l'agenda
             </Link>
           )}
         </div>
@@ -470,8 +502,8 @@ function ShortcutsCard({ slug, full }: { slug?: string; full: boolean }) {
     ...(full ? [{ href: "/app/studio-contenu", label: "Studio contenu", icon: Megaphone, testid: "quick-studio" }] : []),
   ];
   return (
-    <section className="card-naturo" data-testid="card-shortcuts">
-      <h3 className="mb-3 text-lg">Raccourcis</h3>
+    <section className="card-naturo hidden lg:block" data-testid="card-shortcuts">
+      <h2 className="mb-3 text-lg">Raccourcis</h2>
       <ul className="space-y-1">
         {items.map((it) => (
           <li key={it.href}>
@@ -554,7 +586,7 @@ function FinancesSection() {
           disabled={downloading}
           variant="outline"
           size="sm"
-          className="sm:ml-auto"
+          className="w-full sm:ml-auto sm:w-auto"
           data-testid="button-export-csv"
         >
           <Download />
@@ -681,7 +713,7 @@ function NoteToSelfCard({ initial }: { initial: string }) {
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
           <StickyNote className="h-4 w-4 text-primary" />
-          <h3 className="text-lg">Note à moi-même</h3>
+          <h2 className="text-lg">Note à moi-même</h2>
         </div>
         <span className={`text-xs ${saved === "error" ? "text-destructive" : "text-muted-foreground"}`} aria-live="polite">
           {saved === "saving" ? "Enregistrement…" : saved === "saved" ? "Enregistré" : saved === "error" ? "Non enregistré" : ""}
