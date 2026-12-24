@@ -887,7 +887,7 @@ function ProgrammesPage() {
   useBackGuard(editing !== null, requestClose);
 
   const editorTitle = editing === "pick"
-    ? "Nouveau programme : choisir un modèle"
+    ? "Choisir un modèle"
     : editing?.program ? "Modifier le programme" : "Nouveau programme";
 
   return (
@@ -958,7 +958,7 @@ function ProgrammesPage() {
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" aria-hidden="true" />
                   <Input
                     type="search"
-                    placeholder="Rechercher un titre, une cliente, une section…"
+                    placeholder="Titre, cliente ou section"
                     value={query}
                     onChange={e => setQuery(e.target.value)}
                     className="pl-9"
@@ -1030,13 +1030,13 @@ function ProgrammesPage() {
                   const itemCount = sections.reduce((n, s) => n + s.items.length, 0);
                   const end = prog.startDate ? programEndDate(sections, prog.startDate) : null;
                   return (
-                    <div key={prog.id} className="card-naturo p-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between" data-testid={`card-programme-${prog.id}`}>
+                    <div key={prog.id} className="card-naturo p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between" data-testid={`card-programme-${prog.id}`}>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start gap-2">
                           <button
                             type="button"
                             onClick={() => setEditing({ program: prog, template: null })}
-                            className="line-clamp-2 min-w-0 font-bold text-base text-heading [overflow-wrap:anywhere] text-left hover:underline focus-visible:outline-none focus-visible:underline"
+                            className="line-clamp-2 min-w-0 tactile:-my-2.5 tactile:py-2.5 font-bold text-base text-heading [overflow-wrap:anywhere] text-left hover:underline focus-visible:outline-none focus-visible:underline"
                             title="Ouvrir le programme"
                             data-testid={`text-title-${prog.id}`}
                           >

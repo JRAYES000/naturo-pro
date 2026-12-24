@@ -84,7 +84,7 @@ export function ClientSummary({ client, appts, notesCount, anamneseReceived, onS
           {upcoming ? <>{shortDate(upcoming.startAt)}{!next && <span className="block text-xs font-normal text-muted-foreground">à confirmer</span>}</> : "Aucun"}
         </Figure>
         <Figure label="Dernier rendez-vous" testid="text-summary-last-appt">{last ? shortDate(last.startAt) : "Aucun"}</Figure>
-        <Figure label="Rendez-vous" testid="text-summary-appts-count">{count}</Figure>
+        <Figure label="Rendez-vous, hors annulés" testid="text-summary-appts-count">{count}</Figure>
         {notesCount !== null && <Figure label="Notes" testid="text-summary-notes-count">{notesCount}</Figure>}
         <Figure label="Cliente depuis" testid="text-summary-since">{clientSince(client, appts)}</Figure>
       </dl>

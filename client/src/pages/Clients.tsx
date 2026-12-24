@@ -39,14 +39,14 @@ type ApptRow = { clientId: number } & ApptInfo;
 
 const FILTERS: Array<{ value: ClientFilter; label: string; hint: string }> = [
   { value: "all", label: "Toutes", hint: "Toutes les fiches actives (hors archivées)" },
-  { value: "upcoming", label: "RDV à venir", hint: "Un rendez-vous est déjà planifié" },
-  { value: "active", label: "Vues récemment", hint: "Dernier RDV il y a moins de 90 jours, rien de planifié" },
-  { value: "dormant", label: "À relancer", hint: "Pas de RDV depuis plus de 90 jours, rien de planifié" },
+  { value: "upcoming", label: "Rendez-vous à venir", hint: "Un rendez-vous est déjà planifié" },
+  { value: "active", label: "Vues récemment", hint: "Dernier rendez-vous il y a moins de 90 jours, rien de planifié" },
+  { value: "dormant", label: "À relancer", hint: "Pas de rendez-vous depuis plus de 90 jours, rien de planifié" },
   { value: "never", label: "Jamais vues", hint: "Aucun rendez-vous enregistré" },
 ];
 
 const STATUS_STYLE: Record<ClientStatus, { label: string; dot: string }> = {
-  upcoming: { label: "RDV à venir", dot: "bg-accent" },
+  upcoming: { label: "Rendez-vous à venir", dot: "bg-accent" },
   active: { label: "Vue récemment", dot: "bg-primary" },
   dormant: { label: "À relancer", dot: "bg-amber-500" },
   never: { label: "Jamais vue", dot: "bg-muted-foreground/40" },
@@ -205,8 +205,8 @@ export default function Clients() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="name">Tri : nom (A → Z)</SelectItem>
-                  <SelectItem value="nextAppt">Tri : prochain RDV</SelectItem>
-                  <SelectItem value="lastAppt">Tri : dernier RDV</SelectItem>
+                  <SelectItem value="nextAppt">Tri : prochain rendez-vous</SelectItem>
+                  <SelectItem value="lastAppt">Tri : dernier rendez-vous</SelectItem>
                   <SelectItem value="recent">Tri : fiche la plus récente</SelectItem>
                 </SelectContent>
               </Select>
@@ -324,7 +324,7 @@ export default function Clients() {
                     <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-secondary font-bold text-primary" aria-hidden="true">{initials(c)}</div>
                     <div className="min-w-0 flex-1">
                       {/* Le lien couvre toute la carte (after:inset-0) sans englober les boutons d'action. */}
-                      <Link href={`/app/clients/${c.id}`} className="block truncate font-bold hover:text-primary after:absolute after:inset-0 after:content-['']">
+                      <Link href={`/app/clients/${c.id}`} className="line-clamp-2 font-bold [overflow-wrap:anywhere] hover:text-primary sm:line-clamp-1 after:absolute after:inset-0 after:content-['']">
                         {c.firstName} {c.lastName}
                       </Link>
                       {c.companyName && (
@@ -334,7 +334,7 @@ export default function Clients() {
                         {archivedAt ? (
                           <><Archive className="h-3 w-3 shrink-0" aria-hidden="true" /> Archivée le {new Date(archivedAt).toLocaleDateString("fr-FR")}</>
                         ) : a?.nextApptAt ? (
-                          <><span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_STYLE.upcoming.dot}`} /> <span className="truncate">Rendez-vous {relativeDay(a.nextApptAt)}</span></>
+                          <><span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_STYLE.upcoming.dot}`} /> <span>Rendez-vous {relativeDay(a.nextApptAt)}</span></>
                         ) : (
                           <><span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_STYLE[status].dot}`} /> {STATUS_STYLE[status].label}</>
                         )}
