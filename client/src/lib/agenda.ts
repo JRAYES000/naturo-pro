@@ -25,30 +25,31 @@ type RdvAffiche = {
   clientFirstName?: string | null;
   clientLastName?: string | null;
   clientConfirmedAt?: number | null;
-  clientCancelledAt?: number | null;
 };
 type PrestationAffichee = { id: number; name: string; color?: string | null };
 
-/** Fond, encre et état d'un rendez-vous, identiques dans toutes les vues du calendrier. */
-export function apparenceRdv(rdv: RdvAffiche, prestations: PrestationAffichee[]) {
+/** Fond, encre et bord d'un rendez-vous, identiques dans toutes les vues du calendrier. */
+export function apparenceRdv(rdv: RdvAffiche, prestations: PrestationAffichee[]): { fond: string; encre: string; bord?: string } {
   if (rdv.source === "google") {
     const fond = rdv.status === "blocked" ? "#d1d5db" : "#6b7280";
-    return { fond, encre: encreSur(fond), annule: false };
+    return { fond, encre: encreSur(fond) };
   }
-  // Même rouge clair que la pastille « Annulé » : visible sans crier plus fort que l'actif.
-  if (rdv.clientCancelledAt) return { fond: "#fee2e2", encre: "#991b1b", annule: true };
+  // Le créneau est retenu, rien n'est confirmé : un contour, pas un aplat.
+  if (rdv.status === "pending") return { fond: "#f3faf6", encre: COULEUR_PAR_DEFAUT, bord: `1px dashed ${COULEUR_PAR_DEFAUT}` };
   const choisie = prestations.find((p) => p.id === rdv.categoryId)?.color?.trim() || "";
   const fond = /^#[0-9a-f]{6}$/i.test(choisie) ? choisie : COULEUR_PAR_DEFAUT;
-  return { fond, encre: encreSur(fond), annule: false };
+  return { fond, encre: encreSur(fond) };
 }
 
 /** « Confirmé · Nadia Benali · Bilan iridologie », sans séparateur orphelin. */
 export function titreRdv(rdv: RdvAffiche, prestations: PrestationAffichee[]): string {
-  const etat = rdv.clientCancelledAt ? "Annulé" : rdv.clientConfirmedAt ? "Confirmé" : "";
-  const nom = [rdv.clientFirstName, rdv.clientLastName].map((x) => x?.trim()).filter(Boolean).join(" ");
+  const etat = rdv.status === "pending" ? "À valider" : rdv.clientConfirmedAt ? "Confirmé" : "";
   const prestation = prestations.find((p) => p.id === rdv.categoryId)?.name ?? "";
-  return [etat, nom || "Sans nom", prestation].filter(Boolean).join(" · ");
+  return [etat, nomRdv(rdv), prestation].filter(Boolean).join(" · ");
 }
+
+export const nomRdv = (rdv: Pick<RdvAffiche, "clientFirstName" | "clientLastName">): string =>
+  [rdv.clientFirstName, rdv.clientLastName].map((x) => x?.trim()).filter(Boolean).join(" ") || "Sans nom";
 
 const enFrancais = (motif: string) => (d: Date) => format(d, motif, { locale: fr });
 

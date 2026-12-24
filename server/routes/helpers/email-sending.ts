@@ -15,6 +15,7 @@ import { renderConfirmationEmail } from "../../email-templates/confirmation";
 import { renderUserTemplate } from "../../email-templates/render-user";
 import type { TemplateVars } from "../../email-templates/render";
 import { zonedTimeKey } from "../../timezone";
+import { appointmentPlace, clientPlaceLabel } from "@shared/appointment-place";
 
 export function getEmailConfigForUser(u: any): EmailConfig | null {
   if (!u?.resendApiKey || !u?.emailFromAddress) return null;
@@ -64,7 +65,7 @@ export async function sendBookingConfirmationEmail(
   const clientFirstName = appt.clientFirstName || "Client";
   const rdvDateText = formatRdvDate(appt.startAt);
   const durationMin: number = cat?.durationMinutes ?? 60;
-  const location: string | null = appt.location || cat?.location || null;
+  const location = clientPlaceLabel(appt.location || cat?.location, appt.googleMeetLink, user);
 
   // PHASE 3.5 — génère/récupère le cancelToken pour l'URL publique de gestion (annul/report)
   let cancelUrl: string | null = null;
@@ -178,6 +179,10 @@ export function renderNewBookingNotification(opts: {
   clientEmail?: string | null;
   clientPhone?: string | null;
   depositCents?: number | null;
+  /** Lieu lu par la praticienne (« En visio », « Au cabinet, … »). */
+  place?: string | null;
+  /** Visio sans lien : c'est à elle de l'envoyer. */
+  visioLinkMissing?: boolean;
   appUrl?: string;
   /** Demande à valider (validation manuelle des réservations). */
   pending?: boolean;
@@ -190,6 +195,8 @@ export function renderNewBookingNotification(opts: {
     : `Nouvelle réservation — ${nom}, ${opts.rdvDateText}`;
   const lignes: string[] = [];
   if (opts.categoryName) lignes.push(`Prestation : ${opts.categoryName}`);
+  if (opts.place) lignes.push(`Lieu : ${opts.place}`);
+  if (opts.visioLinkMissing) lignes.push("Pensez à envoyer le lien de connexion à votre cliente.");
   if (opts.clientEmail) lignes.push(`Email : ${opts.clientEmail}`);
   if (opts.clientPhone) lignes.push(`Téléphone : ${opts.clientPhone}`);
   if (opts.depositCents && opts.depositCents > 0) {
@@ -200,10 +207,10 @@ export function renderNewBookingNotification(opts: {
     `<p><strong>${escapeHtmlLocal(nom)}</strong> ${verbe} un rendez-vous le ` +
     `<strong>${escapeHtmlLocal(opts.rdvDateText)}</strong>.</p>` +
     (lignes.length ? `<p>${lignes.map(escapeHtmlLocal).join("<br>")}</p>` : "") +
-    (opts.pending ? `<p>Acceptez ou refusez la demande depuis votre tableau de bord : sans réponse sous 48 h, elle expire.</p>` : "") +
-    `<p><a href="${appUrl}/#/app${opts.pending ? "" : "/agenda"}">${opts.pending ? "Valider la demande" : "Voir mon agenda"}</a></p>`;
+    (opts.pending ? `<p>Acceptez ou refusez la demande depuis votre agenda : sans réponse sous 48 h, elle expire.</p>` : "") +
+    `<p><a href="${appUrl}/#/app/agenda">${opts.pending ? "Valider la demande" : "Voir mon agenda"}</a></p>`;
   const text = `${nom} ${verbe} un rendez-vous le ${opts.rdvDateText}.\n` +
-    (lignes.length ? lignes.join("\n") + "\n" : "") + `${appUrl}/#/app${opts.pending ? "" : "/agenda"}`;
+    (lignes.length ? lignes.join("\n") + "\n" : "") + `${appUrl}/#/app/agenda`;
   return { subject, html, text };
 }
 
@@ -220,7 +227,10 @@ export async function sendNewBookingNotificationEmail(
     console.warn("[booking-notif] aucune config email — praticienne non notifiée pour appt", appt.id);
     return;
   }
+  const place = appointmentPlace(appt.location || cat?.location, user, "praticienne");
   const { subject, html, text } = renderNewBookingNotification({
+    place: place.label,
+    visioLinkMissing: place.kind === "visio" && !appt.googleMeetLink && appt.status !== "pending",
     clientName: `${appt.clientFirstName || ""} ${appt.clientLastName || ""}`.trim(),
     rdvDateText: formatRdvDate(appt.startAt),
     categoryName: cat?.name || null,

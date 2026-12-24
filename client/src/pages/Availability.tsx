@@ -405,7 +405,7 @@ function BookingRulesSection() {
         <span className="text-sm">
           <span className="font-semibold text-foreground">Valider chaque demande avant confirmation</span>
           <span className="block text-muted-foreground">
-            La réservation arrive « en attente » : vous l'acceptez ou la refusez depuis le tableau de bord. Sans réponse
+            La réservation arrive « en attente » : vous l'acceptez ou la refusez depuis l'agenda ou le tableau de bord. Sans réponse
             sous 48 h, elle expire et la cliente est prévenue. L'acompte en ligne ne s'applique pas aux demandes à valider.
           </span>
         </span>

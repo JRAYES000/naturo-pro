@@ -40,7 +40,7 @@ import type {
 import type { AiDiscussion } from "@shared/schema";
 import { eq, ne, and, gte, lte, desc, like, or, sql, isNull, isNotNull, inArray, getTableColumns } from "drizzle-orm";
 import { db, DB_DRIVER } from "./db";
-import { isDuplicateKeyError } from "./errors";
+import { errorSummary, isDuplicateKeyError } from "./errors";
 import type { SeoProfile } from "./seo-pages";
 import { rankThemes } from "./social-content";
 import { NATUROBOT_FEEDBACK_EVENT } from "./naturobot";
@@ -48,6 +48,8 @@ import { DISCUSSION_DEFAULT_TITLE } from "@shared/naturobot";
 // Fonction pure (formatage du numéro) — pas de cycle : invoices.ts n'importe pas storage.
 import { buildInvoiceNumber, invoiceNumberPrefix, getYearFromMs } from "./invoices";
 import { isProvisionalNumber } from "./einvoicing/document";
+import { creditedByInvoice } from "@shared/invoice-amounts";
+import { noteHasContent } from "./routes/helpers/notes";
 
 /**
  * Facture sans l'identité figée de la praticienne : son logo en base64 pèse jusqu'à 270 Ko par
@@ -155,6 +157,11 @@ export async function backfillLegacyDiscussions(): Promise<void> {
   }
 }
 
+/** Rattrapage des notes sans fiche (cf. linkOrphanNotes). Idempotent, best-effort. */
+async function linkOrphanNotes(): Promise<void> {
+  await storage.linkOrphanNotes().catch((e) => console.warn("[db][backfill] notes sans fiche :", errorSummary(e)));
+}
+
 /**
  * Promesse résolue lorsque les migrations MySQL sont appliquées.
  * En SQLite (dev), no-op résolu immédiatement. index.ts l'attend avant de seeder.
@@ -164,7 +171,7 @@ export async function backfillLegacyDiscussions(): Promise<void> {
 export const migrationsReady: Promise<void> =
   (DB_DRIVER === "mysql" ? runMysqlMigrations() : Promise.resolve()).then(() =>
     backfillLegacyDiscussions(),
-  );
+  ).then(linkOrphanNotes);
 
 // ── Dual-driver write helpers ─────────────────────────────────────────────────
 
@@ -396,9 +403,12 @@ export interface IStorage {
   getAppointment(id: number): Promise<Appointment | undefined>;
   // Consommateur unique : server/routes/helpers/google-sync.ts (import Google Calendar).
   // N'utilise que id/source/location/notesBefore/status sur le RDV existant.
-  getAppointmentByGoogleEventId(userId: number, googleEventId: string): Promise<Pick<Appointment, "id" | "userId" | "source" | "location" | "notesBefore" | "status"> | undefined>;
+  getAppointmentByGoogleEventId(userId: number, googleEventId: string): Promise<Pick<Appointment, "id" | "userId" | "clientId" | "clientFirstName" | "source" | "location" | "notesBefore" | "status" | "startAt" | "endAt"> | undefined>;
   // Consommateur unique : google-sync.ts (réconciliation suppression). N'utilise que id/googleEventId/source.
-  listAppointmentsWithGoogleEventId(userId: number, from: number, to: number): Promise<Pick<Appointment, "id" | "googleEventId" | "source">[]>;
+  listAppointmentsWithGoogleEventId(userId: number, from: number, to: number): Promise<Pick<Appointment, "id" | "googleEventId" | "source" | "status" | "endAt">[]>;
+  listAppointmentsToSyncToGoogle(userId: number, now: number): Promise<Appointment[]>;
+  appointmentHasRecords(id: number): Promise<boolean>;
+  deleteFutureGoogleBlocks(userId: number, now: number): Promise<number>;
   getAppointmentByConfirmToken(token: string): Promise<Appointment | undefined>;
   getAppointmentByCancelToken(token: string): Promise<Appointment | undefined>;
   getAppointmentByStripeSessionId(sessionId: string): Promise<Appointment | undefined>;
@@ -409,8 +419,9 @@ export interface IStorage {
   // exhaustif de sendRemindersForUser + buildReminderContext → 16 champs sur 27.
   listAppointmentsForReminder(userId: number, fromMs: number, toMs: number): Promise<AppointmentReminderRow[]>;
   createAppointment(data: InsertAppointment): Promise<Appointment>;
+  createAppointments(series: InsertAppointment[]): Promise<Appointment[]>;
   updateAppointment(id: number, patch: Partial<Appointment>): Promise<Appointment | undefined>;
-  deleteAppointment(id: number): Promise<void>;
+  deleteAppointment(id: number): Promise<"deleted" | "cancelled">;
   listClientAppointments(clientId: number): Promise<Appointment[]>;
 
   // Notes
@@ -1120,18 +1131,21 @@ export class DatabaseStorage implements IStorage {
     return first(db.select().from(appointments).where(eq(appointments.id, id)));
   }
 
-  // Chantier C : consommateur unique google-sync.ts (import Google Calendar) —
-  // n'utilise que id/source/location/notesBefore/status sur le RDV existant.
-  async getAppointmentByGoogleEventId(userId: number, googleEventId: string): Promise<Pick<Appointment, "id" | "userId" | "source" | "location" | "notesBefore" | "status"> | undefined> {
+  // Chantier C : consommateur unique google-sync.ts (import Google Calendar), qui compare avant d'écrire.
+  async getAppointmentByGoogleEventId(userId: number, googleEventId: string): Promise<Pick<Appointment, "id" | "userId" | "clientId" | "clientFirstName" | "source" | "location" | "notesBefore" | "status" | "startAt" | "endAt"> | undefined> {
     return first(
       db
         .select({
           id: appointments.id,
           userId: appointments.userId,
+          clientId: appointments.clientId,
+          clientFirstName: appointments.clientFirstName,
           source: appointments.source,
           location: appointments.location,
           notesBefore: appointments.notesBefore,
           status: appointments.status,
+          startAt: appointments.startAt,
+          endAt: appointments.endAt,
         })
         .from(appointments)
         .where(and(eq(appointments.userId, userId), eq(appointments.googleEventId, googleEventId))),
@@ -1196,14 +1210,15 @@ export class DatabaseStorage implements IStorage {
     );
   }
 
-  // Chantier C : consommateur unique google-sync.ts (réconciliation suppression) —
-  // n'utilise que id/googleEventId/source. 3 colonnes sur 27.
-  async listAppointmentsWithGoogleEventId(userId: number, from: number, to: number): Promise<Pick<Appointment, "id" | "googleEventId" | "source">[]> {
+  // Chantier C : consommateur unique google-sync.ts (événements disparus, changement de compte).
+  async listAppointmentsWithGoogleEventId(userId: number, from: number, to: number): Promise<Pick<Appointment, "id" | "googleEventId" | "source" | "status" | "endAt">[]> {
     const rows = await db
       .select({
         id: appointments.id,
         googleEventId: appointments.googleEventId,
         source: appointments.source,
+        status: appointments.status,
+        endAt: appointments.endAt,
       })
       .from(appointments)
       .where(
@@ -1216,16 +1231,67 @@ export class DatabaseStorage implements IStorage {
     return rows.filter((a: { id: number; googleEventId: string | null; source: string | null }) => !!a.googleEventId);
   }
 
+  /** Rendez-vous à venir que Google n'a pas (confirmés) ou qu'il a encore (annulés). */
+  async listAppointmentsToSyncToGoogle(userId: number, now: number): Promise<Appointment[]> {
+    const rows: Appointment[] = await db.select().from(appointments)
+      .where(and(eq(appointments.userId, userId), gte(appointments.startAt, now)))
+      .orderBy(appointments.startAt);
+    return rows.filter((a) => a.source !== "google"
+      && (a.status === "cancelled" ? !!a.googleEventId : a.status === "confirmed" && !a.googleEventId));
+  }
+
   async createAppointment(data: InsertAppointment): Promise<Appointment> {
     return dbInsertReturning<Appointment>(appointments, { ...data, createdAt: Date.now() });
+  }
+
+  /** Crée plusieurs rendez-vous d'un même compte d'un seul INSERT : une série existe en entier ou pas du tout. */
+  async createAppointments(series: InsertAppointment[]): Promise<Appointment[]> {
+    const createdAt = Date.now();
+    const values = series.map((a) => ({ ...a, createdAt }));
+    if (DB_DRIVER !== "mysql") return db.insert(appointments).values(values).returning();
+    const result: any = await db.insert(appointments).values(values);
+    const firstId: number = result[0]?.insertId ?? result?.insertId;
+    return db.select().from(appointments)
+      .where(and(eq(appointments.userId, series[0].userId), eq(appointments.createdAt, createdAt), gte(appointments.id, firstId)))
+      .orderBy(appointments.id);
   }
 
   async updateAppointment(id: number, patch: Partial<Appointment>): Promise<Appointment | undefined> {
     return dbUpdateReturning<Appointment>(appointments, id, patch);
   }
 
-  async deleteAppointment(id: number): Promise<void> {
+  /** Le rendez-vous porte-t-il une note, une facture ou un règlement ? */
+  async appointmentHasRecords(id: number): Promise<boolean> {
+    const invoice = await first(db.select({ id: invoices.id }).from(invoices).where(eq(invoices.appointmentId, id)));
+    return !!invoice || !!(await this.getNoteByAppointment(id)) || !!(await this.getAppointment(id))?.paymentAmountCents;
+  }
+
+  /**
+   * Efface un rendez-vous, sauf s'il porte une note de consultation : la note ne s'ouvre que par lui.
+   * Il est alors annulé, et la note reste lisible. Rend ce qui a été fait.
+   */
+  async deleteAppointment(id: number): Promise<"deleted" | "cancelled"> {
+    if (noteHasContent(await this.getNoteByAppointment(id))) {
+      await this.updateAppointment(id, { status: "cancelled" });
+      return "cancelled";
+    }
+    await db.delete(consultationNotes).where(eq(consultationNotes.appointmentId, id));
     await db.delete(appointments).where(eq(appointments.id, id));
+    return "deleted";
+  }
+
+  /** À la déconnexion de Google : les blocages importés à venir ferment des créneaux que plus rien ne rouvrira. */
+  async deleteFutureGoogleBlocks(userId: number, now: number): Promise<number> {
+    const rows: { id: number }[] = await db.select({ id: appointments.id }).from(appointments).where(and(
+      eq(appointments.userId, userId), eq(appointments.source, "google"), eq(appointments.status, "blocked"), gte(appointments.endAt, now),
+    ));
+    let n = 0;
+    for (const { id } of rows) {
+      if (await this.appointmentHasRecords(id)) continue;
+      await this.deleteAppointment(id);
+      n++;
+    }
+    return n;
   }
 
   /**
@@ -1249,13 +1315,30 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ── Notes ──────────────────────────────────────────────────────────────────
+  /** La plus récente : deux enregistrements simultanés ont pu laisser deux notes au même rendez-vous. */
   async getNoteByAppointment(appointmentId: number): Promise<ConsultationNote | undefined> {
     return first(
       db
         .select()
         .from(consultationNotes)
-        .where(eq(consultationNotes.appointmentId, appointmentId)),
+        .where(eq(consultationNotes.appointmentId, appointmentId))
+        .orderBy(desc(consultationNotes.updatedAt), desc(consultationNotes.id)),
     );
+  }
+
+  /** La note suit la fiche de son rendez-vous. */
+  async setNoteClient(appointmentId: number, clientId: number | null): Promise<void> {
+    await db.update(consultationNotes).set({ clientId }).where(eq(consultationNotes.appointmentId, appointmentId));
+  }
+
+  /** Notes écrites avant que leur rendez-vous soit rattaché à une fiche : absentes de la fiche et de sa suppression. */
+  async linkOrphanNotes(): Promise<void> {
+    await db.update(consultationNotes)
+      .set({ clientId: sql`(select ${appointments.clientId} from ${appointments} where ${appointments.id} = ${consultationNotes.appointmentId})` })
+      .where(and(
+        isNull(consultationNotes.clientId),
+        inArray(consultationNotes.appointmentId, db.select({ id: appointments.id }).from(appointments).where(sql`${appointments.clientId} is not null`)),
+      ));
   }
 
   async getNote(id: number): Promise<ConsultationNote | undefined> {
@@ -1341,12 +1424,20 @@ export class DatabaseStorage implements IStorage {
     return this.getInvoiceItems(invoiceId);
   }
 
-  /** Facture de la séance. Un devis lié au rendez-vous ou une facture annulée n'en tiennent pas lieu. */
+  /**
+   * Facture de la séance. Un devis lié au rendez-vous n'en tient pas lieu ; annulée, ou entièrement
+   * corrigée par des avoirs émis, elle n'empêche plus de refacturer.
+   */
   async getInvoiceByAppointment(userId: number, appointmentId: number): Promise<Invoice | undefined> {
-    return first(db.select().from(invoices).where(and(
+    const list: Invoice[] = await db.select().from(invoices).where(and(
       eq(invoices.userId, userId), eq(invoices.appointmentId, appointmentId),
-      ne(invoices.docType, "devis"), ne(invoices.status, "cancelled"),
-    )));
+      eq(invoices.docType, "invoice"), ne(invoices.status, "cancelled"),
+    )).orderBy(desc(invoices.id));
+    for (const inv of list) {
+      const credited = creditedByInvoice(await this.listCreditNotes(inv.id)).get(inv.id) || 0;
+      if (!credited || credited < (inv.totalCents || 0)) return inv;
+    }
+    return undefined;
   }
 
   /** Avoirs, brouillons compris, qui corrigent cette facture. */
@@ -1372,27 +1463,36 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
-   * RDV terminés (status='completed' ou endAt passé) depuis ≥ beforeMs, sans demande d'avis déjà envoyée.
+   * Séances finies avant `beforeMs`, à qui demander un avis : une seule demande par cliente, une fois pour toutes.
+   *
+   * Borné aux jours précédents : activer l'option écrivait d'un coup à tout l'historique, plusieurs fois
+   * à la même cliente. Une panne d'envoi de quelques jours reste rattrapée.
    * Un RDV Google importé plus de 2 jours après sa fin est écarté : relier son agenda (90 jours
-   * d'historique) ou rattraper une panne de synchro enverrait sinon une demande d'avis à chaque invité passé.
+   * d'historique) ou rattraper une panne de synchro enverrait sinon une demande à chaque invité passé.
    */
   async listAppointmentsForReviewRequest(userId: number, beforeMs: number): Promise<Appointment[]> {
-    const rows = await db
-      .select()
+    const emails = new Map((await this.listClients(userId)).map((c) => [c.id, c.email]));
+    const personne = (a: Pick<Appointment, "clientId" | "clientEmail">) =>
+      ((a.clientId && emails.get(a.clientId)) || a.clientEmail || "").trim().toLowerCase() || `fiche-${a.clientId}`;
+
+    const deja: Pick<Appointment, "clientId" | "clientEmail">[] = await db
+      .select({ clientId: appointments.clientId, clientEmail: appointments.clientEmail })
       .from(appointments)
-      .where(
-        and(
-          eq(appointments.userId, userId),
-          lte(appointments.endAt, beforeMs),
-        ),
-      );
-    return rows.filter((a: any) =>
-      (a.status === "completed" || (a.status !== "cancelled" && a.status !== "blocked")) &&
-      !a.reviewEmailSentAt &&
-      !(a.source === "google" && a.createdAt - a.endAt > 2 * 86400000) &&
-      a.source !== "import" && // consultations reprises d'anciennes notes : jamais de demande d'avis
-      (a.clientEmail || a.clientId),
-    ) as Appointment[];
+      .where(and(eq(appointments.userId, userId), sql`${appointments.reviewEmailSentAt} is not null`));
+    const sollicitees = new Set(deja.map(personne));
+
+    const rows: Appointment[] = await db.select().from(appointments).where(and(
+      eq(appointments.userId, userId),
+      lte(appointments.endAt, beforeMs),
+      gte(appointments.endAt, beforeMs - 5 * 86400000),
+    )).orderBy(desc(appointments.endAt));
+    return rows.filter((a) => {
+      if (!["confirmed", "completed"].includes(a.status ?? "confirmed") || a.source === "import") return false;
+      if (a.source === "google" && a.createdAt - a.endAt > 2 * 86400000) return false;
+      if ((!a.clientEmail && !a.clientId) || sollicitees.has(personne(a))) return false;
+      sollicitees.add(personne(a));
+      return true;
+    });
   }
 
   /** Une session Stripe a-t-elle déjà donné lieu à un rendez-vous ? (marqueur durable) */

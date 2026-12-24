@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url || __filename);
 // Le paquet entier charge toutes les API de Google : 100 Mo et plusieurs secondes au démarrage.
 let google: any = null;
 try { google = require("googleapis/build/src/apis/calendar"); } catch {}
-import { APP_TZ } from "./timezone";
+import { APP_TZ, zonedTimeToUtc } from "./timezone";
 
 /**
  * Secret HMAC de signature du `state` OAuth. Le state porte le userId à travers le
@@ -183,6 +183,7 @@ export type CalendarEventInput = {
   timeZone?: string; // défaut : APP_TZ
 };
 
+/** Ce que l'application tient à jour ; invitée et rappels sont traités à part (cf. updateEventInCalendar). */
 function buildEventBody(ev: CalendarEventInput, addMeet = false) {
   const tz = ev.timeZone || APP_TZ;
   // Make sure every Naturo-created event carries the marker (idempotent)
@@ -191,18 +192,17 @@ function buildEventBody(ev: CalendarEventInput, addMeet = false) {
   const body: any = {
     summary: ev.summary,
     description,
-    location: ev.location || undefined,
+    location: ev.location || null,
     start: { dateTime: new Date(ev.startAt).toISOString(), timeZone: tz },
     end: { dateTime: new Date(ev.endAt).toISOString(), timeZone: tz },
-    attendees: ev.attendeeEmail ? [{ email: ev.attendeeEmail }] : undefined,
-    reminders: { useDefault: true },
   };
   // Visio : demande à Google de générer automatiquement un lien Google Meet.
-  // requestId stable (dérivé du créneau) → idempotent si l'appel est rejoué.
+  // Google ignore une demande dont l'identifiant a déjà servi : deux visios sur le même créneau
+  // se partageaient le lien, ou la seconde n'en recevait pas.
   if (addMeet) {
     body.conferenceData = {
       createRequest: {
-        requestId: `naturo-meet-${ev.startAt}-${ev.endAt}`,
+        requestId: `naturo-${crypto.randomBytes(12).toString("hex")}`,
         conferenceSolutionKey: { type: "hangoutsMeet" },
       },
     };
@@ -343,6 +343,24 @@ export type GoogleEventLite = {
   updatedAtMs: number;
 };
 
+/**
+ * Un événement qui ne prend pas de temps à la praticienne : « Disponible » dans Google, anniversaire,
+ * lieu de travail, invitation refusée. Importé, il fermait sa journée à la réservation en ligne.
+ */
+export function laisseLibre(e: any): boolean {
+  return e.transparency === "transparent"
+    || e.eventType === "birthday" || e.eventType === "workingLocation"
+    || !!e.attendees?.some((a: any) => a.self && a.responseStatus === "declined");
+}
+
+/** Borne d'un événement. Une journée entière n'a pas d'heure : elle va de minuit à minuit au cabinet. */
+export function instantGoogle(borne: { date?: string | null; dateTime?: string | null } | null | undefined): number | null {
+  if (borne?.dateTime) return new Date(borne.dateTime).getTime();
+  if (!borne?.date) return null;
+  const [y, m, d] = borne.date.split("-").map(Number);
+  return zonedTimeToUtc(y, m, d, 0, 0);
+}
+
 export async function listEventsFromCalendar(
   tokens: GoogleTokens,
   rangeStartMs: number,
@@ -369,24 +387,23 @@ export async function listEventsFromCalendar(
         pageToken,
       });
       for (const e of res.data?.items || []) {
-        if (!e.id) continue;
-        const isAllDay = !!(e.start?.date && !e.start?.dateTime);
-        const startStr = e.start?.dateTime || e.start?.date;
-        const endStr = e.end?.dateTime || e.end?.date;
-        if (!startStr || !endStr) continue;
+        if (!e.id || laisseLibre(e)) continue;
+        const startAt = instantGoogle(e.start);
+        const endAt = instantGoogle(e.end);
+        if (startAt === null || endAt === null) continue;
         out.push({
           id: e.id,
           summary: e.summary || "(sans titre)",
           description: sanitizeDescription(e.description),
           location: e.location || null,
-          startAt: new Date(startStr).getTime(),
-          endAt: new Date(endStr).getTime(),
+          startAt,
+          endAt,
           attendees: (e.attendees || []).map((a: any) => ({
             email: a.email || null,
             displayName: a.displayName || null,
           })),
           status: e.status || null,
-          isAllDay,
+          isAllDay: !e.start?.dateTime,
           isCreatedByNaturo: !!(e.description && e.description.includes(NATURO_DESC_MARKER)),
           updatedAtMs: e.updated ? new Date(e.updated).getTime() : Date.now(),
         });
@@ -418,17 +435,30 @@ export async function pushEventToCalendar(
     const res = await calendar.events.insert({
       calendarId: "primary",
       conferenceDataVersion: addMeet ? 1 : 0,
-      requestBody: buildEventBody(ev, addMeet),
+      sendUpdates: "none", // la cliente reçoit déjà la confirmation du cabinet
+      requestBody: {
+        ...buildEventBody(ev, addMeet),
+        attendees: ev.attendeeEmail ? [{ email: ev.attendeeEmail }] : undefined,
+        reminders: { useDefault: true },
+      },
     });
     return { eventId: res.data?.id || null, meetLink: extractMeetLink(res.data) };
   } catch (e: any) {
+    if (estAccesRefuse(e)) throw e; // l'appelant marque le jeton
     console.error("[google] insert event failed:", e?.message || e);
     return { eventId: null, meetLink: null };
   }
 }
 
-export type UpdateEventResult = { ok: boolean; meetLink: string | null };
+export type UpdateEventResult = { ok: boolean; meetLink: string | null; notFound?: boolean };
 
+/** L'événement n'existe plus : effacé dans Google, ou resté dans l'agenda d'un autre compte. */
+const estIntrouvable = (e: any) => [404, 410].includes(Number(e?.response?.status || e?.code));
+
+/**
+ * Modifie seulement ce que l'application connaît : couleur, rappels et réponse de l'invitée,
+ * réglés à la main dans Google, restent en place.
+ */
 export async function updateEventInCalendar(
   tokens: GoogleTokens,
   eventId: string,
@@ -443,14 +473,28 @@ export async function updateEventInCalendar(
   try {
     // Sans conferenceDataVersion=1, un éventuel lien Meet déjà présent est préservé
     // (Google ignore conferenceData dans la requête). On ne met 1 que pour EN AJOUTER un.
-    const res = await calendar.events.update({
+    const res = await calendar.events.patch({
       calendarId: "primary",
       eventId,
       conferenceDataVersion: addMeet ? 1 : 0,
+      sendUpdates: "none",
       requestBody: buildEventBody(ev, addMeet),
     });
+    // Renvoyer l'invitée à chaque fois effacerait sa réponse : seulement si l'adresse a changé.
+    const voulue = ev.attendeeEmail?.toLowerCase() || null;
+    const invites: string[] = (res.data?.attendees || []).map((a: any) => String(a.email || "").toLowerCase());
+    if (voulue ? !invites.includes(voulue) : invites.length > 0) {
+      await calendar.events.patch({
+        calendarId: "primary",
+        eventId,
+        sendUpdates: "none",
+        requestBody: { attendees: voulue ? [{ email: voulue }] : [] },
+      });
+    }
     return { ok: true, meetLink: extractMeetLink(res.data) };
   } catch (e: any) {
+    if (estAccesRefuse(e)) throw e;
+    if (estIntrouvable(e)) return { ok: false, meetLink: null, notFound: true };
     console.error("[google] update event failed:", e?.message || e);
     return { ok: false, meetLink: null };
   }
@@ -466,13 +510,23 @@ export async function deleteEventFromCalendar(
   if (!auth) return false;
   const calendar = google.calendar({ version: "v3", auth });
   try {
-    await calendar.events.delete({ calendarId: "primary", eventId });
+    await calendar.events.delete({ calendarId: "primary", eventId, sendUpdates: "none" });
     return true;
   } catch (e: any) {
-    // 404/410 means already gone — treat as success
-    const code = e?.response?.status || e?.code;
-    if (code === 404 || code === 410) return true;
+    if (estAccesRefuse(e)) throw e;
+    if (estIntrouvable(e)) return true;
     console.error("[google] delete event failed:", e?.message || e);
     return false;
+  }
+}
+
+/** Retire à l'application l'accès au compte Google. Best effort : un échec n'empêche pas de se déconnecter. */
+export async function revoquerAcces(tokens: GoogleTokens): Promise<void> {
+  const jeton = tokens.refresh_token || tokens.access_token;
+  if (!isGoogleConfigured() || !jeton) return;
+  try {
+    await getOAuth2Client()!.revokeToken(jeton);
+  } catch (e: any) {
+    console.warn("[google] révocation impossible :", e?.message || e);
   }
 }

@@ -19,13 +19,14 @@ test("le texte d'un rendez-vous reste lisible sur toute couleur de prestation", 
   assert.equal(encreSur("#17EC9B"), "#1b4332");
 });
 
-test("chaque état a son apparence : prestation, annulé, Google", () => {
+test("chaque état a son apparence : prestation, à valider, Google", () => {
   assert.equal(apparenceRdv({ categoryId: 2 }, prestations).fond, "#17EC9B");
   assert.equal(apparenceRdv({ categoryId: 3 }, prestations).fond, "#186749");
   assert.equal(apparenceRdv({ categoryId: 99 }, prestations).fond, "#186749");
-  const annule = apparenceRdv({ categoryId: 2, clientCancelledAt: 1 }, prestations);
-  assert.equal(annule.annule, true);
-  assert.notEqual(annule.fond, "#17EC9B");
+  const demande = apparenceRdv({ categoryId: 2, status: "pending" }, prestations);
+  assert.match(demande.bord!, /dashed/);
+  assert.notEqual(demande.fond, "#17EC9B");
+  assert.ok((contrastRatio(demande.fond, demande.encre) ?? 0) >= 4.5);
   for (const status of ["confirmed", "blocked"]) {
     const g = apparenceRdv({ source: "google", status, categoryId: 2 }, prestations);
     assert.notEqual(g.fond, "#17EC9B");
@@ -37,6 +38,7 @@ test("le titre n'a jamais de séparateur orphelin", () => {
   assert.equal(titreRdv({ clientFirstName: "Nadia", clientLastName: "Benali", categoryId: 1 }, prestations), "Nadia Benali · Première consultation");
   assert.equal(titreRdv({ clientFirstName: "Formation", source: "google" }, prestations), "Formation");
   assert.equal(titreRdv({ clientConfirmedAt: 1, categoryId: 2 }, prestations), "Confirmé · Sans nom · Suivi");
+  assert.equal(titreRdv({ clientFirstName: "Léa", status: "pending", categoryId: 2 }, prestations), "À valider · Léa · Suivi");
 });
 
 test("les dates du calendrier s'écrivent en français", () => {

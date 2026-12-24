@@ -54,7 +54,7 @@ test("un événement refusé par la base n'arrête ni les suivants ni les suppre
   ]);
   espion.mock.restore();
 
-  assert.deepEqual({ ...stats }, { created: 1, updated: 1, deleted: 1, skipped: 0, total: 3 });
+  assert.deepEqual({ ...stats }, { created: 1, updated: 1, deleted: 1, skipped: 0, total: 3, status: "ok" });
   assert.equal((await storage.getAppointmentByGoogleEventId(userId, "b"))!.location, lien, "lien visio tronqué");
   assert.equal((await storage.getAppointmentByGoogleEventId(userId, "c"))!.location!.length, 512);
   assert.equal(await storage.getAppointmentByGoogleEventId(userId, "disparu"), undefined);
@@ -69,7 +69,7 @@ test("une liste Google tronquée ne supprime aucun RDV local", async () => {
 
 test("un RDV importé longtemps après sa fin ne déclenche pas de demande d'avis", async () => {
   const invite = [{ email: "invitee@example.invalid", displayName: "Invitée Test" }];
-  const fin = Date.now() - 20 * J;
+  const fin = Date.now() - 4 * J;
   await importFromGoogleForUser(userId, async () => [evenement("passe", { startAt: fin - 3600000, endAt: fin, attendees: invite })]);
   await storage.createAppointment({
     userId, clientId: null, categoryId: null, startAt: fin - 3600000, endAt: fin, status: "completed",
@@ -91,7 +91,7 @@ test("invalid_grant : le jeton est marqué, Google n'est plus interrogé, une re
   });
   assert.equal((await storage.getUserById(userId))!.googleCalendarToken, nouveau);
 
-  await importFromGoogleForUser(userId, refus);
+  assert.equal((await importFromGoogleForUser(userId, refus)).status, "acces_refuse");
   assert.equal(jetonGoogleActif((await storage.getUserById(userId))!.googleCalendarToken), null);
 
   const lister = mock.fn(async () => []);

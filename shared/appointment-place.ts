@@ -41,3 +41,15 @@ export function appointmentPlace(
       return { kind: "autre", label: value };
   }
 }
+
+/**
+ * Lieu écrit à la cliente. Une visio sans lien le dit : l'e-mail confirmait le rendez-vous sans
+ * expliquer comment se connecter, ni que le lien viendrait plus tard.
+ */
+export function clientPlaceLabel(
+  location: string | null | undefined, meetLink: string | null | undefined,
+  practice: { address?: string | null; city?: string | null },
+): string {
+  const place = appointmentPlace(location, practice);
+  return place.kind === "visio" && !meetLink ? "En visio, votre praticienne vous enverra le lien de connexion" : place.label;
+}

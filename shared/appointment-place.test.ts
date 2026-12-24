@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appointmentPlace } from "./appointment-place";
+import { appointmentPlace, clientPlaceLabel } from "./appointment-place";
 
 const practice = { address: "12 rue des Plantes", city: "Lyon" };
 
@@ -18,4 +18,10 @@ test("en visio ou à domicile, l'adresse du cabinet ne s'affiche pas", () => {
 
 test("une adresse saisie à la main passe telle quelle", () => {
   assert.deepEqual(appointmentPlace(" Salle des fêtes, Bron ", practice), { kind: "autre", label: "Salle des fêtes, Bron" });
+});
+
+test("visio sans lien : la cliente sait que le lien viendra", () => {
+  assert.equal(clientPlaceLabel("visio", null, {}), "En visio, votre praticienne vous enverra le lien de connexion");
+  assert.equal(clientPlaceLabel("visio", "https://meet.example.test/x", {}), "En visio");
+  assert.equal(clientPlaceLabel("cabinet", null, { city: "Lyon" }), "Au cabinet, Lyon");
 });

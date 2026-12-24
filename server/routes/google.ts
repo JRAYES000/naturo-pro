@@ -18,9 +18,9 @@ import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import {
   isGoogleConfigured, getAuthUrl, getTokensFromCode, decodeIdTokenEmail,
-  signState, verifyState, jetonGoogleActif,
+  signState, verifyState, jetonGoogleActif, revoquerAcces,
 } from "../google";
-import { importFromGoogleForUser } from "./helpers/google-sync";
+import { importFromGoogleForUser, detacherAncienAgenda } from "./helpers/google-sync";
 
 export function registerGoogleRoutes(app: Express): void {
   // Initiate OAuth — must be authenticated so we can attach tokens to the right user.
@@ -49,7 +49,7 @@ export function registerGoogleRoutes(app: Express): void {
     res.redirect(url!);
   });
 
-  app.get("/api/auth/google/callback", async (req, res) => {
+  app.get("/api/auth/google/callback", async (req: AuthedRequest, res) => {
     if (!isGoogleConfigured()) return res.redirect("/?google=error&reason=not_configured#/app/settings");
     try {
       if (req.query.error) {
@@ -61,14 +61,22 @@ export function registerGoogleRoutes(app: Express): void {
       if (!state || !state.userId) {
         return res.redirect("/?google=error&reason=invalid_state#/app/settings");
       }
+      // Le lien de retour ne vaut que pour la session qui l'a demandé : ouvert par une autre praticienne,
+      // il reliait son agenda au compte de l'expéditeur.
+      if (req.userId !== state.userId) {
+        return res.redirect("/?google=error&reason=" +
+          encodeURIComponent("Votre session a changé pendant la connexion à Google. Reconnectez-vous, puis recommencez.") + "#/app/settings");
+      }
       const tokens = await getTokensFromCode(code);
       if (!tokens) return res.redirect("/?google=error&reason=no_tokens#/app/settings");
       const email = decodeIdTokenEmail(tokens.id_token);
+      const ancien = (await storage.getUserById(state.userId))?.googleCalendarEmail;
+      if (ancien && email && ancien.toLowerCase() !== email.toLowerCase()) await detacherAncienAgenda(state.userId);
       await storage.updateUser(state.userId, {
         googleCalendarToken: JSON.stringify(tokens),
         googleCalendarEmail: email,
       });
-      console.log("[google] tokens stored for user", state.userId, "email=", email);
+      console.log("[google] tokens stored for user", state.userId, "email lu :", !!email);
       res.redirect("/?google=ok#/app/settings");
     } catch (e: any) {
       console.error("[google] callback error:", e?.message || e);
@@ -84,26 +92,37 @@ export function registerGoogleRoutes(app: Express): void {
     if (req.userId) {
       const u = await storage.getUserById(req.userId);
       connected = !!jetonGoogleActif(u?.googleCalendarToken);
-      email = u?.googleCalendarEmail || null;
+      // L'adresse reste en base après une déconnexion (reconnaître un changement de compte), pas à l'écran.
+      email = u?.googleCalendarToken ? u.googleCalendarEmail || null : null;
     }
     res.json({ configured, connected, email });
   });
 
-  // Disconnect: clear stored tokens for current user.
+  // Déconnexion : le jeton est effacé ici et révoqué chez Google. Les créneaux bloqués importés à venir
+  // partent avec, sinon ils fermeraient la réservation en ligne sans que rien puisse les rouvrir.
   app.post("/api/google/disconnect", requireAuth, async (req: AuthedRequest, res) => {
-    await storage.updateUser(req.userId!, {
-      googleCalendarToken: null,
-      googleCalendarEmail: null,
-    });
-    res.json({ ok: true });
+    const userId = req.userId!;
+    const u = await storage.getUserById(userId);
+    const tokens = jetonGoogleActif(u?.googleCalendarToken);
+    await storage.updateUser(userId, { googleCalendarToken: null });
+    const removedBlocks = await storage.deleteFutureGoogleBlocks(userId, Date.now());
+    if (tokens) {
+      // Google révoque l'accès pour toute l'adresse : pas si un autre compte s'en sert aussi.
+      const partage = (await storage.listUsersWithGoogleToken())
+        .some((x) => x.id !== userId && x.googleCalendarEmail === u?.googleCalendarEmail);
+      if (!partage) void revoquerAcces(tokens);
+    }
+    res.json({ ok: true, removedBlocks });
   });
 
   // ---------- Manual sync trigger (UI button) ----------
   app.post("/api/google/sync-import", requireAuth, async (req: AuthedRequest, res) => {
     if (!isGoogleConfigured()) return res.status(400).json({ message: "Google non configuré" });
     const u = await storage.getUserById(req.userId!);
-    if (!jetonGoogleActif(u?.googleCalendarToken)) return res.status(400).json({ message: "Compte Google non connecté" });
+    if (!jetonGoogleActif(u?.googleCalendarToken)) return res.status(409).json({ message: "Reconnectez votre compte Google : l'accès a expiré ou a été retiré." });
     const stats = await importFromGoogleForUser(req.userId!);
+    if (stats.status === "acces_refuse") return res.status(409).json({ message: "Reconnectez votre compte Google : l'accès a expiré ou a été retiré." });
+    if (stats.status === "indisponible") return res.status(502).json({ message: "Google n'a pas répondu. Réessayez dans quelques minutes." });
     res.json({ ok: true, ...stats });
   });
 }
