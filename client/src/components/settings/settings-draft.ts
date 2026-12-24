@@ -36,6 +36,14 @@ export function toDraft(u: any) {
   };
 }
 
+/** Place prévue en base. Le lien d'avis n'est pas coupé : une adresse tronquée ne mènerait nulle part. */
+export const MAX_LENGTH: Partial<Record<string, number>> = {
+  name: 255, resendApiKey: 150, stripeSecretKey: 150, emailFromAddress: 255, emailFromName: 255, emailReplyTo: 255,
+  billingCompanyName: 255, billingSiret: 32, billingAddress: 500, billingPostalCode: 20, billingCity: 255,
+  billingCountry: 100, billingIban: 64, billingBic: 32, billingLegalMention: 2000, billingPaymentTerms: 2000,
+  billingVatNumber: 32, billingRcs: 255, billingShareCapital: 64, billingMediatorName: 255, billingMediatorUrl: 255,
+};
+
 export type SettingsDraft = ReturnType<typeof toDraft>;
 export type DraftProps = {
   draft: SettingsDraft;

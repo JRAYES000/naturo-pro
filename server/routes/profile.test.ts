@@ -27,7 +27,7 @@ test("un refus nomme le champ, sans recopier la saisie", async () => {
     [{ emailFromAddress: "contact@" }, "Adresse d'expéditeur : adresse e-mail incomplète ou mal écrite.", "emailFromAddress"],
     [{ name: "  " }, "Nom affiché : à remplir.", "name"],
     [{ phone: "0".repeat(58) }, "Téléphone : 50 caractères au maximum.", "phone"],
-    [{ googleReviewUrl: `https://google.com/${"a".repeat(600)}` }, "Lien d'avis Google : 512 caractères au maximum.", "googleReviewUrl"],
+    [{ googleReviewUrl: `https://google.com/${"a".repeat(600)}` }, "Lien d'avis Google : lien trop long, utilisez le lien court donné par Google.", "googleReviewUrl"],
     [{ bio: "a".repeat(5001) }, "Présentation : 5000 caractères au maximum.", "bio"],
   ];
   for (const [body, message, field] of cases) {

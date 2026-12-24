@@ -8,7 +8,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderNewBookingNotification } from "./email-sending";
+import { renderNewBookingNotification, renderUnverifiedBookingNotification } from "./email-sending";
 
 test("renderNewBookingNotification — sujet, contenu et lien agenda corrects", () => {
   const r = renderNewBookingNotification({
@@ -36,4 +36,12 @@ test("renderNewBookingNotification — nom vide et HTML échappé", () => {
   });
   assert.ok(r.subject.includes("(cliente inconnue)"));
   assert.ok(!r.html.includes("<script>"));
+});
+
+test("adresse non confirmée : la date et le lien, rien sur la cliente", () => {
+  const m = renderUnverifiedBookingNotification({ rdvDateText: "lundi 3 août 2026 à 09:00", appUrl: "https://exemple.test" });
+  assert.match(m.subject, /Nouvelle réservation — lundi 3 août/);
+  assert.match(m.html, /https:\/\/exemple\.test\/#\/app\/agenda/);
+  assert.match(m.text, /Confirmez votre adresse e-mail/);
+  assert.match(renderUnverifiedBookingNotification({ rdvDateText: "x", pending: true }).subject, /à valider/);
 });

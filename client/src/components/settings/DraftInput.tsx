@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Field } from "@/components/Field";
 import { Input } from "@/components/ui/input";
-import { fieldId, type DraftProps, type SettingsDraft } from "./settings-draft";
+import { fieldId, MAX_LENGTH, type DraftProps, type SettingsDraft } from "./settings-draft";
 
 type TextKey = { [K in keyof SettingsDraft]: SettingsDraft[K] extends string ? K : never }[keyof SettingsDraft];
 
@@ -14,6 +14,7 @@ export function DraftInput({ form, name, label, help, optional, className, testi
       <Input
         {...input}
         id={fieldId(name)}
+        maxLength={MAX_LENGTH[name]}
         value={form.draft[name]}
         onChange={(e) => form.edit({ [name]: e.target.value })}
         data-testid={testid}

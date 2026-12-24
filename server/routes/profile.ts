@@ -83,7 +83,8 @@ export const profilePatchSchema = z.object({
   bookingRequiresApproval: z.boolean().optional(),
   bookingNewClientsAllowed: z.boolean().optional(),
   // Avis Google
-  googleReviewUrl: z.preprocess(emptyToNull, z.string().trim().max(512).url().nullable().optional()),
+  googleReviewUrl: z.preprocess(emptyToNull, z.string().trim().url()
+    .refine((v) => v.length <= 512, "lien trop long, utilisez le lien court donné par Google").nullable().optional()),
   reviewRequestEnabled: z.boolean().optional(),
   // Paiements en ligne (Stripe)
   stripeSecretKey: secretKey,
