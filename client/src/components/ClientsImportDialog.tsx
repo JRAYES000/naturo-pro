@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, Upload } from "lucide-react";
+import { Notice } from "@/components/Notice";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { plural } from "@/lib/format";
@@ -63,7 +64,7 @@ export function ClientsImportDialog({ file, onClose, onPickAnother }: { file: Fi
           <DialogTitle>{done ? "Import terminé" : "Vérifiez avant d'importer"}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">{file?.name}</DialogDescription>
         </DialogHeader>
-        {error && <p role="alert" className="text-sm text-destructive" data-testid="text-import-error">{error.message}</p>}
+        {error && <Notice tone="danger" role="alert" testid="text-import-error">{error.message}</Notice>}
         {!report && !error && <p className="flex items-center gap-2 py-6 text-muted-foreground" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Lecture du fichier…</p>}
         {report && (
           <div className="space-y-3">
@@ -94,11 +95,11 @@ export function ClientsImportDialog({ file, onClose, onPickAnother }: { file: Fi
           </div>
         )}
         <DialogFooter>
-          {done ? <Button className="tactile:h-11" onClick={onClose} data-testid="button-import-close">Voir mes clientes</Button> : (
+          {done ? <Button onClick={onClose} data-testid="button-import-close">Voir mes clientes</Button> : (
             <>
-              <Button variant="outline" className="tactile:h-11" onClick={onPickAnother} disabled={save.isPending}>Choisir un autre fichier</Button>
+              <Button variant="outline" onClick={onPickAnother} disabled={save.isPending}>Choisir un autre fichier</Button>
               {report && report.crees > 0 && (
-                <Button className="tactile:h-11" onClick={() => save.mutate()} disabled={save.isPending} data-testid="button-confirm-import">
+                <Button onClick={() => save.mutate()} disabled={save.isPending} data-testid="button-confirm-import">
                   {save.isPending ? <Loader2 className="animate-spin" /> : <Upload />} {save.isPending ? "Import en cours…" : `Importer ${plural(report.crees, "fiche")}`}
                 </Button>
               )}

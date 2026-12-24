@@ -6,8 +6,9 @@ const ITEMS = [["allergies", "Allergies"], ["currentTreatments", "Traitements en
 /**
  * « À savoir » : ce que la praticienne a noté elle-même, dans ses mots, à relire avant de conseiller.
  * Rien n'est interprété ni déduit, et rien de ce bloc ne part à la cliente. Vide, il ne s'affiche pas.
+ * `narrow` : colonne étroite à partir de `xl`, le texte passe sous son libellé.
  */
-export function ClientAlerts({ client, className = "" }: { client: Client | null | undefined; className?: string }) {
+export function ClientAlerts({ client, narrow, className = "" }: { client: Client | null | undefined; narrow?: boolean; className?: string }) {
   const items = client ? ITEMS.filter(([key]) => client[key]?.trim()) : [];
   if (!client || items.length === 0) return null;
   return (
@@ -17,7 +18,7 @@ export function ClientAlerts({ client, className = "" }: { client: Client | null
       </p>
       <dl className="space-y-1.5">
         {items.map(([key, label]) => (
-          <div key={key} className="sm:flex sm:gap-2">
+          <div key={key} className={`sm:flex sm:gap-2 ${narrow ? "xl:block" : ""}`}>
             <dt className="shrink-0 font-semibold sm:w-44">{label}</dt>
             <dd className="min-w-0 whitespace-pre-line [overflow-wrap:anywhere]">{client[key]}</dd>
           </div>

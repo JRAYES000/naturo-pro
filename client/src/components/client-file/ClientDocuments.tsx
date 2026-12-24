@@ -2,12 +2,14 @@
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ClipboardList, Download, File, Trash2, Upload } from "lucide-react";
+import { EmptyState } from "@/components/EmptyState";
 import { HelpNote } from "@/components/HelpNote";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useToast } from "@/hooks/use-toast";
+import { formatDateCabinet } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { readAsBase64 } from "@/lib/read-file";
 
@@ -69,40 +71,29 @@ export function ClientDocuments({ clientId, documents }: { clientId: number; doc
   }
 
   return (
-    <div className="space-y-4">
-      <HelpNote title="Documents de la cliente" defaultOpen={false}>
-        <p>Rangez ici les <strong>analyses, bilans, ordonnances ou tout autre fichier</strong> de cette cliente. Vous seule y avez accès, sauf si vous cochez « Visible dans l'espace de la cliente ».</p>
-        <ul>
-          <li><strong>Taille maximale :</strong> 5 Mo par fichier.</li>
-          <li><strong>Supprimer :</strong> le fichier disparaît définitivement.</li>
-        </ul>
-      </HelpNote>
-
-      <div className="card-naturo flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-muted-foreground">
-          {documents.length === 0 ? "Aucun document pour l'instant." : `${documents.length} document${documents.length > 1 ? "s" : ""}`}
-        </p>
-        <div className="grid gap-2 sm:flex sm:flex-wrap">
-          <input ref={inputRef} type="file" className="hidden" onChange={upload} data-testid="input-file-upload" />
-          <Button type="button" variant="outline" className="tactile:h-11" onClick={() => pick("formulaire_externe")} disabled={uploading}
-            title="Rattacher un questionnaire rempli ailleurs (PDF, export Google Forms…)" data-testid="button-upload-external-form">
-            <ClipboardList /> Formulaire externe
-          </Button>
-          <Button type="button" className="tactile:h-11" onClick={() => pick(null)} disabled={uploading} data-testid="button-upload-document">
-            <Upload /> {uploading ? "Envoi en cours…" : "Ajouter un fichier"}
-          </Button>
-        </div>
+    <>
+      <div className="mb-3 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <input ref={inputRef} type="file" className="hidden" onChange={upload} data-testid="input-file-upload" />
+        <Button type="button" variant="outline" onClick={() => pick("formulaire_externe")} disabled={uploading}
+          title="Rattacher un questionnaire rempli ailleurs (PDF, export Google Forms…)" data-testid="button-upload-external-form">
+          <ClipboardList /> Formulaire externe
+        </Button>
+        <Button type="button" onClick={() => pick(null)} disabled={uploading} data-testid="button-upload-document">
+          <Upload /> {uploading ? "Envoi en cours…" : "Ajouter un fichier"}
+        </Button>
       </div>
 
-      {documents.length > 0 && (
+      {documents.length === 0 ? (
+        <EmptyState icon={File} title="Aucun document pour cette cliente" description="Rangez ici analyses, bilans et ordonnances." />
+      ) : (
         <ul className="card-naturo divide-y py-1">
           {documents.map((doc) => (
             <li key={doc.id} className="flex items-start gap-3 py-3" data-testid={`document-${doc.id}`}>
               <File className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
               <div className="min-w-0 flex-1">
                 <p className="font-semibold [overflow-wrap:anywhere]" data-testid={`text-doc-name-${doc.id}`}>{doc.filename}</p>
-                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                  {formatFileSize(doc.sizeBytes)}, ajouté le {new Date(doc.createdAt).toLocaleDateString("fr-FR")}
+                <p className="text-xs text-muted-foreground">
+                  {formatFileSize(doc.sizeBytes)}, ajouté le {formatDateCabinet(doc.createdAt)}
                 </p>
                 {doc.kind === "formulaire_externe" && <Badge variant="secondary" className="mt-1">Formulaire externe</Badge>}
                 <label className="mt-1 flex cursor-pointer items-center gap-2 text-sm text-muted-foreground tactile:min-h-11">
@@ -110,11 +101,11 @@ export function ClientDocuments({ clientId, documents }: { clientId: number; doc
                   Visible dans l'espace de la cliente
                 </label>
               </div>
-              <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
-                <Button asChild variant="outline" size="icon" className="h-10 w-10 tactile:h-11 tactile:w-11">
+              <div className="flex shrink-0 flex-col gap-1 sm:flex-row">
+                <Button asChild variant="ghost" size="icon" className="text-primary">
                   <a href={`/api/documents/${doc.id}/download`} download={doc.filename} data-testid={`button-download-document-${doc.id}`} aria-label={`Télécharger ${doc.filename}`}><Download /></a>
                 </Button>
-                <Button variant="outline" size="icon" className="h-10 w-10 text-destructive hover:bg-destructive/10 hover:text-destructive tactile:h-11 tactile:w-11"
+                <Button variant="ghost" size="icon" className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                   onClick={async () => {
                     if (await confirm({ title: "Supprimer ce document ?", description: `Le fichier « ${doc.filename} » sera supprimé définitivement.`, confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true })) remove.mutate(doc.id);
                   }}
@@ -126,6 +117,16 @@ export function ClientDocuments({ clientId, documents }: { clientId: number; doc
           ))}
         </ul>
       )}
-    </div>
+
+      <div className="mt-4">
+        <HelpNote title="Qui voit ces documents ?">
+          <p>Rangez ici les <strong>analyses, bilans, ordonnances ou tout autre fichier</strong> de cette cliente. Vous seule y avez accès, sauf si vous cochez « Visible dans l'espace de la cliente ».</p>
+          <ul>
+            <li><strong>Taille maximale :</strong> 5 Mo par fichier.</li>
+            <li><strong>Supprimer :</strong> le fichier disparaît définitivement.</li>
+          </ul>
+        </HelpNote>
+      </div>
+    </>
   );
 }

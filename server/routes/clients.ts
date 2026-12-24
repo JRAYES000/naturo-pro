@@ -114,7 +114,7 @@ export function registerClientRoutes(app: Express): void {
     const connues = duplicateFinder(await storage.listClients(req.userId!));
     const ignorees = result.erreurs.map((e) => ({ ligne: e.ligne, nom: "", motif: e.motif }));
     const avertissements = [...result.avertissements];
-    let crees = 0;
+    const retenues: typeof result.rows = [];
     let doublons = 0;
     let echecsDeSuite = 0;
     for (const row of result.rows) {
@@ -140,15 +140,15 @@ export function registerClientRoutes(app: Express): void {
       echecsDeSuite = 0;
       if (connues.sharesEmail(row)) avertissements.push({ ligne: row.ligne, motif: `e-mail déjà utilisé par une autre fiche (${row.email})` });
       connues.add(row);
-      crees++;
+      retenues.push(row);
     }
     ignorees.sort((a, b) => a.ligne - b.ligne);
     avertissements.sort((a, b) => a.ligne - b.ligne);
     res.json({
       ok: true,
       apercu: parsed.data.apercu,
-      exemples: parsed.data.apercu ? result.rows.slice(0, 5) : undefined,
-      crees,
+      exemples: parsed.data.apercu ? retenues.slice(0, 5) : undefined,
+      crees: retenues.length,
       doublons,
       ignorees,
       avertissements,

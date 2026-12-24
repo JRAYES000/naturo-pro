@@ -127,6 +127,13 @@ test("import : l'aperçu annonce le même résultat sans rien créer", async () 
   const apercu = (await api("POST", "/api/clients/import", { csv, apercu: true })).body;
   assert.equal(apercu.crees, 1);
   assert.equal(apercu.exemples[0].firstName, "Hélène");
+  const connue = await newClient();
+  const mixte = `Prénom;Nom;Email
+${connue.firstName};${connue.lastName};${connue.email}
+Hélène;Apercu${userId};h${userId}@ex.fr
+`;
+  const retenues = (await api("POST", "/api/clients/import", { csv: mixte, apercu: true })).body;
+  assert.deepEqual(retenues.exemples.map((r: any) => r.firstName), ["Hélène"], "un doublon laissé de côté n'est pas montré parmi les fiches à créer");
   assert.equal(apercu.ignorees.length, 1);
   assert.equal((await storage.listClients(userId)).some((c) => c.lastName === `Apercu${userId}`), false);
   assert.equal((await api("POST", "/api/clients/import", { csv })).body.crees, 1, "l'aperçu n'a pas fait de doublon");

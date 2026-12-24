@@ -1,23 +1,23 @@
-/** Carte résumé de la fiche : qui elle est, où en est son suivi, à savoir avant la séance. */
+/** Carte résumé de la fiche : la joindre, à savoir avant la séance, où en est son suivi. */
 import type { ReactNode } from "react";
 import { Link } from "wouter";
-import { CalendarPlus, Check, NotebookPen, X } from "lucide-react";
+import { CalendarPlus, Check, ClipboardList, NotebookPen, X } from "lucide-react";
 import { ClientAlerts } from "@/components/ClientAlerts";
 import { ContactLinks } from "@/components/ContactLinks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { appointmentSummary, clientSince, noteAppointment } from "@/lib/client-file";
-import { CABINET_TZ } from "@/lib/format";
+import { formatDateCourteCabinet } from "@/lib/format";
 import { RED, STATUS_PILL } from "@/lib/status";
 import { withIntent } from "@/lib/url-intent";
+import { dayKey } from "@shared/cabinet-period";
 import type { Appointment, Client } from "@shared/schema";
 
 const CLIENT_TYPES: Record<string, string> = { entreprise: "Entreprise", association: "Association", public: "Organisme public" };
-const shortDate = (ms: number) => new Date(ms).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ, day: "numeric", month: "short", year: "numeric" });
 
-function Figure({ label, children, testid }: { label: string; children: ReactNode; testid: string }) {
+function Figure({ label, children, className = "", testid }: { label: string; children: ReactNode; className?: string; testid: string }) {
   return (
-    <div className="min-w-0">
+    <div className={`min-w-0 ${className}`}>
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="font-bold text-heading" data-testid={testid}>{children}</dd>
     </div>
@@ -26,7 +26,8 @@ function Figure({ label, children, testid }: { label: string; children: ReactNod
 
 interface ClientSummaryProps {
   client: Client;
-  appts: Appointment[];
+  /** `null` : pas encore lus, ou illisibles. « Aucun » serait faux. */
+  appts: Appointment[] | null;
   /** `null` : compte sans abonnement, le nombre ne se lit pas. */
   notesCount: number | null;
   anamneseReceived: boolean | null;
@@ -34,62 +35,71 @@ interface ClientSummaryProps {
 }
 
 export function ClientSummary({ client, appts, notesCount, anamneseReceived, onShowAppointments }: ClientSummaryProps) {
-  const { last, next, pending, count } = appointmentSummary(appts);
-  const noteFor = noteAppointment(appts);
+  const { last, next, pending, count } = appointmentSummary(appts ?? []);
+  const noteFor = noteAppointment(appts ?? []);
+  const noteToday = !!noteFor && dayKey(noteFor.startAt) === dayKey(Date.now());
   const upcoming = next ?? pending;
-  const initials = `${client.firstName?.trim().charAt(0) ?? ""}${client.lastName?.trim().charAt(0) ?? ""}`.toUpperCase() || "?";
+  const none = appts ? "Aucun" : "—";
+  const isPro = !!client.clientType && client.clientType !== "particulier";
+
+  const newAppt = (
+    <Button asChild variant={noteToday ? "outline" : "default"}>
+      <Link href={withIntent("/app/agenda", { isNew: true, client: client.id })} data-testid="button-summary-new-appt"><CalendarPlus /> Nouveau rendez-vous</Link>
+    </Button>
+  );
+  // La date est dans le bouton : une note s'enregistre toute seule, écrire dans la mauvaise ne se voit pas.
+  const newNote = noteFor ? (
+    <Button asChild variant={noteToday ? "default" : "outline"}>
+      <Link href={`/app/notes/${noteFor.id}`} data-testid="button-summary-new-note">
+        <NotebookPen /> {noteToday ? "Note d'aujourd'hui" : `Note du ${formatDateCourteCabinet(noteFor.startAt)}`}
+      </Link>
+    </Button>
+  ) : (
+    <Button variant="outline" onClick={onShowAppointments} data-testid="button-summary-new-note"><NotebookPen /> Note de consultation</Button>
+  );
+
   return (
-    <div className="card-naturo mb-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-secondary font-bold text-primary" aria-hidden="true">{initials}</span>
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <p className="text-lg font-bold text-heading [overflow-wrap:anywhere]" data-testid="text-client-summary-name">{client.firstName} {client.lastName}</p>
+    <div className="card-naturo mb-6 space-y-4 p-4 sm:p-6">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0 space-y-2">
+          <ContactLinks client={client} className="gap-x-5 sm:flex-row sm:flex-wrap" />
+          {(isPro || !client.email || anamneseReceived) && (
             <div className="flex flex-wrap gap-1.5">
-              {client.clientType && client.clientType !== "particulier" && <Badge variant="secondary">{CLIENT_TYPES[client.clientType] ?? "Professionnel"}</Badge>}
-              {client.email ? (
-                <span className={`${STATUS_PILL} gap-1 bg-secondary text-primary`} data-testid="badge-email-ok"><Check className="h-3 w-3" aria-hidden="true" /> E-mail renseigné</span>
-              ) : (
+              {isPro && <Badge variant="secondary">{CLIENT_TYPES[client.clientType!] ?? "Professionnel"}</Badge>}
+              {!client.email && (
                 <span className={`${STATUS_PILL} gap-1 ${RED}`} title="Sans e-mail, cette cliente ne reçoit ni confirmation ni rappel automatique." data-testid="badge-email-missing">
                   <X className="h-3 w-3" aria-hidden="true" /> Sans e-mail
                 </span>
               )}
-              {anamneseReceived === true && (
+              {anamneseReceived && (
                 <span className={`${STATUS_PILL} gap-1 bg-secondary text-primary`} data-testid="badge-anamnese-ok"><Check className="h-3 w-3" aria-hidden="true" /> Anamnèse reçue</span>
               )}
-              {anamneseReceived === false && (
-                <Link href={withIntent("/app/anamnese", { isNew: true, client: client.id })} className={`${STATUS_PILL} bg-muted text-muted-foreground hover:text-primary hover:underline`} data-testid="badge-anamnese-missing">
-                  Envoyer une anamnèse
-                </Link>
-              )}
             </div>
-            <ContactLinks client={client} className="sm:flex-row sm:flex-wrap sm:gap-x-5" />
-          </div>
-        </div>
-        <div className="grid gap-2 sm:flex sm:flex-wrap">
-          <Button asChild className="tactile:h-11">
-            <Link href={withIntent("/app/agenda", { isNew: true, client: client.id })} data-testid="button-summary-new-appt"><CalendarPlus /> Nouveau rendez-vous</Link>
-          </Button>
-          {noteFor ? (
-            <Button asChild variant="outline" className="tactile:h-11">
-              <Link href={`/app/notes/${noteFor.id}`} title={`Note du rendez-vous du ${shortDate(noteFor.startAt)}`} data-testid="button-summary-new-note"><NotebookPen /> Note de consultation</Link>
-            </Button>
-          ) : (
-            <Button variant="outline" className="tactile:h-11" onClick={onShowAppointments} title="Une note s'écrit depuis un rendez-vous" data-testid="button-summary-new-note"><NotebookPen /> Note de consultation</Button>
           )}
+          {anamneseReceived === false && (
+            <Link href={withIntent("/app/anamnese", { isNew: true, client: client.id })}
+              className="inline-flex items-center gap-1.5 text-sm font-bold text-primary hover:underline tactile:min-h-11" data-testid="badge-anamnese-missing">
+              <ClipboardList className="h-4 w-4" aria-hidden="true" /> Envoyer une anamnèse
+            </Link>
+          )}
+        </div>
+        <div className="grid shrink-0 gap-2 sm:flex sm:flex-wrap">
+          {noteToday ? <>{newNote}{newAppt}</> : <>{newAppt}{newNote}</>}
         </div>
       </div>
 
-      <dl className="mt-4 grid grid-cols-2 gap-4 border-t pt-4 sm:grid-cols-3 lg:grid-cols-5">
+      <ClientAlerts client={client} />
+
+      <dl className="grid grid-cols-2 gap-4 border-t pt-4 sm:grid-cols-3 lg:grid-cols-5">
         <Figure label="Prochain rendez-vous" testid="text-summary-next-appt">
-          {upcoming ? <>{shortDate(upcoming.startAt)}{!next && <span className="block text-xs font-normal text-muted-foreground">à confirmer</span>}</> : "Aucun"}
+          {upcoming ? <>{formatDateCourteCabinet(upcoming.startAt)}{!next && <span className="block text-xs font-normal text-muted-foreground">à confirmer</span>}</> : none}
         </Figure>
-        <Figure label="Dernier rendez-vous" testid="text-summary-last-appt">{last ? shortDate(last.startAt) : "Aucun"}</Figure>
-        <Figure label="Rendez-vous, hors annulés" testid="text-summary-appts-count">{count}</Figure>
-        {notesCount !== null && <Figure label="Notes" testid="text-summary-notes-count">{notesCount}</Figure>}
-        <Figure label="Cliente depuis" testid="text-summary-since">{clientSince(client, appts)}</Figure>
+        <Figure label="Dernier rendez-vous" testid="text-summary-last-appt">{last ? formatDateCourteCabinet(last.startAt) : none}</Figure>
+        {/* Au téléphone, ces deux nombres se lisent déjà dans les onglets. */}
+        <Figure label="Rendez-vous, hors annulés" className="hidden sm:block" testid="text-summary-appts-count">{appts ? count : "—"}</Figure>
+        {notesCount !== null && <Figure label="Notes" className="hidden sm:block" testid="text-summary-notes-count">{notesCount}</Figure>}
+        <Figure label="Cliente depuis" testid="text-summary-since">{appts ? clientSince(client, appts) : "—"}</Figure>
       </dl>
-      <ClientAlerts client={client} className="mt-4" />
     </div>
   );
 }

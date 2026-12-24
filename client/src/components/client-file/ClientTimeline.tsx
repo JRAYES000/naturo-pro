@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { Calendar, FileText, Handshake, Mail, MessageSquare, Phone, Sparkles, StickyNote, Trash2, type LucideIcon } from "lucide-react";
 import { StatusBadge } from "@/components/StatusBadge";
 import { FOLLOWUP_META } from "@/components/FollowupForm";
+import { Button } from "@/components/ui/button";
 import { canHaveNote, noteDate, splitByNow } from "@/lib/client-file";
 import { durationLabel, formatDateHeureCabinet, formatJourCabinet, formatTarif } from "@/lib/format";
 import { withIntent } from "@/lib/url-intent";
@@ -15,40 +16,45 @@ const FOLLOWUP_ICONS: Record<string, LucideIcon> = { appel: Phone, email: Mail, 
 export const noteHref = (note: ConsultationNote, appts: Appointment[]) =>
   appts.some((a) => a.id === note.appointmentId) ? `/app/notes/${note.appointmentId}` : `/app/notes/sans-rendez-vous/${note.id}`;
 
+/** Titre d'une ligne qui s'ouvre. Au doigt, la zone d'appui déborde du texte sans écarter les lignes. */
+const ROW_TITLE = "inline-block font-semibold text-foreground first-letter:uppercase hover:text-primary hover:underline tactile:-my-2.5 tactile:py-2.5";
 const ROW_ACTION = "inline-flex items-center gap-1.5 text-sm font-bold text-primary hover:underline tactile:min-h-11";
 
 function Group({ title, children, testid }: { title: string; children: ReactNode; testid: string }) {
   return (
     <section className="card-naturo" data-testid={testid}>
-      <h2 className="mb-1">{title}</h2>
+      <h2 className="mb-1 text-lg">{title}</h2>
       <ul className="divide-y">{children}</ul>
     </section>
   );
 }
 
-function Row({ icon: Icon, children, action, testid }: { icon: LucideIcon; children: ReactNode; action?: ReactNode; testid: string }) {
+/** `actionBelow` : au téléphone, l'action passe sous le texte au lieu de lui prendre la moitié de la ligne. */
+function Row({ icon: Icon, children, action, actionBelow, testid }: {
+  icon: LucideIcon; children: ReactNode; action?: ReactNode; actionBelow?: boolean; testid: string;
+}) {
   return (
-    <li className="flex items-start gap-3 py-3" data-testid={testid}>
+    <li className={`flex items-start gap-x-3 gap-y-1.5 py-3 last:pb-0 ${actionBelow ? "flex-wrap sm:flex-nowrap" : ""}`} data-testid={testid}>
       <Icon className="mt-1 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
       <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</div>
-      {action && <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-4">{action}</div>}
+      {action && <div className={`flex shrink-0 items-center gap-4 ${actionBelow ? "w-full flex-row-reverse justify-end pl-7 sm:w-auto sm:flex-row sm:pl-0" : ""}`}>{action}</div>}
     </li>
   );
 }
 
 function AppointmentRow({ appt, category, withNote, testid }: { appt: Appointment; category?: AppointmentCategory; withNote?: boolean; testid: string }) {
   return (
-    <Row icon={Calendar} testid={testid} action={
+    <Row icon={Calendar} testid={testid} actionBelow action={
       <>
         {withNote && canHaveNote(appt) && <Link href={`/app/notes/${appt.id}`} className={ROW_ACTION}><FileText className="h-4 w-4" aria-hidden="true" /> Ouvrir la note</Link>}
         <StatusBadge domain="appointment" status={appt.status} />
       </>
     }>
-      <Link href={withIntent("/app/agenda", { id: appt.id })} className="font-bold text-foreground hover:text-primary hover:underline" title="Ouvrir dans l'agenda">
+      <Link href={withIntent("/app/agenda", { id: appt.id })} className={ROW_TITLE} title="Ouvrir dans l'agenda">
         {formatDateHeureCabinet(appt.startAt)}
       </Link>
       <p className="text-sm text-muted-foreground">
-        {[category?.name || "Rendez-vous", durationLabel(Math.round((appt.endAt - appt.startAt) / 60000)), category && formatTarif(category.priceCents)].filter(Boolean).join(", ")}
+        {[category?.name || "Rendez-vous", durationLabel(Math.round((appt.endAt - appt.startAt) / 60000)), category && formatTarif(category.priceCents)].filter(Boolean).join(" · ")}
       </p>
     </Row>
   );
@@ -92,7 +98,7 @@ export function ClientTimeline({ appts, notes, discussions, followups, categorie
         at: at + 1,
         row: (
           <Row key={`note-${n.id}`} icon={FileText} testid={`timeline-note-${n.id}`}>
-            <Link href={noteHref(n, appts)} className="font-bold text-foreground hover:text-primary hover:underline">{n.motif || "Note de consultation"}</Link>
+            <Link href={noteHref(n, appts)} className={ROW_TITLE}>{n.motif || "Note de consultation"}</Link>
             <p className="text-sm text-muted-foreground">Note du {formatJourCabinet(at)}</p>
             {body && <p className="line-clamp-2 text-sm text-muted-foreground">{body}</p>}
           </Row>
@@ -103,7 +109,7 @@ export function ClientTimeline({ appts, notes, discussions, followups, categorie
       at: d.updatedAt,
       row: (
         <Row key={`disc-${d.id}`} icon={Sparkles} testid={`timeline-discussion-${d.id}`}>
-          <Link href={`/app/chat/${d.id}`} className="font-bold text-foreground hover:text-primary hover:underline">{d.title}</Link>
+          <Link href={`/app/chat/${d.id}`} className={ROW_TITLE}>{d.title}</Link>
           <p className="text-sm text-muted-foreground">Échange avec Naturobot, {formatJourCabinet(d.updatedAt)}</p>
         </Row>
       ),
@@ -112,13 +118,12 @@ export function ClientTimeline({ appts, notes, discussions, followups, categorie
       at: Math.min(f.occurredAt, Date.now()),
       row: (
         <Row key={`followup-${f.id}`} icon={FOLLOWUP_ICONS[f.kind] ?? StickyNote} testid={`timeline-followup-${f.id}`} action={
-          <button type="button" onClick={() => onDeleteFollowup(f.id)}
-            className="-my-2 -mr-2 flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          <Button variant="ghost" size="icon" onClick={() => onDeleteFollowup(f.id)} className="-my-1.5 -mr-2 max-w-none text-destructive hover:bg-destructive/10 hover:text-destructive"
             aria-label="Supprimer l'entrée du journal" data-testid={`button-delete-followup-${f.id}`}>
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-          </button>
+            <Trash2 aria-hidden="true" />
+          </Button>
         }>
-          <p className="font-bold">{(FOLLOWUP_META[f.kind] ?? FOLLOWUP_META.note).label}, {formatJourCabinet(f.occurredAt)}</p>
+          <p className="font-semibold">{(FOLLOWUP_META[f.kind] ?? FOLLOWUP_META.note).label}, {formatJourCabinet(f.occurredAt)}</p>
           <p className="whitespace-pre-line text-sm">{f.content}</p>
         </Row>
       ),
