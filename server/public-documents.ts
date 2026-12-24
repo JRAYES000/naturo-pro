@@ -97,6 +97,9 @@ const CSS = `
   dt { color:var(--muted); }
   dd { margin:0; font-weight:600; overflow-wrap:anywhere; }
   dd button { min-height:44px; padding:6px 12px; font-size:15px; margin:4px 0; }
+  /* Téléphone : quantité et prix unitaire passent sous la désignation, sinon le tableau sort de l'écran. */
+  .unit { display:none; color:var(--muted); font-size:14px; }
+  @media (max-width:480px) { .wide { display:none; } .unit { display:block; } }
   .late { color:var(--danger); font-weight:600; }
   details summary { cursor:pointer; color:var(--danger); font-weight:600; margin-top:16px; padding:10px 0; }
 `;
@@ -188,8 +191,9 @@ export function renderPublicDocumentPage(opts: {
   const meta = [`${kind === "facture" ? "Émise" : "Émis"} le ${dateFr(doc.issueDate)}`];
   if (kind === "devis" && doc.dueDate) meta.push(`valable jusqu'au ${dateFr(doc.dueDate)}`);
 
-  const rows = opts.items.map((it) => `<tr><td>${esc(it.description)}</td><td class="num">${it.quantity}</td>`
-    + `<td class="num">${esc(formatPriceCents(it.unitPriceCents))}</td><td class="num">${esc(formatPriceCents(it.totalCents))}</td></tr>`).join("");
+  const rows = opts.items.map((it) => `<tr><td>${esc(it.description)}`
+    + `<span class="unit">${it.quantity} × ${esc(formatPriceCents(it.unitPriceCents))}</span></td><td class="num wide">${it.quantity}</td>`
+    + `<td class="num wide">${esc(formatPriceCents(it.unitPriceCents))}</td><td class="num">${esc(formatPriceCents(it.totalCents))}</td></tr>`).join("");
   const totals = doc.vatEnabled
     ? `<div><span>Total HT</span><span>${esc(formatPriceCents(doc.subtotalCents))}</span></div>`
       + `<div><span>TVA</span><span>${esc(formatPriceCents(doc.vatCents))}</span></div>`
@@ -261,7 +265,7 @@ export function renderPublicDocumentPage(opts: {
   <h1>${label} ${esc(doc.number)}</h1>
   <p class="muted">${esc(meta.join(" · "))}${client ? ` · pour ${esc(client)}` : ""}</p>
   ${deadline}
-  <table><thead><tr><th>Désignation</th><th class="num">Qté</th><th class="num">Prix unitaire</th><th class="num">Total</th></tr></thead>
+  <table><thead><tr><th>Désignation</th><th class="num wide">Qté</th><th class="num wide">Prix unitaire</th><th class="num">Total</th></tr></thead>
   <tbody>${rows}</tbody></table>
   <div class="totals">${totals}${settlement}</div>
   <div class="actions"><a class="btn secondary" href="${base}/pdf">Télécharger le PDF</a></div>

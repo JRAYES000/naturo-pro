@@ -189,7 +189,7 @@ function TodayCard({ today, nextUp, now, catById, loading, error, onRetry, class
     <section className={`card-naturo ${className}`} data-testid="card-today">
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg">Aujourd'hui</h2>
-        <Link href="/app/agenda" className="text-sm font-bold text-primary inline-flex items-center gap-1" data-testid="link-agenda-today">
+        <Link href="/app/agenda" className="inline-flex shrink-0 items-center gap-1 text-sm font-bold text-primary tactile:min-h-11" data-testid="link-agenda-today">
           Agenda <ArrowRight className="h-4 w-4" />
         </Link>
       </div>
@@ -361,7 +361,7 @@ function TodoCard({ toClose, todo, loading, error, onRetry, className = "" }: Lo
             </div>
           )}
           {todo.lateCount > 0 && (
-            <Link href={withIntent("/app/invoices", { filter: "retard" })} className="flex items-center gap-2 rounded-md border border-destructive/30 p-2.5 text-sm hover:bg-destructive/5" data-testid="todo-overdue">
+            <Link href={withIntent("/app/invoices", { filter: "retard" })} className="flex items-center gap-2 rounded-md border border-destructive/30 p-2.5 text-sm tactile:min-h-11 hover:bg-destructive/5" data-testid="todo-overdue">
               <AlertCircle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
               <span className="flex-1">
                 <strong>{todo.lateCount} facture{todo.lateCount > 1 ? "s" : ""} en retard</strong> : {formatPrice(todo.lateCents)} à encaisser
@@ -370,7 +370,7 @@ function TodoCard({ toClose, todo, loading, error, onRetry, className = "" }: Lo
             </Link>
           )}
           {todo.draftCount > 0 && (
-            <Link href={withIntent("/app/invoices", { filter: "brouillons" })} className="flex items-center gap-2 rounded-md border border-border p-2.5 text-sm hover:bg-secondary/40" data-testid="todo-drafts">
+            <Link href={withIntent("/app/invoices", { filter: "brouillons" })} className="flex items-center gap-2 rounded-md border border-border p-2.5 text-sm tactile:min-h-11 hover:bg-secondary/40" data-testid="todo-drafts">
               <FileWarning className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
               <span className="flex-1">
                 <strong>{todo.draftCount} brouillon{todo.draftCount > 1 ? "s" : ""}</strong> de facture à émettre
@@ -394,8 +394,8 @@ function UpcomingCard({ upcoming, now, catById, loading, error, onRetry, classNa
     <section className={`card-naturo ${className}`} data-testid="card-upcoming">
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg">Prochains rendez-vous</h2>
-        <Link href="/app/agenda" className="text-sm font-bold text-primary inline-flex items-center gap-1" data-testid="link-agenda">
-          Voir l'agenda <ArrowRight className="h-4 w-4" />
+        <Link href="/app/agenda" className="inline-flex shrink-0 items-center gap-1 text-sm font-bold text-primary tactile:min-h-11" data-testid="link-agenda">
+          Agenda <ArrowRight className="h-4 w-4" />
         </Link>
       </div>
       {loading ? (
@@ -437,7 +437,7 @@ function UpcomingCard({ upcoming, now, catById, loading, error, onRetry, classNa
             </div>
           ))}
           {upcoming.length > 10 && (
-            <Link href="/app/agenda" className="text-sm font-bold text-primary inline-block">
+            <Link href="/app/agenda" className="inline-flex items-center text-sm font-bold text-primary tactile:min-h-11">
               Voir {upcoming.length > 11 ? `les ${upcoming.length - 10} autres` : "le dernier"} dans l'agenda
             </Link>
           )}
@@ -596,8 +596,11 @@ function Delta({ value, label }: { value: number | null; label: string }) {
   const up = value >= 0;
   const Icon = up ? TrendingUp : TrendingDown;
   return (
-    <span className={`inline-flex items-center gap-1 ${up ? "text-primary" : "text-destructive"}`} data-testid="text-delta">
-      <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />{up ? "+" : ""}{value} % <span className="text-muted-foreground">{label}</span>
+    <span data-testid="text-delta">
+      <span className={`whitespace-nowrap font-semibold ${up ? "text-primary" : "text-destructive"}`}>
+        <Icon className="mr-1 inline h-3 w-3 align-[-1px]" aria-hidden="true" />{up ? "+" : ""}{value} %
+      </span>{" "}
+      {label}
     </span>
   );
 }
@@ -783,9 +786,12 @@ function OnboardingChecklistCard({ place }: { place: "top" | "bottom" }) {
   return (
     <div className="mb-6 rounded-lg border border-primary/20 bg-secondary/40 p-4 sm:p-5" data-testid="card-onboarding-checklist">
       <div className="flex items-start justify-between gap-3 mb-3">
-        <div className="flex items-center gap-2">
-          <ListChecks className="h-5 w-5 text-primary" />
-          <h2 className="text-lg">Bien démarrer : {done} étape{done > 1 ? "s" : ""} sur {CHECKLIST_STEPS.length}</h2>
+        <div className="flex min-w-0 items-start gap-2">
+          <ListChecks className="mt-1 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+          <div>
+            <h2 className="text-lg">Bien démarrer</h2>
+            <p className="text-sm text-muted-foreground">{done} étape{done > 1 ? "s" : ""} sur {CHECKLIST_STEPS.length}</p>
+          </div>
         </div>
         <div className="-mr-2 -mt-1 flex shrink-0 items-center">
           <Button variant="ghost" size="sm" className="text-primary" onClick={() => setExpanded(!open)} aria-expanded={open} data-testid="button-toggle-checklist">
@@ -819,8 +825,8 @@ function OnboardingChecklistCard({ place }: { place: "top" | "bottom" }) {
         </ul>
       ) : (
         <Link href={nextStep.href} className="inline-flex items-center gap-2 text-sm font-semibold hover:text-primary tactile:min-h-11" data-testid={`checklist-step-${nextStep.key}`}>
-          <Circle className="h-4 w-4 text-muted-foreground" />Prochaine étape : {nextStep.label}
-          <ArrowRight className="h-4 w-4" />
+          <Circle className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />Prochaine étape : {nextStep.label}
+          <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
         </Link>
       )}
     </div>

@@ -78,7 +78,7 @@ function RowAction({ inv, busy, onPay, onConvert }: RowProps) {
     return <Button variant="outline" size="sm" disabled={busy} onClick={() => onConvert(inv)} data-testid={`button-convert-${inv.id}`}>Convertir en facture</Button>;
   }
   if (!canMarkPaid(inv, inv.creditedCents)) return null;
-  return <Button variant="outline" size="sm" disabled={busy} onClick={() => onPay(inv)} data-testid={`button-mark-paid-${inv.id}`}>{inv.status === "draft" ? "Émettre et payer" : payLabel(inv)}</Button>;
+  return <Button variant="outline" size="sm" className="whitespace-nowrap" disabled={busy} onClick={() => onPay(inv)} data-testid={`button-mark-paid-${inv.id}`}>{inv.status === "draft" ? "Émettre et encaisser" : payLabel(inv)}</Button>;
 }
 
 function MobileInvoiceCard(props: RowProps) {
@@ -100,9 +100,9 @@ function MobileInvoiceCard(props: RowProps) {
       <p className="mt-0.5 text-sm text-muted-foreground [overflow-wrap:anywhere]">
         {clientOf(inv) || "Sans nom"} · {isDraftNumber(inv.number) ? "non émise" : formatDateCabinet(inv.issueDate)}
       </p>
-      <div className="mt-2 flex items-center gap-2">
+      <div className="-mb-2 flex flex-wrap items-center gap-x-2">
         <InvoiceState inv={inv} />
-        <div className="relative z-10 ml-auto flex items-center gap-1">
+        <div className="relative z-10 -mr-2 ml-auto flex items-center gap-1">
           {action}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -189,10 +189,10 @@ function ExportMenu({ invoices }: { invoices: InvoiceRow[] }) {
 }
 
 const STATUS_OPTIONS: Array<[string, string]> = [
-  ["all", "Tous les statuts"], ["late", "En retard"], ["draft", "Brouillon"], ["issued", "Émise"], ["sent", "Envoyée"], ["paid", "Payée"],
+  ["all", "Tous statuts"], ["late", "En retard"], ["draft", "Brouillon"], ["issued", "Émise"], ["sent", "Envoyée"], ["paid", "Payée"],
   ["cancelled", "Annulée"], ["accepted", "Devis accepté"], ["refused", "Devis refusé"], ["expired", "Devis expiré"],
 ];
-const TYPE_OPTIONS: Array<[string, string]> = [["all", "Tous les documents"], ["invoice", "Factures"], ["avoir", "Avoirs"], ["devis", "Devis"]];
+const TYPE_OPTIONS: Array<[string, string]> = [["all", "Tous types"], ["invoice", "Factures"], ["avoir", "Avoirs"], ["devis", "Devis"]];
 
 function InvoicesPage() {
   const [filters, setFilters] = useState(() => filtersFromIntent(consumeIntent().filter));
