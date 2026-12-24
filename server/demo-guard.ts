@@ -23,8 +23,11 @@ const LOCKED = [
   /\/(send|send-email|send-reminder|portal-invite|envoyer|share-link)\/?$/i,
 ];
 
+/** L'aperçu d'un modèle d'e-mail passe par POST, mais n'enregistre et n'envoie rien. */
+const PREVIEW = /^\/api\/email-templates\/[^/]+\/preview\/?$/i;
+
 export const isLockedForDemo = (method: string, path: string): boolean =>
-  !["GET", "HEAD", "OPTIONS"].includes(method) && LOCKED.some((re) => re.test(path));
+  !["GET", "HEAD", "OPTIONS"].includes(method) && !PREVIEW.test(path) && LOCKED.some((re) => re.test(path));
 
 export function demoGuard(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!isLockedDemoUser(req.user) || !isLockedForDemo(req.method, req.path)) return next();

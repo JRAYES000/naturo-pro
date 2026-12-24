@@ -114,7 +114,7 @@ export default function Availability() {
           <HelpTip>Un changement d'horaires ne touche pas les rendez-vous déjà pris.</HelpTip>
         </HelpNote>
 
-        <div className="grid max-w-3xl items-start gap-6 xl:max-w-none xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="grid max-w-3xl grid-cols-1 items-start gap-6 xl:max-w-none xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           {!data ? (
             error ? <LoadError what="vos horaires" error={error} onRetry={refetch} /> : <Loading variant="list" count={5} />
           ) : (

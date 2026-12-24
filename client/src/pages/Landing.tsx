@@ -245,7 +245,7 @@ export default function Landing() {
               <div key={group.label} className="grid grid-cols-1 lg:grid-cols-[16rem_minmax(0,1fr)] gap-x-12 gap-y-6 border-t border-border pt-8">
                 <div>
                   <h3 className="font-display text-2xl text-heading">{group.label}</h3>
-                  <p className="text-sm text-muted-foreground mt-2 leading-relaxed max-w-[28ch]">{group.blurb}</p>
+                  <p className="text-sm text-muted-foreground mt-2 leading-relaxed lg:max-w-[28ch]">{group.blurb}</p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-7">
                   {group.items.map(({ Icon, title, desc }) => (

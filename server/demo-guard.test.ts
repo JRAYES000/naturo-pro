@@ -22,9 +22,11 @@ test("compte de démonstration : l'agenda reste modifiable, ni la page publique 
     ["PATCH", "/api/profile"], ["DELETE", "/api/auth/me"], ["POST", "/api/auth/2fa/setup"], ["POST", "/api/auth/change-email"],
     ["POST", "/api/broadcasts"], ["POST", "/api/appointments/3/send-reminder"], ["POST", "/api/clients/3/portal-invite"],
     ["POST", "/api/notes/3/compte-rendu/envoyer"], ["POST", "/API/Categories/"],
+    ["PUT", "/api/email-templates/rappel"], ["DELETE", "/api/email-templates/preview"],
   ]) assert.equal(isLockedForDemo(m, p), true, `${m} ${p}`);
   for (const [m, p] of [
     ["GET", "/api/profile"], ["GET", "/api/auth/me"], ["POST", "/api/auth/login"], ["POST", "/api/auth/logout"],
     ["POST", "/api/appointments"], ["PATCH", "/api/clients/3"], ["POST", "/api/public/marie/book"],
+    ["POST", "/api/email-templates/rappel/preview"],
   ]) assert.equal(isLockedForDemo(m, p), false, `${m} ${p}`);
 });
