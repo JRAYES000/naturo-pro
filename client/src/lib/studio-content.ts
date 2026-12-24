@@ -1,6 +1,7 @@
 // Logique pure du Studio contenu (filtres de la bibliothèque, compteurs, limites de longueur).
 
 import { normalizeText } from "@shared/solutions";
+import { zonedDateKey, zonedTimeToUtc } from "@shared/zoned-time";
 
 export type StudioChannel = "instagram" | "facebook";
 export type ContentFormat = "carrousel" | "reel" | "story" | "post_groupe" | "legende";
@@ -64,21 +65,21 @@ export function pickRandom<T>(items: T[], exclude?: T, rand: () => number = Math
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** Clé de jour locale « AAAA-MM-JJ ». */
+/** Case du calendrier → « AAAA-MM-JJ ». Un instant passe, lui, par `zonedDateKey` : le jour du cabinet. */
 export function dayKey(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /** Valeur d'un <input type="date"> à partir d'un timestamp (vide si absent). */
 export function toDateInputValue(ms: number | null | undefined): string {
-  return ms ? dayKey(new Date(ms)) : "";
+  return ms ? zonedDateKey(ms) : "";
 }
 
-/** Timestamp à midi heure locale (évite les bascules de jour liées au fuseau). */
+/** Midi au cabinet : le même jour partout où la praticienne se trouve. */
 export function fromDateInputValue(v: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
   if (!m) return null;
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0).getTime();
+  return zonedTimeToUtc(Number(m[1]), Number(m[2]), Number(m[3]), 12, 0);
 }
 
 /** Date saisie en entier et plausible : en tapant l'année, le champ passe par « 0002 ». */
@@ -87,9 +88,9 @@ export function isPlausibleDate(v: string): boolean {
   return year >= 2000 && year <= 2100;
 }
 
-/** Date de planning passée, contenu toujours pas publié. Compare des jours, à l'heure du poste. */
+/** Date de planning passée, contenu toujours pas publié. Compare des jours, à l'heure du cabinet. */
 export function isOverdue(p: { status: string; publishedAt: number | null }, now = new Date()): boolean {
-  return p.status !== "publie" && !!p.publishedAt && dayKey(new Date(p.publishedAt)) < dayKey(now);
+  return p.status !== "publie" && !!p.publishedAt && zonedDateKey(p.publishedAt) < zonedDateKey(now.getTime());
 }
 
 /** « Texte trop long sur la slide 3… », ou `null` si tout tient. */
@@ -122,7 +123,7 @@ export function groupPostsByDay<T extends { publishedAt: number | null }>(posts:
   const undated: T[] = [];
   for (const p of posts) {
     if (!p.publishedAt) { undated.push(p); continue; }
-    const k = dayKey(new Date(p.publishedAt));
+    const k = zonedDateKey(p.publishedAt);
     const list = byDay.get(k);
     if (list) list.push(p); else byDay.set(k, [p]);
   }

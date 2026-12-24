@@ -57,7 +57,8 @@ export default function AssistantAdmin() {
   useEffect(() => {
     if (instrData) setInstructions(instrData.instructions || "");
   }, [instrData]);
-  useUnsavedGuard(!!instrData && instructions !== (instrData.instructions || ""));
+  const instrDirty = !!instrData && instructions !== (instrData.instructions || "");
+  useUnsavedGuard(instrDirty);
   // Vide : réinitialise le cadrage global. Le cache suit aussitôt, sinon la page rouverte montrait
   // l'ancienne version, qu'un nouvel enregistrement remettait en place.
   const saveInstr = useMutation({
@@ -170,8 +171,8 @@ export default function AssistantAdmin() {
   return (
     <AppLayout>
       <PageHeader
-        title="Naturobot, base de connaissances"
-        subtitle="Instructions et supports de cours utilisés par Naturobot (réservé à l'admin)."
+        title="Naturobot (admin)"
+        subtitle="Base de connaissances : les instructions et les supports de cours que Naturobot utilise."
         icon={Sparkles}
       />
 
@@ -200,12 +201,12 @@ export default function AssistantAdmin() {
                 variant="ghost"
                 onClick={onResetInstructions}
                 disabled={saveInstr.isPending || (!instructions && !instrData?.instructions)}
-                className="text-muted-foreground hover:text-destructive"
+                className="text-destructive"
                 data-testid="button-reset-instructions"
               >
                 Réinitialiser
               </Button>
-              <Button onClick={() => saveInstr.mutate(instructions)} disabled={saveInstr.isPending} data-testid="button-save-instructions">
+              <Button onClick={() => saveInstr.mutate(instructions)} disabled={saveInstr.isPending || !instrDirty} data-testid="button-save-instructions">
                 Enregistrer
               </Button>
             </div>
@@ -277,21 +278,21 @@ export default function AssistantAdmin() {
                 </div>
                 <ul className="divide-y divide-border">
                   {list.map((d) => (
-                    <li key={d.id} className="flex items-center gap-3 py-2" data-testid={`doc-${d.id}`}>
-                      <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <li key={d.id} className="flex items-start gap-3 py-2.5" data-testid={`doc-${d.id}`}>
+                      <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold truncate text-heading">{d.title}</p>
-                        <p className="text-xs text-muted-foreground">
+                        <p className="line-clamp-2 break-words text-sm font-semibold text-heading" title={d.title}>{d.title}</p>
+                        <p className="truncate text-xs text-muted-foreground" title={d.filename ?? undefined}>
                           {(d.charCount || 0).toLocaleString("fr-FR")} caractères{d.filename ? ` · ${d.filename}` : ""}
                         </p>
                         {d.status === "processing" && (
-                          <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> Indexation en cours, pas encore utilisé par Naturobot
+                          <p className="flex items-start gap-1 text-xs text-muted-foreground">
+                            <Loader2 className="mt-0.5 h-3 w-3 shrink-0 animate-spin" aria-hidden="true" /> Indexation en cours, pas encore utilisé par Naturobot
                           </p>
                         )}
                         {d.status === "error" && (
-                          <p className="text-xs text-destructive flex items-center gap-1">
-                            <AlertCircle className="h-3 w-3" /> {d.error || "Erreur d'indexation"}
+                          <p className="flex items-start gap-1 text-xs text-destructive">
+                            <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" /> <span className="min-w-0 break-words">{d.error || "Erreur d'indexation"}</span>
                           </p>
                         )}
                       </div>
@@ -300,7 +301,7 @@ export default function AssistantAdmin() {
                         size="icon"
                         aria-label={`Supprimer ${d.title}`}
                         onClick={() => del(d)}
-                        className="text-muted-foreground hover:text-destructive"
+                        className="text-destructive"
                         data-testid={`button-delete-doc-${d.id}`}
                       >
                         <Trash2 />

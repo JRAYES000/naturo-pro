@@ -38,10 +38,10 @@ test("slugify et pickRandom", () => {
   assert.equal(pickRandom([], undefined), undefined);
 });
 
-test("dates — aller-retour input date ↔ timestamp à midi local", async () => {
+test("dates — aller-retour input date ↔ midi au cabinet, quel que soit le fuseau du poste", async () => {
   const { toDateInputValue, fromDateInputValue } = await import("./studio-content");
   const ms = fromDateInputValue("2026-10-31")!;
-  assert.equal(new Date(ms).getHours(), 12);
+  assert.equal(new Date(ms).toISOString(), "2026-10-31T11:00:00.000Z");
   assert.equal(toDateInputValue(ms), "2026-10-31");
   assert.equal(fromDateInputValue("31/10/2026"), null);
   assert.equal(toDateInputValue(null), "");
@@ -69,8 +69,8 @@ test("groupPostsByDay — sépare datés et non datés", async () => {
 test("isPlausibleDate et isOverdue", async () => {
   const { isPlausibleDate, isOverdue } = await import("./studio-content");
   assert.deepEqual(["2026-12-24", "0002-12-24", "", "2026-12"].map(isPlausibleDate), [true, false, false, false]);
-  const now = new Date(2026, 11, 24, 9);
-  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+  const now = new Date("2026-12-24T08:00:00Z");
+  const at = (day: number, hour: number) => Date.UTC(2026, 11, day, hour - 1);
   assert.equal(isOverdue({ status: "a_publier", publishedAt: at(23, 12) }, now), true);
   assert.equal(isOverdue({ status: "a_publier", publishedAt: at(24, 0) }, now), false);
   assert.equal(isOverdue({ status: "publie", publishedAt: at(1, 12) }, now), false);

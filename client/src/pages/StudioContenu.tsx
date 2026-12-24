@@ -3,20 +3,26 @@ import { useQuery, useMutation, useIsMutating } from "@tanstack/react-query";
 import {
   Sparkles, Copy, Check, Save, Send, Loader2, Trash2, Image as ImageIcon, Download, Instagram, Facebook,
   Layers, Film, Smartphone, Users, Hash, Shuffle, RotateCcw, Pencil, Search, CircleStop, ArrowRight, Repeat,
-  Lightbulb, CalendarDays, List, ChevronLeft, ChevronRight, Undo2, MoreHorizontal, TriangleAlert, Eye, type LucideIcon,
+  Lightbulb, CalendarDays, List, ChevronLeft, ChevronRight, Undo2, MoreHorizontal, Eye, type LucideIcon,
 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Field } from "@/components/Field";
+import { FilterChip } from "@/components/FilterChip";
 import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
+import { Notice } from "@/components/Notice";
+import { AiQuota, useAiQuota } from "@/components/assistant/AiQuota";
 import { NaturobotTabs } from "@/components/assistant/NaturobotTabs";
 import { StudioIntroBanner } from "@/components/assistant/StudioIntroBanner";
-import { EMPTY_RESULT, patchDraft, readDraft, snapshot, useStudioDraft, type TopicType } from "@/components/assistant/studio-draft";
+import { EMPTY_RESULT, patchDraft, readDraft, resultOf, snapshot, useStudioDraft, type ContentMeta, type TopicType } from "@/components/assistant/studio-draft";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -29,10 +35,12 @@ import { useToast } from "@/hooks/use-toast";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { renderCarouselSlides, buildCaptionFile, compressBackground, type CarouselDeck, type RenderedSlide } from "@/lib/slide-canvas";
 import { triggerDownload } from "@/lib/download";
+import { formatDateCourteCabinet, formatJourCabinet, plural } from "@/lib/format";
 import { createZip, type ZipEntry } from "@/lib/zip";
 import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";
 import { stripMarkdown } from "@shared/markdown";
+import { zonedDateKey } from "@shared/zoned-time";
 import {
   filterContentPosts, countByStatus, captionLength, countHashtags, slugify, pickRandom, isPlausibleDate, isOverdue, truncatedNotice,
   toDateInputValue, fromDateInputValue, buildMonthGrid, groupPostsByDay, dayKey, type ContentFormat, type StudioChannel as Channel,
@@ -72,13 +80,12 @@ const REWRITES: { id: RewriteAction; label: string }[] = [
   { id: "accroche", label: "Nouvelle accroche" },
   { id: "cta", label: "Appel à l'action renforcé" },
 ];
-interface AiUsage { today: number; dailyLimit: number; }
 const POSTS_KEY = ["/api/content/posts"];
 const refreshUsage = () => queryClient.invalidateQueries({ queryKey: ["/api/ai-usage"] });
 
+const CHANNEL_LABELS: Record<string, string> = { instagram: "Instagram", facebook: "Facebook" };
 const isFormat = (f: string): f is ContentFormat => f in FORMAT_LABELS;
 const isChannel = (c: string): c is Channel => c === "instagram" || c === "facebook";
-const formatDate = (ms: number) => new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 const NOT_AUTOMATIC = "Rien n'est publié automatiquement : c'est vous qui publiez.";
 const CHIP = "rounded-md px-3 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 tactile:min-h-11";
 const LINK = "rounded-sm text-xs font-semibold text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11";
@@ -114,10 +121,7 @@ async function write(path: string, body: unknown, begin: () => void, before = re
     }
     if (!text.trim()) throw new Error("La rédaction a échoué, réessayez dans un instant.");
   } catch (e) {
-    if (!text.trim()) {
-      const { text: shown, meta, postId, saved, deck, deckSource, background, previous } = before;
-      patchDraft({ text: shown, meta, postId, saved, deck, deckSource, background, previous });
-    }
+    if (!text.trim()) patchDraft({ ...resultOf(before), previous: before.previous });
     if (ctrl.signal.aborted) return;
     throw text.trim() ? new Error("La rédaction s'est interrompue avant la fin. Le texte reçu est affiché, il est incomplet.") : e;
   } finally {
@@ -126,12 +130,15 @@ async function write(path: string, body: unknown, begin: () => void, before = re
   }
 }
 
-function StepTitle({ n, children }: { n: number; children: ReactNode }) {
+function StepTitle({ n, children, action }: { n: number; children: ReactNode; action?: ReactNode }) {
   return (
-    <h2 className="mb-2 flex items-center gap-2 text-sm">
-      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs">{n}</span>
-      {children}
-    </h2>
+    <div className="mb-2 flex items-center justify-between gap-2">
+      <h2 className="flex items-center gap-2 text-sm">
+        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs">{n}</span>
+        {children}
+      </h2>
+      {action}
+    </div>
   );
 }
 
@@ -170,8 +177,7 @@ function StudioContenu() {
   }, [unsaved]);
 
   const { data: sources, isError: sourcesFailed, refetch: refetchSources } = useQuery<IdeaSources>({ queryKey: ["/api/content/idea-sources"], staleTime: 5 * 60_000 });
-  const { data: usage } = useQuery<AiUsage>({ queryKey: ["/api/ai-usage"] });
-  const remaining = usage ? Math.max(0, usage.dailyLimit - usage.today) : null;
+  const quota = useAiQuota();
   const postsQuery = useQuery<ContentPost[]>({ queryKey: POSTS_KEY });
   const posts = postsQuery.data ?? [];
 
@@ -193,7 +199,6 @@ function StudioContenu() {
     mutationKey: ["studio", "text"],
     mutationFn: async () => {
       setEditing(false);
-      resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       await write("/api/content/generate", { channel, format, topicType, topic }, () =>
         patchDraft({ ...EMPTY_RESULT, meta: { channel, format, topic: topic.trim() }, previous: snapshot(false) ?? previous }));
     },
@@ -216,8 +221,8 @@ function StudioContenu() {
   function restorePrevious() {
     if (!previous) return;
     const { rewrite, ...before } = previous;
-    // Après une retouche, c'est toujours la même fiche ; après « Autre version », celle d'avant.
-    patchDraft({ ...before, ...(rewrite ? { postId: draft.postId, saved: false } : {}), previous: null });
+    // Après une retouche, c'est toujours la même fiche ; sinon celle d'avant, avec ses réglages.
+    patchDraft({ ...before, ...(rewrite ? { postId: draft.postId, saved: false } : before.meta && settingsOf(before.meta)), previous: null });
     setEditing(false);
   }
 
@@ -283,8 +288,20 @@ function StudioContenu() {
   const streaming = useIsMutating({ mutationKey: ["studio", "text"] }) > 0;
   // Une rédaction lancée pendant la création des images les attacherait au mauvais texte.
   const drawing = useIsMutating({ mutationKey: ["studio", "slides"] }) > 0;
-  const quotaReached = remaining === 0;
-  const canGenerate = !!topic.trim() && !streaming && !drawing && !quotaReached;
+  const canGenerate = !!topic.trim() && !streaming && !drawing && !quota.reached;
+
+  // Au téléphone, le résultat est sous le formulaire : on y va quand il se rédige ou qu'on rouvre un contenu.
+  const generating = genMut.isPending && streaming;
+  const [reopened, setReopened] = useState(false);
+  useEffect(() => {
+    if (!generating && !reopened) return;
+    // À l'image suivante : l'onglet « Créer » n'est monté qu'un rendu après le changement d'onglet.
+    const frame = requestAnimationFrame(() => {
+      resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setReopened(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [generating, reopened]);
 
   const confirmReplace = async () => !unsaved || confirm({
     title: "Remplacer le contenu affiché ?",
@@ -311,11 +328,15 @@ function StudioContenu() {
   const setChannel = (c: Channel) => patchDraft({ channel: c });
   const setFormat = (f: ContentFormat) => patchDraft({ format: f });
   const setTopic = (t: string, type: TopicType) => patchDraft({ topic: t.slice(0, 200), topicType: type });
+  /** Champ du formulaire où ce sujet se montre. */
+  const topicTypeOf = (t: string): TopicType =>
+    sources?.clientThemes.some((c) => c.theme === t) ? "client_theme" : sources?.predefinedThemes.includes(t) ? "theme" : "libre";
+  const settingsOf = ({ channel, format, topic }: ContentMeta) => ({ channel, format, topic, topicType: topicTypeOf(topic) });
   function pickAngle(a: Angle) { setTopic(a.title, "client_theme"); if (isFormat(a.suggestedFormat)) setFormat(a.suggestedFormat); }
   function surprise() {
     const pool = [...(sources?.clientThemes.map((t) => t.theme) ?? []), ...(sources?.predefinedThemes ?? [])];
     const t = pickRandom(pool, topic);
-    if (t) setTopic(t, sources?.clientThemes.some((c) => c.theme === t) ? "client_theme" : "theme");
+    if (t) setTopic(t, topicTypeOf(t));
   }
   async function copyOut() {
     if (!(await copyText(plain, "Contenu copié", "Collez-le dans votre publication."))) return;
@@ -323,7 +344,8 @@ function StudioContenu() {
     setTimeout(() => setCopied(false), 1500);
   }
   function reuse(p: ContentPost) {
-    setTopic(p.theme || p.title, "libre");
+    const t = (p.theme || p.title).slice(0, 200);
+    setTopic(t, topicTypeOf(t));
     if (isChannel(p.channel)) setChannel(p.channel);
     if (isFormat(p.format)) setFormat(p.format);
     setTab("creer");
@@ -332,12 +354,15 @@ function StudioContenu() {
   /** Rouvre une fiche de « Mes contenus » ici, pour lui créer des visuels. */
   async function reopen(p: ContentPost) {
     if (streaming || drawing || !isChannel(p.channel) || !isFormat(p.format) || !(await confirmReplace())) return;
-    patchDraft({
-      ...EMPTY_RESULT, text: p.body, postId: p.id, saved: true, previous: snapshot(false) ?? previous,
-      meta: { channel: p.channel, format: p.format, topic: (p.theme || p.title).slice(0, 200) },
-    });
+    const opened: ContentMeta = { channel: p.channel, format: p.format, topic: (p.theme || p.title).slice(0, 200) };
+    // Les réglages suivent le contenu ouvert, sinon ils en décrivent un autre. Un sujet tapé et pas encore généré se dit.
+    const typed = topic.trim();
+    if (typed && typed !== draft.meta?.topic && typed !== opened.topic)
+      toast({ title: "Réglages repris du contenu ouvert", description: `Ils remplacent votre sujet « ${typed} ».` });
+    patchDraft({ ...EMPTY_RESULT, ...settingsOf(opened), text: p.body, postId: p.id, saved: true, previous: snapshot(false) ?? previous, meta: opened });
     setEditing(false);
     setTab("creer");
+    setReopened(true);
   }
 
   // Ce que la praticienne colle : le texte sans marqueurs de mise en forme.
@@ -345,6 +370,7 @@ function StudioContenu() {
   const length = text ? captionLength(plain, meta.channel) : null;
   const hashtags = countHashtags(plain);
   const cutNotice = visualsStale ? null : truncatedNotice(rendered);
+  const empty = !text && !streaming;
 
   return (
     <AppLayout>
@@ -364,15 +390,13 @@ function StudioContenu() {
             {/* Réglages */}
             <div className="card-naturo min-w-0 space-y-5 p-4 sm:p-6">
               <div>
-                <div className="flex items-start justify-between gap-2">
-                  <StepTitle n={1}>Choisissez un sujet</StepTitle>
-                  <Button variant="ghost" size="sm" className="-mt-1.5 px-2" onClick={surprise}
-                    disabled={!sources} data-testid="button-surprise-topic">
+                <StepTitle n={1} action={
+                  <Button variant="ghost" size="sm" className="-mr-2 px-2" onClick={surprise} disabled={!sources} data-testid="button-surprise-topic">
                     <Shuffle /> Au hasard
                   </Button>
-                </div>
+                }>Choisissez un sujet</StepTitle>
 
-                <p className="mb-1.5 text-xs font-semibold text-muted-foreground">Inspiré de vos clientes</p>
+                <p className="mb-1.5 text-sm font-semibold" id="studio-client-themes">Inspiré de vos clientes</p>
                 {sourcesFailed ? (
                   <p className="text-xs text-destructive" role="alert">
                     Les thèmes n'ont pas pu être chargés.{" "}
@@ -380,21 +404,15 @@ function StudioContenu() {
                   </p>
                 ) : sources?.clientThemes?.length ? (
                   <>
-                    <div className="mb-2 flex flex-wrap gap-2">
+                    <div className="mb-2 flex flex-wrap gap-2" role="group" aria-labelledby="studio-client-themes">
                       {sources.clientThemes.map((t) => (
-                        <button key={t.theme} type="button" onClick={() => setTopic(t.theme, "client_theme")}
-                          aria-pressed={topicType === "client_theme" && topic === t.theme}
-                          className={`${CHIP} ${
-                            topicType === "client_theme" && topic === t.theme
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-secondary text-primary hover:bg-secondary/70"
-                          }`}
-                          data-testid={`chip-client-theme-${t.theme}`}>
-                          {t.theme} ({t.count})
-                        </button>
+                        <FilterChip key={t.theme} active={topicType === "client_theme" && topic === t.theme} count={t.count}
+                          onClick={() => setTopic(t.theme, "client_theme")} className="max-w-full whitespace-normal text-left" testid={`chip-client-theme-${t.theme}`}>
+                          {t.theme}
+                        </FilterChip>
                       ))}
                     </div>
-                    <Button variant="outline" size="sm" disabled={suggestMut.isPending || quotaReached}
+                    <Button variant="outline" size="sm" disabled={suggestMut.isPending || quota.reached}
                       onClick={() => suggestMut.mutate(sources.clientThemes.map((t) => t.theme).slice(0, 10))}
                       data-testid="button-suggest-angles">
                       {suggestMut.isPending ? <Loader2 className="animate-spin" /> : <Lightbulb />}
@@ -425,8 +443,8 @@ function StudioContenu() {
                   </div>
                 ) : null}
 
-                <div className="mt-3">
-                  <label className="text-xs font-semibold text-muted-foreground" htmlFor="studio-theme">Thème</label>
+                <div className="mt-4 space-y-1.5">
+                  <Label htmlFor="studio-theme">Thème</Label>
                   <Select value={topicType === "theme" ? topic : ""} onValueChange={(v) => setTopic(v, "theme")}>
                     <SelectTrigger id="studio-theme" disabled={!sources} data-testid="select-theme"><SelectValue placeholder="Choisir un thème" /></SelectTrigger>
                     <SelectContent>
@@ -435,13 +453,12 @@ function StudioContenu() {
                   </Select>
                 </div>
 
-                <div className="mt-3">
-                  <label className="text-xs font-semibold text-muted-foreground" htmlFor="studio-topic">Ou un sujet libre</label>
+                <Field label="Ou un sujet libre" className="mt-4">
                   <Input id="studio-topic" value={topicType === "libre" ? topic : ""} maxLength={200}
                     onChange={(e) => setTopic(e.target.value, "libre")}
                     onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); void generate(); } }}
                     placeholder="Ex. magnésium, jeûne intermittent…" data-testid="input-topic" />
-                </div>
+                </Field>
               </div>
 
               <div>
@@ -477,7 +494,7 @@ function StudioContenu() {
                 <StepTitle n={3}>Générez</StepTitle>
                 {topic.trim() ? (
                   <p className="mb-2 break-words text-xs text-muted-foreground" data-testid="text-selected-topic">
-                    Sujet : <span className="font-semibold text-foreground">{topic}</span> · {FORMAT_LABELS[format]} · {channel === "instagram" ? "Instagram" : "Facebook"}
+                    Sujet : <span className="font-semibold text-foreground">{topic}</span> · {FORMAT_LABELS[format]} · {CHANNEL_LABELS[channel]}
                   </p>
                 ) : (
                   <p className="mb-2 text-xs text-muted-foreground">Choisissez d'abord un sujet à l'étape 1.</p>
@@ -488,10 +505,8 @@ function StudioContenu() {
                   {streaming ? "Rédaction en cours…" : "Générer"}
                 </Button>
                 <p className="mt-1 text-center text-xs text-muted-foreground" data-testid="text-ai-quota">
-                  {remaining === null ? null
-                    : quotaReached ? <span className="font-semibold text-destructive">Limite du jour atteinte ({usage!.dailyLimit} demandes à l'IA). Elle se remet à zéro demain.</span>
-                    : <>Il vous reste <strong className="text-foreground">{remaining}</strong> demande{remaining > 1 ? "s" : ""} à l'IA aujourd'hui</>}
-                  {quotaReached ? null : <span className="hidden lg:block">Raccourci : Ctrl + Entrée</span>}
+                  <AiQuota quota={quota} />
+                  {quota.reached ? null : <span className="hidden lg:block">Raccourci : Ctrl + Entrée</span>}
                 </p>
               </div>
 
@@ -516,14 +531,16 @@ function StudioContenu() {
             </div>
 
             {/* Résultat */}
-            <div ref={resultRef} className="card-naturo min-h-[300px] min-w-0 scroll-mt-4 p-4 sm:p-6" aria-busy={streaming}>
+            {/* Collante tant qu'elle tient dans l'écran : on la garde sous les yeux en descendant vers « Générer ». */}
+            <div ref={resultRef} aria-busy={streaming}
+              className={`card-naturo min-h-[300px] min-w-0 scroll-mt-20 p-4 sm:p-6 md:scroll-mt-4 ${empty ? "hidden lg:block" : streaming ? "max-lg:min-h-[75vh]" : ""} ${deck || plain.length > 1200 ? "" : "lg:sticky lg:top-6"}`}>
               <p className="sr-only" role="status">{streaming ? "Rédaction en cours" : text ? "Contenu affiché" : ""}</p>
-              {text || streaming ? (
+              {!empty ? (
                 <>
                   <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
                     <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 text-xs">
-                      <span className="rounded-sm bg-secondary px-2 py-0.5 font-semibold text-primary">{FORMAT_LABELS[meta.format]}</span>
-                      <span className="rounded-sm bg-secondary px-2 py-0.5 text-primary">{meta.channel === "instagram" ? "Instagram" : "Facebook"}</span>
+                      <Badge variant="secondary">{FORMAT_LABELS[meta.format]}</Badge>
+                      <Badge variant="secondary">{CHANNEL_LABELS[meta.channel]}</Badge>
                       {meta.topic ? <span className="max-w-full truncate text-muted-foreground sm:max-w-[240px]" title={meta.topic}>{meta.topic}</span> : null}
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -580,7 +597,7 @@ function StudioContenu() {
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3" data-testid="rewrite-bar">
                       <span className="flex items-center gap-1 text-xs font-semibold text-muted-foreground"><Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> Retoucher :</span>
                       {REWRITES.map((r) => (
-                        <button key={r.id} type="button" disabled={quotaReached || drawing || !text.trim()} onClick={() => rewriteMut.mutate(r.id)}
+                        <button key={r.id} type="button" disabled={quota.reached || drawing || !text.trim()} onClick={() => rewriteMut.mutate(r.id)}
                           className={`${CHIP} bg-secondary text-primary hover:bg-secondary/70`}
                           data-testid={`button-rewrite-${r.id}`}>
                           {r.label}
@@ -599,7 +616,7 @@ function StudioContenu() {
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-sm">Visuels du carrousel</h2>
                         <div className="flex flex-wrap gap-2">
-                          <Button size="sm" variant="outline" disabled={drawing || quotaReached}
+                          <Button size="sm" variant="outline" disabled={drawing || quota.reached}
                             onClick={() => slidesMut.mutate(text)} data-testid="button-generate-visuals">
                             {drawing ? <Loader2 className="animate-spin" /> : <ImageIcon />}
                             {drawing ? "Création des images…" : deck ? "Régénérer les visuels" : "Générer les visuels"}
@@ -612,10 +629,9 @@ function StudioContenu() {
                         </div>
                       </div>
                       {visualsStale || cutNotice ? (
-                        <p className="mb-3 flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="status" data-testid="text-visuals-notice">
-                          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                        <Notice tone="warning" role="status" className="mb-3" testid="text-visuals-notice">
                           {visualsStale ? "Le texte a changé depuis la création des visuels. Régénérez-les pour les télécharger ou les enregistrer." : cutNotice}
-                        </p>
+                        </Notice>
                       ) : null}
                       {drawing && !deck ? (
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -670,8 +686,8 @@ function StudioContenu() {
 
 type PostPatch = { body?: string; title?: string; status?: string; publishedAt?: number | null; slidesJson?: null; backgroundImage?: null };
 const WEEKDAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
-const STATUS_DOT: Record<string, string> = { brouillon: "bg-muted-foreground/60", a_publier: "bg-amber-500", publie: "bg-primary" };
-const StatusDot = ({ status }: { status: string }) => <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[status] || STATUS_DOT.brouillon}`} aria-hidden="true" />;
+const STATUS_DOT: Record<string, string> = { brouillon: "bg-muted-foreground/60", a_publier: "bg-amber-500 dark:bg-amber-400", publie: "bg-primary" };
+const StatusDot = ({ status, className = "" }: { status: string; className?: string }) => <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[status] || STATUS_DOT.brouillon} ${className}`} aria-hidden="true" />;
 
 /**
  * Date de publication. La saisie reste locale jusqu'à ce qu'elle soit finie (sortie du champ, Entrée,
@@ -747,7 +763,7 @@ function ContentLibrary({ posts, loading, onReuse, onReopen, onCreate }: { posts
       if (v.body !== undefined || v.title !== undefined) { setEditingId(null); toast({ title: "Modifications enregistrées", variant: "success" }); }
       else if (v.status) toast({ title: `Statut : ${STATUS_LABELS[v.status]}`, description: v.status === "a_publier" ? NOT_AUTOMATIC : undefined, variant: "success" });
       else if (v.publishedAt !== undefined) toast(v.publishedAt
-        ? { title: `${post.status === "publie" ? "Publié" : "À publier vous-même"} le ${formatDate(v.publishedAt)}`, description: post.status === "publie" ? undefined : NOT_AUTOMATIC, variant: "success" }
+        ? { title: `${post.status === "publie" ? "Publié" : "À publier vous-même"} le ${formatDateCourteCabinet(v.publishedAt)}`, description: post.status === "publie" ? undefined : NOT_AUTOMATIC, variant: "success" }
         : { title: "Date retirée", variant: "success" });
       // Le même contenu est peut-être ouvert dans « Créer » : il suit la correction.
       if (v.body !== undefined && readDraft().postId === v.id) patchDraft({ ...EMPTY_RESULT, meta: readDraft().meta, text: v.body, postId: v.id, saved: true, previous: null });
@@ -837,13 +853,11 @@ function ContentLibrary({ posts, loading, onReuse, onReopen, onCreate }: { posts
           </SelectContent>
         </Select>
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrer par statut">
         {(["all", ...STATUS_ORDER] as const).map((s) => (
-          <button key={s} type="button" onClick={() => setStatusFilter(s)} aria-pressed={statusFilter === s}
-            className={`${CHIP} ${statusFilter === s ? "bg-primary text-primary-foreground" : "bg-secondary text-primary hover:bg-secondary/70"}`}
-            data-testid={`filter-${s}`}>
-            {s === "all" ? "Tous" : STATUS_LABELS[s]} ({counts[s]})
-          </button>
+          <FilterChip key={s} active={statusFilter === s} onClick={() => setStatusFilter(s)} count={counts[s]} testid={`filter-${s}`}>
+            {s === "all" ? "Tous" : STATUS_LABELS[s]}
+          </FilterChip>
         ))}
       </div>
 
@@ -871,25 +885,26 @@ function ContentLibrary({ posts, loading, onReuse, onReopen, onCreate }: { posts
 
 // Calendrier éditorial : chaque contenu est placé à sa date de publication (prévue ou réelle).
 function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; onOpen: (id: number) => void; onPlan: (id: number, ms: number | null) => void }) {
-  const now = new Date();
+  const todayKey = zonedDateKey(Date.now());
+  const thisMonth = { y: Number(todayKey.slice(0, 4)), m: Number(todayKey.slice(5, 7)) - 1 };
   const phone = useIsMobile();
-  const [cursor, setCursor] = useState({ y: now.getFullYear(), m: now.getMonth() });
-  const [day, setDay] = useState(() => dayKey(now));
+  const [cursor, setCursor] = useState(thisMonth);
+  const [day, setDay] = useState(todayKey);
   const weeks = useMemo(() => buildMonthGrid(cursor.y, cursor.m), [cursor]);
   const { byDay, undated } = useMemo(() => groupPostsByDay(posts), [posts]);
-  const todayKey = dayKey(now);
   const monthLabel = new Date(cursor.y, cursor.m, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
   const move = (delta: number) => setCursor((c) => { const d = new Date(c.y, c.m + delta, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
   const dayPosts = byDay.get(day) ?? [];
-  const dateLabel = (k: string) => new Date(fromDateInputValue(k)!).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  const dateLabel = (k: string) => formatJourCabinet(fromDateInputValue(k)!);
 
-  const postButton = (p: ContentPost) => (
+  /** `row` : une ligne entière (liste du jour) ; sinon une étiquette dans une case du mois. */
+  const postButton = (p: ContentPost, row: boolean) => (
     <button key={p.id} type="button" onClick={() => onOpen(p.id)} title={`${p.title} · ${STATUS_LABELS[p.status] || p.status}`}
-      className={`flex w-full items-center gap-1.5 rounded-sm bg-secondary/60 px-1.5 text-left leading-tight hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${phone ? "min-h-11 px-3 text-sm" : "py-0.5 text-xs"}`}
-      data-testid={`calendar-post-${p.id}`}>
-      <StatusDot status={p.status} />
-      <span className={phone ? "min-w-0 flex-1 break-words py-1" : "truncate"}>{p.theme || p.title}</span>
-      {phone ? <span className="shrink-0 text-xs text-muted-foreground">{STATUS_LABELS[p.status]}</span> : null}
+      className={`flex w-full gap-1.5 rounded-sm bg-secondary/60 text-left leading-tight hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${row ? "min-h-9 items-center px-3 text-sm tactile:min-h-11" : "items-start px-1.5 py-0.5 text-xs"}`}
+      data-testid={row && !phone ? `day-post-${p.id}` : `calendar-post-${p.id}`}>
+      <StatusDot status={p.status} className={row ? "" : "mt-1"} />
+      <span className={row ? "min-w-0 flex-1 break-words py-1" : "line-clamp-2 min-w-0 break-words"}>{p.title || p.theme}</span>
+      {row ? <span className="shrink-0 text-xs text-muted-foreground">{STATUS_LABELS[p.status]}</span> : null}
     </button>
   );
 
@@ -900,8 +915,8 @@ function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; on
           <Button variant="outline" size="icon" aria-label="Mois précédent" onClick={() => move(-1)} data-testid="button-month-prev"><ChevronLeft /></Button>
           <div className="text-center">
             <h2 className="text-base first-letter:uppercase" data-testid="text-calendar-month">{monthLabel}</h2>
-            {cursor.y !== now.getFullYear() || cursor.m !== now.getMonth() ? (
-              <button type="button" className={LINK} onClick={() => { setCursor({ y: now.getFullYear(), m: now.getMonth() }); setDay(todayKey); }}>Aujourd'hui</button>
+            {cursor.y !== thisMonth.y || cursor.m !== thisMonth.m ? (
+              <button type="button" className={LINK} onClick={() => { setCursor(thisMonth); setDay(todayKey); }}>Aujourd'hui</button>
             ) : null}
           </div>
           <Button variant="outline" size="icon" aria-label="Mois suivant" onClick={() => move(1)} data-testid="button-month-next"><ChevronRight /></Button>
@@ -918,7 +933,7 @@ function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; on
             // Au téléphone, une case ne tient pas un titre : des pastilles, et la liste du jour dessous.
             return phone ? (
               <button key={k} type="button" onClick={() => setDay(k)} aria-pressed={k === day}
-                aria-label={`${dateLabel(k)}, ${items.length ? `${items.length} contenu${items.length > 1 ? "s" : ""} : ${items.map((p) => `${p.theme || p.title} (${STATUS_LABELS[p.status]})`).join(", ")}` : "aucun contenu"}`}
+                aria-label={`${dateLabel(k)}, ${items.length ? `${plural(items.length, "contenu")} : ${items.map((p) => `${p.title || p.theme} (${STATUS_LABELS[p.status]})`).join(", ")}` : "aucun contenu"}`}
                 className={`flex min-h-12 flex-col items-center gap-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${k === day ? "bg-secondary" : outside ? "bg-muted" : "bg-card"}`}
                 data-testid={`calendar-day-${k}`}>
                 {number}
@@ -928,8 +943,18 @@ function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; on
               <div key={k} className={`min-h-[92px] min-w-0 p-1 ${outside ? "bg-muted" : "bg-card"}`} data-testid={`calendar-day-${k}`}>
                 <div className="mb-0.5">{number}</div>
                 <div className="space-y-0.5">
-                  {items.slice(0, 3).map(postButton)}
-                  {items.length > 3 ? <p className="px-1 text-xs text-muted-foreground">+{items.length - 3} autre{items.length - 3 > 1 ? "s" : ""}</p> : null}
+                  {items.slice(0, 3).map((p) => postButton(p, false))}
+                  {items.length > 3 ? (
+                    <Popover>
+                      <PopoverTrigger className={`${LINK} px-1`} aria-label={`Voir les ${items.length} contenus du ${dateLabel(k)}`} data-testid={`button-day-more-${k}`}>
+                        +{plural(items.length - 3, "autre")}
+                      </PopoverTrigger>
+                      <PopoverContent align="start" className="w-80 space-y-2">
+                        <h3 className="text-sm first-letter:uppercase">{dateLabel(k)}</h3>
+                        <div className="max-h-72 space-y-1.5 overflow-y-auto">{items.map((p) => postButton(p, true))}</div>
+                      </PopoverContent>
+                    </Popover>
+                  ) : null}
                 </div>
               </div>
             );
@@ -941,7 +966,7 @@ function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; on
         {phone ? (
           <div className="mt-3 space-y-2 border-t border-border pt-3" aria-live="polite" data-testid="calendar-day-list">
             <h3 className="text-sm first-letter:uppercase">{dateLabel(day)}</h3>
-            {dayPosts.length ? dayPosts.map(postButton) : <p className="text-sm text-muted-foreground">Aucun contenu ce jour-là.</p>}
+            {dayPosts.length ? dayPosts.map((p) => postButton(p, true)) : <p className="text-sm text-muted-foreground">Aucun contenu ce jour-là.</p>}
           </div>
         ) : null}
       </div>
@@ -951,15 +976,15 @@ function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; on
         {undated.length ? (
           <>
             <p className="mb-2 text-xs text-muted-foreground">Choisissez une date pour placer chaque contenu dans votre calendrier. {NOT_AUTOMATIC}</p>
-            <div className="space-y-2">
+            <ul className="max-w-3xl divide-y divide-border">
               {undated.map((p) => (
-                <div key={p.id} className="flex flex-wrap items-center gap-2">
-                  <button type="button" className="min-w-[160px] flex-1 truncate rounded-sm text-left text-sm hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11" onClick={() => onOpen(p.id)}>{p.title}</button>
+                <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
+                  <button type="button" className="min-w-[140px] flex-1 rounded-sm text-left text-sm hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11" onClick={() => onOpen(p.id)}><span className="line-clamp-2 break-words">{p.title}</span></button>
                   <PlanDate value={null} onCommit={(ms) => { if (ms) onPlan(p.id, ms); }} max={p.status === "publie" ? todayKey : undefined}
                     aria-label={`Date de publication de ${p.title}`} data-testid={`input-plan-${p.id}`} />
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           </>
         ) : (
           <p className="text-xs text-muted-foreground">Tous vos contenus ont une date.</p>
@@ -981,28 +1006,37 @@ const PostCard = memo(function PostCard({ post: p, dateReset, practitionerName, 
   const [editTitle, setEditTitle] = useState(p.title);
   useEffect(() => { if (editing) { setEditBody(p.body); setEditTitle(p.title); } }, [editing, p.body, p.title]);
   const plain = stripMarkdown(p.body);
-  const long = plain.length > 420 || plain.split("\n").length > 7;
+  // Repliée : les trois premières lignes utiles, sans les lignes vides. « Copier » prend toujours le texte entier.
+  const preview = plain.replace(/\n\s*\n/g, "\n");
+  const long = plain.length > 200 || preview.split("\n").length > 3;
   const ChannelIcon = p.channel === "facebook" ? Facebook : Instagram;
   const changed = editBody !== p.body || editTitle.trim() !== p.title;
   useUnsavedGuard(editing && changed);
   const published = p.status === "publie";
   const overdue = isOverdue(p);
+  const canDraw = p.format === "carrousel" && !p.slidesJson;
 
   return (
     <div className={`card-naturo p-4 transition-colors sm:p-6 ${highlighted ? "border-primary bg-secondary/30" : ""}`} data-testid={`content-post-${p.id}`}>
-      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 max-w-full">
-          <h2 className="flex items-start gap-1.5 text-base"><ChannelIcon className="mt-1 h-4 w-4 shrink-0 text-primary" aria-label={p.channel === "facebook" ? "Facebook" : "Instagram"} /><span className="min-w-0 break-words">{p.title}</span></h2>
-          <p className="mt-0.5 text-xs text-muted-foreground" data-testid={`text-post-date-${p.id}`}>
-            Créé le {formatDate(p.createdAt)}
-            {p.slidesJson ? (
-              <span className="ml-2 inline-flex items-center gap-1 rounded-sm bg-primary/10 px-1.5 py-0.5 text-primary" data-testid={`badge-visuals-${p.id}`}>
-                <ImageIcon className="h-3 w-3" aria-hidden="true" /> Visuels
-              </span>
-            ) : null}
-          </p>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0 max-w-full lg:flex-1">
+          <h2 className="break-words text-base">{p.title}</h2>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <Badge variant="secondary" className="gap-1"><ChannelIcon className="h-3 w-3" aria-hidden="true" /> {CHANNEL_LABELS[p.channel] ?? p.channel}</Badge>
+            <Badge variant="secondary">{isFormat(p.format) ? FORMAT_LABELS[p.format] : p.format}</Badge>
+            {p.slidesJson ? <Badge variant="secondary" className="gap-1" data-testid={`badge-visuals-${p.id}`}><ImageIcon className="h-3 w-3" aria-hidden="true" /> Visuels</Badge> : null}
+            <span data-testid={`text-post-date-${p.id}`}>Créé le {formatDateCourteCabinet(p.createdAt)}</span>
+          </div>
         </div>
-        <div className="flex w-full items-center gap-2 sm:w-auto">
+        <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
+          {/* Sous le statut au téléphone, sur la même ligne à l'ordinateur. */}
+          <div className="order-last flex w-full flex-wrap items-center gap-2 text-xs lg:order-none lg:w-auto">
+            <label htmlFor={`date-${p.id}`} className={`flex items-center gap-1.5 ${overdue ? "font-semibold text-amber-800 dark:text-amber-300" : "text-muted-foreground"}`} data-testid={`text-plan-${p.id}`}>
+              <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {published ? "Publié le" : overdue ? "Pas encore publié, prévu le" : "À publier vous-même le"}
+            </label>
+            <PlanDate key={dateReset} id={`date-${p.id}`} value={p.publishedAt} onCommit={onDate} max={published ? zonedDateKey(Date.now()) : undefined} data-testid={`input-date-${p.id}`} />
+          </div>
           <Select value={p.status} onValueChange={onStatus}>
             <SelectTrigger className="h-8 min-w-0 flex-1 text-xs sm:w-[130px] sm:flex-none tactile:h-11" aria-label="Statut" data-testid={`select-status-${p.id}`}><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -1025,13 +1059,6 @@ const PostCard = memo(function PostCard({ post: p, dateReset, practitionerName, 
           </DropdownMenu>
         </div>
       </div>
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-        <label htmlFor={`date-${p.id}`} className={`flex items-center gap-1.5 ${overdue ? "font-semibold text-amber-800 dark:text-amber-300" : "text-muted-foreground"}`} data-testid={`text-plan-${p.id}`}>
-          <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {published ? "Publié le" : overdue ? `Prévu le ${formatDate(p.publishedAt!)}, pas encore publié` : "À publier vous-même le"}
-        </label>
-        <PlanDate key={dateReset} id={`date-${p.id}`} value={p.publishedAt} onCommit={onDate} max={published ? dayKey(new Date()) : undefined} data-testid={`input-date-${p.id}`} />
-      </div>
       {editing ? (
         <form className="space-y-3" onSubmit={(e) => {
           e.preventDefault();
@@ -1052,17 +1079,20 @@ const PostCard = memo(function PostCard({ post: p, dateReset, practitionerName, 
         </form>
       ) : (
         <>
-          <p className={`max-w-prose whitespace-pre-wrap break-words text-sm leading-relaxed ${long && !expanded ? "max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]" : ""}`} data-testid={`text-post-body-${p.id}`}>{plain}</p>
-          {long ? (
-            <button type="button" className={`${LINK} mt-1`} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} data-testid={`button-expand-${p.id}`}>
-              {expanded ? "Réduire" : "Lire tout"}
-            </button>
-          ) : null}
-          {p.slidesJson ? <PostVisuals key={p.slidesJson} post={p} practitionerName={practitionerName} /> : p.format === "carrousel" ? (
-            <div className="mt-2">
-              <Button variant="outline" size="sm" onClick={onReopen} data-testid={`button-visuals-create-${p.id}`}><ImageIcon /> Créer les visuels</Button>
+          <p className={`max-w-prose whitespace-pre-wrap break-words text-sm leading-relaxed ${long && !expanded ? "line-clamp-3" : ""}`} data-testid={`text-post-body-${p.id}`}>{long && !expanded ? preview : plain}</p>
+          {long || canDraw ? (
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+              {long ? (
+                <button type="button" className={LINK} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} data-testid={`button-expand-${p.id}`}>
+                  {expanded ? "Réduire" : "Lire tout"}
+                </button>
+              ) : null}
+              {canDraw ? (
+                <Button variant="outline" size="sm" onClick={onReopen} data-testid={`button-visuals-create-${p.id}`}><ImageIcon /> Créer les visuels</Button>
+              ) : null}
             </div>
           ) : null}
+          {p.slidesJson ? <PostVisuals key={p.slidesJson} post={p} practitionerName={practitionerName} /> : null}
         </>
       )}
     </div>
@@ -1121,7 +1151,7 @@ function PostVisuals({ post, practitionerName }: { post: ContentPost; practition
           {busy ? <Loader2 className="animate-spin" /> : <Download />} Télécharger (.zip)
         </Button>
       </div>
-      {cutNotice ? <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">{cutNotice}</p> : null}
+      {cutNotice ? <Notice tone="warning" className="mt-2">{cutNotice}</Notice> : null}
       {slides ? (
         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {slides.map((s) => (

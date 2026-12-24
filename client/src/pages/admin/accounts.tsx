@@ -1,7 +1,7 @@
 /** Ce que la liste des comptes et la fiche d'un compte partagent. */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { Shield } from "lucide-react";
+import { Shield, UserX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/EmptyState";
 import { LoadError } from "@/components/LoadError";
@@ -51,7 +51,15 @@ export function trialNote(u: AdminUser): string | null {
 export const canExtendTrial = (u: AdminUser) => u.plan === "free" || (u.plan === "trial" && !!u.trialEndsAt);
 
 export function AdminLoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry: () => unknown }) {
-  if ((error as ApiError).status !== 403) return <LoadError what={what} error={error} onRetry={onRetry} />;
+  const { status } = error as ApiError;
+  if (status === 404) return (
+    <EmptyState
+      icon={UserX}
+      title="Ce compte n'existe pas ou a été supprimé"
+      action={<Button asChild variant="outline"><Link href="/admin/users">Revenir aux comptes</Link></Button>}
+    />
+  );
+  if (status !== 403) return <LoadError what={what} error={error} onRetry={onRetry} />;
   return (
     <EmptyState
       icon={Shield}

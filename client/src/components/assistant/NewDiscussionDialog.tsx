@@ -5,6 +5,8 @@ import { Field } from "@/components/Field";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ASSISTANT_THEMES, THEME_OTHER } from "@shared/assistant-themes";
@@ -77,11 +79,15 @@ export function NewDiscussionDialog({
             </Field>
           ) : (
             <>
-              <Field label="Thématique">
-                <select value={theme} onChange={(e) => setTheme(e.target.value)} className="h-9 w-full rounded-md border border-border bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 tactile:text-base" data-testid="select-theme">
-                  {ASSISTANT_THEMES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </Field>
+              <div className="space-y-1.5">
+                <Label htmlFor="discussion-theme">Thématique</Label>
+                <Select value={theme} onValueChange={setTheme}>
+                  <SelectTrigger id="discussion-theme" data-testid="select-theme"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {ASSISTANT_THEMES.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
               {theme === THEME_OTHER && (
                 <Field label="Votre thématique" optional>
                   <Input value={customTheme} maxLength={120} onChange={(e) => setCustomTheme(e.target.value)} placeholder="Précisez la thématique" data-testid="input-custom-theme" />

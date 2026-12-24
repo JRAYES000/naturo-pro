@@ -13,9 +13,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
+import { formatDateCourteCabinet } from "@/lib/format";
 import { AdminLoadError, PlanBadge, activity, canExtendTrial, trialNote, useAccountActions, type AdminUser } from "./accounts";
-
-const shortDate = (ts: number) => new Date(ts).toLocaleDateString("fr-FR");
 
 function YesNo({ yes }: { yes: boolean }) {
   return yes
@@ -80,10 +79,10 @@ export default function AdminUsers() {
                 <thead>
                   <tr>
                     <th>Compte</th>
-                    <th>Formule</th>
+                    <th className="hidden sm:table-cell">Formule</th>
                     <th className="hidden lg:table-cell">E-mail vérifié</th>
                     <th className="hidden xl:table-cell">Configuration terminée</th>
-                    <th className="hidden md:table-cell">Inscription</th>
+                    <th className="hidden lg:table-cell">Inscription</th>
                     <th className="hidden xl:table-cell">Activité</th>
                     <th><span className="sr-only">Actions</span></th>
                   </tr>
@@ -91,21 +90,22 @@ export default function AdminUsers() {
                 <tbody>
                   {filtered.map((u) => (
                     <tr key={u.id} data-testid={`row-user-${u.id}`}>
-                      {/* max-w-0 : la colonne prend la place restante et coupe un nom ou un e-mail trop long. */}
-                      <td className="w-full max-w-0 md:w-[38%]">
-                        <Link href={`/admin/users/${u.id}`} className="group block">
-                          <span className="block truncate font-semibold group-hover:text-primary">{u.name}</span>
-                          <span className="block truncate text-muted-foreground">{u.email}</span>
+                      {/* max-w-0 : la colonne prend la place restante, un nom ou un e-mail long passe à la ligne. */}
+                      <td className="w-full max-w-0 lg:w-[38%]">
+                        <Link href={`/admin/users/${u.id}`} className="group block tactile:min-h-11">
+                          <span className="block break-words font-semibold group-hover:text-primary">{u.name}</span>
+                          <span className="block text-muted-foreground [overflow-wrap:anywhere]">{u.email}</span>
                         </Link>
                         <p className="hidden truncate text-xs text-muted-foreground md:block">/p/{u.slug}</p>
+                        <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground sm:hidden"><PlanBadge user={u} />{trialNote(u)}</p>
                       </td>
-                      <td className="whitespace-nowrap">
+                      <td className="hidden whitespace-nowrap sm:table-cell">
                         <PlanBadge user={u} />
                         {trialNote(u) && <p className="mt-1 text-xs text-muted-foreground">{trialNote(u)}</p>}
                       </td>
                       <td className="hidden lg:table-cell"><YesNo yes={!!u.emailVerifiedAt} /></td>
                       <td className="hidden xl:table-cell"><YesNo yes={!!u.onboardingCompletedAt} /></td>
-                      <td className="hidden whitespace-nowrap md:table-cell">{shortDate(u.createdAt)}</td>
+                      <td className="hidden whitespace-nowrap lg:table-cell">{formatDateCourteCabinet(u.createdAt)}</td>
                       <td className="hidden whitespace-nowrap text-muted-foreground xl:table-cell">
                         {activity(u).join(" · ").replace("rendez-vous", "RDV")}
                       </td>

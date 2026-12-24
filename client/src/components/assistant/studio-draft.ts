@@ -49,8 +49,9 @@ export const patchDraft = (patch: Partial<StudioDraft>): void => {
 };
 export const useStudioDraft = (): StudioDraft => useSyncExternalStore(subscribe, readDraft);
 
+/** Le contenu et ses visuels, sans les réglages du formulaire. */
+export const resultOf = ({ text, meta, postId, saved, deck, deckSource, background }: StudioDraft): Result =>
+  ({ text, meta, postId, saved, deck, deckSource, background });
+
 /** Contenu affiché, à garder pour « Version précédente ». */
-export function snapshot(rewrite: boolean): StudioDraft["previous"] {
-  const { text, meta, postId, saved, deck, deckSource, background } = readDraft();
-  return text ? { text, meta, postId, saved, deck, deckSource, background, rewrite } : null;
-}
+export const snapshot = (rewrite: boolean): StudioDraft["previous"] => (draft.text ? { ...resultOf(draft), rewrite } : null);
