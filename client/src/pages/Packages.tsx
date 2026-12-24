@@ -1,480 +1,261 @@
 /**
- * client/src/pages/Packages.tsx — Forfaits / carnets de séances prépayées
- *
- * Permet de vendre un pack de N séances à une cliente et de suivre la
- * consommation au fil des consultations.
+ * Forfaits : carnets de séances prépayées, décomptés au fil des consultations.
  */
-
 import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Ticket, PlusCircle } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
+import { MoreHorizontal, Pencil, Plus, PlusCircle, Ticket, Trash2, Undo2 } from "lucide-react";
+import type { Client, Package } from "@shared/schema";
 import { AppLayout } from "@/components/AppLayout";
-import { SubNav, SUIVI_TABS } from "@/components/SubNav";
-import { Loading } from "@/components/Loading";
-import { HelpNote } from "@/components/HelpNote";
-import { PageHeader } from "@/components/PageHeader";
+import { ClientCombobox } from "@/components/ClientCombobox";
 import { EmptyState } from "@/components/EmptyState";
-import { useConfirm } from "@/hooks/use-confirm";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { Package } from "@shared/schema";
-import type { Client } from "@shared/schema";
-import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";
+import { Field } from "@/components/Field";
+import { HelpNote } from "@/components/HelpNote";
+import { LoadError } from "@/components/LoadError";
+import { Loading } from "@/components/Loading";
+import { NumberField, PriceField } from "@/components/NumberField";
+import { PageHeader } from "@/components/PageHeader";
+import { SubNav, SUIVI_TABS } from "@/components/SubNav";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { ToastAction } from "@/components/ui/toast";
+import { useConfirm } from "@/hooks/use-confirm";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/lib/auth";
+import { formatPrice } from "@/lib/format";
+import { packageFormSchema, packageUpdateBody, remainingLabel, type PackageForm } from "@/lib/package-form";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { STATUS_PILL } from "@/lib/status";
 
-// ── Zod form schema ──────────────────────────────────────────────────────────
-
-const formSchema = z.object({
-  clientId: z.string().min(1, "Sélectionnez une cliente"),
-  name: z.string().min(1, "Le nom est requis").max(255),
-  totalSessions: z.coerce.number().int().positive("Nombre de séances requis"),
-  priceCents: z.coerce.number().int().min(0).default(0),
-  notes: z.string().optional(),
-});
-type FormValues = z.infer<typeof formSchema>;
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-function formatPrice(cents: number | null | undefined): string {
-  if (!cents) return "—";
-  return `${(cents / 100).toFixed(2).replace(".", ",")} €`;
-}
-
-function clientName(clients: Client[], clientId: number): string {
-  const c = clients.find((cl) => cl.id === clientId);
-  if (!c) return `#${clientId}`;
-  return `${c.firstName} ${c.lastName}`;
-}
-
-function progressColor(used: number, total: number): string {
-  const ratio = total > 0 ? used / total : 0;
-  if (ratio >= 1) return "bg-red-500";
-  if (ratio >= 0.75) return "bg-amber-400";
-  return "bg-emerald-500";
-}
-
-// ── Main component ────────────────────────────────────────────────────────────
+const KEY = ["/api/packages"];
+const nameOf = (c: Client | undefined) => (c ? `${c.firstName} ${c.lastName}`.trim() : "Cliente supprimée");
 
 function Packages() {
   const { toast } = useToast();
   const confirm = useConfirm();
   const [editing, setEditing] = useState<Package | "new" | null>(null);
-  const [filterClientId, setFilterClientId] = useState<string>("all");
+  const [clientFilter, setClientFilter] = useState("");
 
-  const { data: pkgs = [], isLoading } = useQuery<Package[]>({
-    queryKey: ["/api/packages"],
-    queryFn: () => apiRequest("GET", "/api/packages").then((r) => r.json()),
-  });
+  const { data: packages = [], isLoading, error, refetch } = useQuery<Package[]>({ queryKey: KEY });
+  const { data: clients = [] } = useQuery<Client[]>({ queryKey: ["/api/clients"] });
+  const clientOf = (p: Package) => clients.find((c) => c.id === p.clientId);
+  const displayed = clientFilter ? packages.filter((p) => p.clientId === Number(clientFilter)) : packages;
 
-  const { data: clients = [] } = useQuery<Client[]>({
-    queryKey: ["/api/clients"],
-    queryFn: () => apiRequest("GET", "/api/clients").then((r) => r.json()),
-  });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: KEY });
+  const failed = (title: string) => (e: Error) => toast({ title, description: e.message, variant: "destructive" });
 
-  // Filtrage par cliente
-  const displayed = filterClientId === "all"
-    ? pkgs
-    : pkgs.filter((p) => p.clientId === Number(filterClientId));
-
-  // Mutations
-  const createMut = useMutation({
-    mutationFn: (data: FormValues) =>
-      apiRequest("POST", "/api/packages", {
-        ...data,
-        clientId: Number(data.clientId),
-        priceCents: data.priceCents,
-        notes: data.notes ?? null,
-      }).then((r) => r.json()),
+  const save = useMutation({
+    mutationFn: async (values: PackageForm) => (editing === "new"
+      ? apiRequest("POST", "/api/packages", { ...packageUpdateBody(values), usedSessions: values.usedSessions, clientId: Number(values.clientId) })
+      : apiRequest("PATCH", `/api/packages/${(editing as Package).id}`, packageUpdateBody(values))),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/packages"] });
-      toast({ title: "Forfait créé", variant: "success" });
+      toast({ title: editing === "new" ? "Forfait créé" : "Forfait enregistré", variant: "success" });
       setEditing(null);
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+    onError: failed("Forfait non enregistré"),
+    onSettled: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: async (id: number) => apiRequest("DELETE", `/api/packages/${id}`),
+    onSuccess: () => toast({ title: "Forfait supprimé", variant: "success" }),
+    onError: failed("Suppression impossible"),
+    onSettled: refresh,
+  });
+  // Les deux décomptes se font au serveur : un calcul ici perdait des séances sur deux appareils.
+  const restore = useMutation({
+    mutationFn: async (id: number): Promise<Package> => (await apiRequest("POST", `/api/packages/${id}/restore-session`, {})).json(),
+    onSuccess: (p) => toast({ title: "Séance rendue", description: `${remainingLabel(p)}.`, variant: "success" }),
+    onError: failed("Séance non rendue"),
+    onSettled: refresh,
+  });
+  const use = useMutation({
+    mutationFn: async (id: number): Promise<Package> => (await apiRequest("POST", `/api/packages/${id}/use-session`, {})).json(),
+    onSuccess: (p) => {
+      const left = p.totalSessions - p.usedSessions;
+      toast({
+        title: left > 0 ? `Séance enregistrée : il en reste ${left}` : "Dernière séance enregistrée",
+        description: `${nameOf(clientOf(p))}, ${p.name}`,
+        variant: "success",
+        action: <ToastAction altText="Annuler le décompte de la séance" onClick={() => restore.mutate(p.id)} data-testid="button-undo-session">Annuler</ToastAction>,
+      });
+    },
+    onError: failed("Séance non enregistrée"),
+    onSettled: refresh,
   });
 
-  const updateMut = useMutation({
-    mutationFn: ({ id, data }: { id: number; data: Partial<FormValues> }) =>
-      apiRequest("PATCH", `/api/packages/${id}`, {
-        ...data,
-        clientId: data.clientId ? Number(data.clientId) : undefined,
-        priceCents: data.priceCents,
-        notes: data.notes ?? null,
-      }).then((r) => r.json()),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/packages"] });
-      toast({ title: "Forfait mis à jour", variant: "success" });
-      setEditing(null);
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
+  async function askRemove(p: Package) {
+    if (await confirm({
+      title: "Supprimer ce forfait ?",
+      description: `« ${p.name} » de ${nameOf(clientOf(p))} et le suivi de ses séances seront supprimés. C'est définitif.`,
+      confirmLabel: "Supprimer",
+      destructive: true,
+    })) remove.mutate(p.id);
+  }
 
-  const deleteMut = useMutation({
-    mutationFn: (id: number) => apiRequest("DELETE", `/api/packages/${id}`),
-    onMutate: async (id: number) => {
-      await queryClient.cancelQueries({ queryKey: ["/api/packages"] });
-      const prev = queryClient.getQueryData<Package[]>(["/api/packages"]);
-      queryClient.setQueryData<Package[]>(["/api/packages"], (old) =>
-        (old ?? []).filter((it) => it.id !== id),
-      );
-      return { prev };
-    },
-    onSuccess: () => {
-      toast({ title: "Forfait supprimé", variant: "success" });
-    },
-    onError: (_e, _id, ctx: any) => {
-      if (ctx?.prev) queryClient.setQueryData(["/api/packages"], ctx.prev);
-      toast({ title: "Erreur", description: "Suppression impossible.", variant: "destructive" });
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/packages"] }),
-  });
-
-  const useMut = useMutation({
-    // Incrément calculé et vérifié côté serveur (voir POST /api/packages/:id/use-session) :
-    // envoyer `usedSessions + 1` calculé ici perdait des séances en cas d'usage
-    // concurrent (deux appareils, double-clic), le serveur ne connaissait alors que
-    // la valeur envoyée, jamais la vraie valeur au moment de l'écriture.
-    mutationFn: (pkg: Package) =>
-      apiRequest("POST", `/api/packages/${pkg.id}/use-session`, {}).then((r) => r.json()),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/packages"] });
-      toast({ title: "Séance enregistrée", variant: "success" });
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
+  const newButton = (
+    <Button onClick={() => setEditing("new")} data-testid="button-new-package"><Plus /> Nouveau forfait</Button>
+  );
 
   return (
     <AppLayout>
-      <div className="max-w-5xl">
-        <SubNav group="suivi" tabs={SUIVI_TABS} />
-        {/* En-tête */}
-        <PageHeader
-          title="Forfaits"
-          subtitle="Les forfaits de séances prépayées de vos clients."
-          icon={Ticket}
-          actions={
-            <Button
-              onClick={() => setEditing("new")}
+      <SubNav group="suivi" tabs={SUIVI_TABS} />
+      <PageHeader title="Forfaits" subtitle="Les séances prépayées de vos clientes." icon={Ticket} actions={packages.length > 0 && newButton} />
 
-              data-testid="button-new-package"
-            >
-              <Plus /> Nouveau forfait
-            </Button>
-          }
-        />
+      <HelpNote title="Comment fonctionnent les forfaits ?">
+        <p>
+          Un <strong>forfait</strong> vous permet de vendre plusieurs séances d'avance à une cliente (par exemple
+          « Pack 5 séances », 250 €) et de décompter chaque consultation.
+        </p>
+        <ul>
+          <li><strong>Créez</strong> un forfait : la cliente, le nombre de séances, le prix total.</li>
+          <li>Après chaque consultation, cliquez sur <strong>« Utiliser une séance »</strong>.</li>
+          <li>Une séance décomptée par erreur ? <strong>« Annuler »</strong> dans le message, ou <strong>« Rendre une séance »</strong> dans le menu du forfait.</li>
+          <li>Vous pouvez <strong>modifier</strong> un forfait à tout moment (nom, séances, prix, notes).</li>
+        </ul>
+      </HelpNote>
 
-        <HelpNote title="Comment fonctionnent les forfaits ?">
-          <p>
-            Un <strong>forfait</strong> vous permet de vendre un carnet de N séances à une cliente
-            (ex. « Pack 5 séances — 250 €») et de décompter chaque consultation au fil du temps.
-          </p>
-          <div>
-            <p className="font-semibold text-foreground mb-2">Comment ça marche ?</p>
-            <ul>
-              <li><strong>Créez</strong> un forfait en choisissant la cliente, le nombre de séances et le prix total.</li>
-              <li>Après chaque consultation, cliquez sur <strong>« Utiliser une séance »</strong> pour décrémenter le solde.</li>
-              <li>La barre de progression devient <strong>rouge</strong> quand toutes les séances sont consommées.</li>
-              <li>Vous pouvez <strong>modifier</strong> un forfait à tout moment (nom, prix, notes).</li>
-            </ul>
-          </div>
-        </HelpNote>
+      {packages.length > 0 && (
+        <div className="mb-4 sm:max-w-xs">
+          <Label htmlFor="package-filter" className="sr-only">Afficher les forfaits d'une cliente</Label>
+          <ClientCombobox id="package-filter" clients={clients} value={clientFilter} onChange={setClientFilter} emptyLabel="Toutes les clientes" testid="select-filter-client" />
+        </div>
+      )}
 
-        {/* Filtre par cliente */}
-        {clients.length > 0 && (
-          <div className="mb-4 max-w-xs">
-            <Select value={filterClientId} onValueChange={setFilterClientId}>
-              <SelectTrigger data-testid="select-filter-client">
-                <SelectValue placeholder="Toutes les clientes" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Toutes les clientes</SelectItem>
-                {clients.map((c) => (
-                  <SelectItem key={c.id} value={String(c.id)}>
-                    {c.firstName} {c.lastName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        {/* Liste des forfaits */}
-        {isLoading ? (
-          <Loading variant="cards" label="Chargement des forfaits…" />
-        ) : displayed.length === 0 ? (
-          <EmptyState
-            icon={Ticket}
-            title="Aucun forfait pour le moment."
-            description="Cliquez sur « Nouveau forfait » pour commencer."
-            testid="empty-packages"
-          />
+      {isLoading ? (
+        <Loading variant="cards" label="Chargement des forfaits…" />
+      ) : error ? (
+        <LoadError what="vos forfaits" error={error} onRetry={refetch} />
+      ) : displayed.length === 0 ? (
+        clientFilter ? (
+          <EmptyState icon={Ticket} title="Aucun forfait pour cette cliente" action={<Button variant="outline" onClick={() => setClientFilter("")}>Voir tous les forfaits</Button>} testid="empty-packages" />
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {displayed.map((pkg) => {
-              const ratio = pkg.totalSessions > 0 ? pkg.usedSessions / pkg.totalSessions : 0;
-              const isFull = ratio >= 1;
-              return (
-                <div
-                  key={pkg.id}
-                  className="card-naturo rounded-lg p-5 flex flex-col gap-3 border"
-                  data-testid={`card-package-${pkg.id}`}
-                >
-                  {/* En-tête carte */}
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="font-bold text-base leading-tight" data-testid={`text-package-name-${pkg.id}`}>{pkg.name}</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">{clientName(clients, pkg.clientId)}</p>
-                    </div>
-                    {isFull && (
-                      <Badge variant="destructive" className="text-xs shrink-0">Épuisé</Badge>
-                    )}
+          <EmptyState icon={Ticket} title="Aucun forfait pour le moment" description="Vendez plusieurs séances d'avance et suivez celles qui restent." action={newButton} testid="empty-packages" />
+        )
+      ) : (
+        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {displayed.map((p) => {
+            const done = p.usedSessions >= p.totalSessions;
+            return (
+              <li key={p.id} className="card-naturo flex flex-col gap-3 p-5" data-testid={`card-package-${p.id}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="text-lg leading-tight [overflow-wrap:anywhere]" data-testid={`text-package-name-${p.id}`}>{p.name}</h2>
+                    <p className="mt-0.5 text-sm text-muted-foreground [overflow-wrap:anywhere]">{nameOf(clientOf(p))}</p>
                   </div>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" className="-mr-2 -mt-1 shrink-0" aria-label={`Autres actions, ${p.name}`} data-testid={`button-menu-package-${p.id}`}><MoreHorizontal /></Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => setEditing(p)} data-testid={`button-edit-package-${p.id}`}><Pencil /> Modifier</DropdownMenuItem>
+                      {p.usedSessions > 0 && (
+                        <DropdownMenuItem onSelect={() => restore.mutate(p.id)} data-testid={`button-restore-package-${p.id}`}><Undo2 /> Rendre une séance</DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem onSelect={() => askRemove(p)} className="text-destructive focus:text-destructive" data-testid={`button-delete-package-${p.id}`}><Trash2 /> Supprimer</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
 
-                  {/* Barre de progression */}
-                  <div>
-                    <div className="flex justify-between text-xs text-muted-foreground mb-1">
-                      <span data-testid={`text-package-used-${pkg.id}`}>{pkg.usedSessions} / {pkg.totalSessions} séances</span>
-                      <span>{formatPrice(pkg.priceCents)}</span>
-                    </div>
-                    <div className="h-2 rounded-full bg-muted overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${progressColor(pkg.usedSessions, pkg.totalSessions)}`}
-                        style={{ width: `${Math.min(ratio * 100, 100)}%` }}
-                      />
-                    </div>
+                <div>
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+                    <span className="font-semibold" data-testid={`text-package-used-${p.id}`}>{remainingLabel(p)}</span>
+                    {done
+                      ? <span className={`${STATUS_PILL} bg-muted text-muted-foreground`}>Terminé</span>
+                      : !!p.priceCents && <span className="text-muted-foreground tabular-nums">{formatPrice(p.priceCents)}</span>}
                   </div>
-
-                  {pkg.notes && (
-                    <p className="text-xs text-muted-foreground italic line-clamp-2">{pkg.notes}</p>
-                  )}
-
-                  {/* Actions */}
-                  <div className="flex items-center gap-2 mt-auto pt-1">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="flex-1 text-xs"
-                      disabled={isFull || useMut.isPending}
-                      onClick={() => useMut.mutate(pkg)}
-                      data-testid={`button-use-package-${pkg.id}`}
-                    >
-                      <PlusCircle className="h-3.5 w-3.5" />
-                      Utiliser une séance
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-10 w-10"
-                      aria-label="Modifier le forfait"
-                      onClick={() => setEditing(pkg)}
-                      data-testid={`button-edit-package-${pkg.id}`}
-                    >
-                      <Pencil />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-10 w-10 text-destructive hover:text-destructive"
-                      aria-label="Supprimer le forfait"
-                      onClick={async () => {
-                        if (!(await confirm({
-                          title: "Supprimer ce forfait ?",
-                          description: "Cette action est définitive et supprimera le suivi des séances de ce forfait.",
-                          confirmLabel: "Supprimer",
-                          cancelLabel: "Annuler",
-                          destructive: true,
-                        }))) return;
-                        deleteMut.mutate(pkg.id);
-                      }}
-                      data-testid={`button-delete-package-${pkg.id}`}
-                    >
-                      <Trash2 />
-                    </Button>
+                  <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                    <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, (p.usedSessions / p.totalSessions) * 100)}%` }} />
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
 
-      {/* Dialog création / édition */}
+                {p.notes && <p className="line-clamp-2 text-sm text-muted-foreground">{p.notes}</p>}
+
+                {!done && (
+                  <Button variant="outline" className="mt-auto w-full" disabled={use.isPending} onClick={() => use.mutate(p.id)} data-testid={`button-use-package-${p.id}`}>
+                    <PlusCircle /> Utiliser une séance
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
       {editing !== null && (
         <PackageDialog
           pkg={editing === "new" ? null : editing}
+          initialClientId={clientFilter}
           clients={clients}
+          saving={save.isPending}
           onClose={() => setEditing(null)}
-          onSave={(values) => {
-            if (editing === "new") {
-              createMut.mutate(values);
-            } else {
-              updateMut.mutate({ id: (editing as Package).id, data: values });
-            }
-          }}
-          isPending={createMut.isPending || updateMut.isPending}
+          onSave={(values) => save.mutate(values)}
         />
       )}
     </AppLayout>
   );
 }
 
-// ── Dialog create / edit ──────────────────────────────────────────────────────
-
-interface PackageDialogProps {
-  pkg: Package | null;
-  clients: Client[];
-  onClose: () => void;
-  onSave: (values: FormValues) => void;
-  isPending: boolean;
-}
-
-function PackageDialog({ pkg, clients, onClose, onSave, isPending }: PackageDialogProps) {
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    watch,
-    formState: { errors },
-  } = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
+function PackageDialog({ pkg, initialClientId, clients, saving, onClose, onSave }: {
+  pkg: Package | null; initialClientId: string; clients: Client[]; saving: boolean; onClose: () => void; onSave: (values: PackageForm) => void;
+}) {
+  const { register, handleSubmit, setValue, watch, formState: { errors, isSubmitted } } = useForm<PackageForm>({
+    resolver: zodResolver(packageFormSchema),
     defaultValues: pkg
-      ? {
-          clientId: String(pkg.clientId),
-          name: pkg.name,
-          totalSessions: pkg.totalSessions,
-          priceCents: pkg.priceCents ?? 0,
-          notes: pkg.notes ?? "",
-        }
-      : {
-          clientId: "",
-          name: "",
-          totalSessions: 5,
-          priceCents: 0,
-          notes: "",
-        },
+      ? { clientId: String(pkg.clientId), name: pkg.name, totalSessions: pkg.totalSessions, usedSessions: pkg.usedSessions, priceCents: pkg.priceCents, notes: pkg.notes ?? "" }
+      : { clientId: initialClientId, name: "", totalSessions: 5, usedSessions: 0, priceCents: null, notes: "" },
   });
-
-  const clientIdVal = watch("clientId");
-
+  // Champ vidé : `null` le temps de la frappe, refusé par le contrôle à l'enregistrement.
+  const setNumber = (name: "totalSessions" | "usedSessions") => (v: number | null) =>
+    setValue(name, v as number, { shouldValidate: isSubmitted });
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{pkg ? "Modifier le forfait" : "Nouveau forfait"}</DialogTitle>
+          <DialogDescription>{pkg ? `Forfait de ${nameOf(clients.find((c) => c.id === pkg.clientId))}.` : "Plusieurs séances vendues d'avance à une cliente."}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit(onSave)} className="space-y-4 mt-2">
-          {/* Cliente */}
-          <div className="space-y-1">
-            <Label htmlFor="pkg-client">Cliente *</Label>
-            <Select
-              value={clientIdVal}
-              onValueChange={(v) => setValue("clientId", v, { shouldValidate: true })}
-            >
-              <SelectTrigger id="pkg-client" data-testid="select-pkg-client">
-                <SelectValue placeholder="Sélectionner une cliente…" />
-              </SelectTrigger>
-              <SelectContent>
-                {clients.filter((c) => !c.archivedAt).map((c) => (
-                  <SelectItem key={c.id} value={String(c.id)}>
-                    {c.firstName} {c.lastName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {errors.clientId && (
-              <p className="text-xs text-destructive">{errors.clientId.message}</p>
-            )}
-          </div>
-
-          {/* Nom */}
-          <div className="space-y-1">
-            <Label htmlFor="pkg-name">Nom du forfait *</Label>
-            <Input
-              id="pkg-name"
-              placeholder="Ex : Pack 5 séances suivi nutritionnel"
-              data-testid="input-pkg-name"
-              {...register("name")}
-            />
-            {errors.name && (
-              <p className="text-xs text-destructive">{errors.name.message}</p>
-            )}
-          </div>
-
-          {/* Séances + prix */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <Label htmlFor="pkg-total">Nb de séances *</Label>
-              <Input
-                id="pkg-total"
-                type="number"
-                min={1}
-                data-testid="input-pkg-total"
-                {...register("totalSessions")}
-              />
-              {errors.totalSessions && (
-                <p className="text-xs text-destructive">{errors.totalSessions.message}</p>
-              )}
+        <form onSubmit={handleSubmit(onSave)} className="space-y-4">
+          {!pkg && (
+            <div className="space-y-1.5">
+              <Label htmlFor="pkg-client">Cliente</Label>
+              <ClientCombobox id="pkg-client" clients={clients} value={watch("clientId")} onChange={(v) => setValue("clientId", v, { shouldValidate: true })} emptyLabel="Choisir une cliente" testid="select-pkg-client" />
+              {errors.clientId && <p role="alert" className="text-sm text-destructive">{errors.clientId.message}</p>}
             </div>
-            <div className="space-y-1">
-              <Label htmlFor="pkg-price">Prix total (€)</Label>
-              <Input
-                id="pkg-price"
-                type="number"
-                min={0}
-                step={0.01}
-                placeholder="0.00"
-                data-testid="input-pkg-price"
-                onChange={(e) =>
-                  setValue("priceCents", Math.round(parseFloat(e.target.value || "0") * 100))
-                }
-                defaultValue={pkg ? (pkg.priceCents ?? 0) / 100 : 0}
-              />
-            </div>
+          )}
+          <Field label="Nom du forfait" error={errors.name?.message}>
+            <Input placeholder="Pack 5 séances" data-testid="input-pkg-name" {...register("name")} />
+          </Field>
+          <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+            <Field label="Nombre de séances" error={errors.totalSessions?.message}>
+              <NumberField value={watch("totalSessions") ?? null} onValueChange={setNumber("totalSessions")} data-testid="input-pkg-total" />
+            </Field>
+            <Field label="Séances déjà utilisées" error={errors.usedSessions?.message}>
+              <NumberField value={watch("usedSessions") ?? null} onValueChange={setNumber("usedSessions")} data-testid="input-pkg-used" />
+            </Field>
+            <Field label="Prix total (€)" optional>
+              <PriceField cents={watch("priceCents")} onCentsChange={(v) => setValue("priceCents", v)} data-testid="input-pkg-price" />
+            </Field>
           </div>
-
-          {/* Notes */}
-          <div className="space-y-1">
-            <Label htmlFor="pkg-notes">Notes (optionnel)</Label>
-            <Textarea
-              id="pkg-notes"
-              rows={2}
-              placeholder="Ex : Tarif préférentiel, valable 12 mois…"
-              data-testid="input-pkg-notes"
-              {...register("notes")}
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={onClose}>
-              Annuler
-            </Button>
-            <Button
-              type="submit"
-              disabled={isPending}
-
-              data-testid="button-save-package"
-            >
-              {pkg ? "Enregistrer" : "Créer"}
-            </Button>
-          </div>
+          <Field label="Notes" optional>
+            <Textarea rows={2} placeholder="Tarif préférentiel, valable 12 mois…" data-testid="input-pkg-notes" {...register("notes")} />
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>Annuler</Button>
+            <Button type="submit" disabled={saving} data-testid="button-save-package">{saving ? "Enregistrement…" : pkg ? "Enregistrer" : "Créer le forfait"}</Button>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
   );
 }
 
-// Lot 1 (action 7) — gating interface : écran payant remplacé par un état bloqué
-// explicite (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
+// Écran payant remplacé par un état bloqué explicite pour un compte gratuit, jamais un bouton mort.
 export default function PackagesGated() {
   const { user } = useAuth();
   if (user && !user.hasFullAccess) {

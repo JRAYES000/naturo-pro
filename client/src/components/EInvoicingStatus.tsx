@@ -36,7 +36,7 @@ export interface EInvoicingStatusData {
   milestones: Array<{ date: string; label: string }>;
 }
 
-const PA_LIST_URL = "https://www.impots.gouv.fr/je-consulte-la-liste-des-plateformes-agreees";
+export const PA_LIST_URL = "https://www.impots.gouv.fr/je-consulte-la-liste-des-plateformes-agreees";
 
 function dateFr(iso: string) {
   return new Date(`${iso}T12:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
