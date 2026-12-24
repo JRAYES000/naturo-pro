@@ -53,7 +53,7 @@ export interface StarterTemplate {
 export const STARTER_TEMPLATES: StarterTemplate[] = [
   {
     key: "premiere",
-    name: "Anamnèse — première consultation",
+    name: "Anamnèse, première consultation",
     description: "Questionnaire à remplir avant le premier rendez-vous.",
     questions: defaultQuestions,
   },
@@ -72,7 +72,7 @@ export const STARTER_TEMPLATES: StarterTemplate[] = [
   },
   {
     key: "sommeil-stress",
-    name: "Bilan sommeil & stress",
+    name: "Bilan sommeil et stress",
     description: "Qualité du sommeil, charge mentale et gestion du stress au quotidien.",
     questions: () => [
       q("Décrivez votre sommeil : heure de coucher, endormissement, réveils nocturnes, forme au réveil.", "textarea", true),
@@ -85,7 +85,7 @@ export const STARTER_TEMPLATES: StarterTemplate[] = [
   },
   {
     key: "alimentation",
-    name: "Bilan alimentation & digestion",
+    name: "Bilan alimentation et digestion",
     description: "Journée alimentaire type, habitudes et confort digestif.",
     questions: () => [
       q("Décrivez précisément une journée alimentaire type (repas, boissons, grignotages, horaires).", "textarea", true),
@@ -98,7 +98,7 @@ export const STARTER_TEMPLATES: StarterTemplate[] = [
   },
   {
     key: "cycle-hormonal",
-    name: "Bilan cycle & équilibre hormonal",
+    name: "Bilan cycle et équilibre hormonal",
     description: "Cycle féminin, symptômes associés et hygiène de vie hormonale.",
     questions: () => [
       q("Décrivez votre cycle : régularité, durée, abondance, douleurs éventuelles.", "textarea", true),
@@ -112,7 +112,7 @@ export const STARTER_TEMPLATES: StarterTemplate[] = [
   // Lot 3a — bilans notés : à refaire à chaque rendez-vous pour suivre l'évolution.
   {
     key: "note-vitalite",
-    name: "Bilan noté — vitalité",
+    name: "Bilan noté : vitalité",
     description: "Score de vitalité sur 100, à refaire régulièrement pour mesurer les progrès.",
     questions: () => [
       sc("De 1 à 10, quelle est votre énergie au réveil ?"),
@@ -128,7 +128,7 @@ export const STARTER_TEMPLATES: StarterTemplate[] = [
   },
   {
     key: "note-stress",
-    name: "Bilan noté — stress",
+    name: "Bilan noté : stress",
     description: "Niveau de stress perçu sur 100 (plus le score est bas, mieux c'est).",
     questions: () => [
       sc("De 1 à 10, à quel point vous sentez-vous tendu(e) ou nerveux(se) ?"),
@@ -143,7 +143,7 @@ export const STARTER_TEMPLATES: StarterTemplate[] = [
   },
   {
     key: "note-digestion",
-    name: "Bilan noté — confort digestif",
+    name: "Bilan noté : confort digestif",
     description: "Inconfort digestif sur 100 (plus le score est bas, mieux c'est).",
     questions: () => [
       sc("De 1 à 10, à quel point êtes-vous gêné(e) par des ballonnements ?"),

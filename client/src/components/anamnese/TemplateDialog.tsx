@@ -4,12 +4,14 @@ import { useMutation } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, Plus, Trash2, X } from "lucide-react";
 import { AutoTextarea } from "@/components/AutoTextarea";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Field } from "@/components/Field";
+import { Notice } from "@/components/Notice";
 import { NumberField } from "@/components/NumberField";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
@@ -91,7 +93,7 @@ export function TemplateDialog({ editing, received, receivedWithoutCopy, onClose
       : apiRequest("PATCH", `/api/anamnesis-templates/${editing.id}`, body)),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/anamnesis-templates"] });
-      toast({ title: "Modèle enregistré", variant: "success" });
+      toast({ title: isNew ? "Modèle créé" : "Modèle enregistré", variant: "success" });
       onClose();
     },
     onError: (e: Error) => toast({ title: "Enregistrement impossible", description: e.message, variant: "destructive" }),
@@ -125,11 +127,11 @@ export function TemplateDialog({ editing, received, receivedWithoutCopy, onClose
 
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
           {received > 0 && (
-            <p className="rounded-md bg-secondary px-3 py-2 text-sm text-secondary-foreground" data-testid="text-template-received">
+            <Notice testid="text-template-received">
               {receivedWithoutCopy === 0
                 ? "Les réponses déjà reçues gardent leurs questions d'origine."
                 : "Les réponses les plus anciennes se lisent avec les questions actuelles : pour en reformuler une, dupliquez plutôt ce modèle."}
-            </p>
+            </Notice>
           )}
 
           <div className="space-y-4">
@@ -187,7 +189,7 @@ export function TemplateDialog({ editing, received, receivedWithoutCopy, onClose
           <div className="ml-auto flex gap-2">
             <Button type="button" variant="outline" onClick={() => void requestClose()} data-testid="button-cancel-template">Annuler</Button>
             <Button type="button" onClick={save} disabled={saveMut.isPending} data-testid="button-save-template">
-              {saveMut.isPending ? "Enregistrement…" : "Enregistrer le modèle"}
+              {saveMut.isPending ? "Enregistrement…" : isNew ? "Créer le modèle" : "Enregistrer"}
             </Button>
           </div>
         </div>
@@ -303,7 +305,7 @@ function QuestionEditor({ question: q, index, last, scored, labelError, optionsE
 function CheckLine({ checked, onChange, testid, children }: { checked: boolean; onChange: (v: boolean) => void; testid: string; children: React.ReactNode }) {
   return (
     <label className="flex cursor-pointer items-center gap-2 text-sm tactile:min-h-11">
-      <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" checked={checked} onChange={(e) => onChange(e.target.checked)} data-testid={testid} />
+      <Checkbox checked={checked} onCheckedChange={(v) => onChange(v === true)} data-testid={testid} />
       {children}
     </label>
   );
@@ -322,13 +324,11 @@ function ScoringEditor({ scoring, onChange, errorOf }: {
     <section data-testid="scoring-editor" aria-labelledby="modele-bilan-titre">
       <h3 id="modele-bilan-titre" className="text-base">Score</h3>
       <label className="mt-2 flex cursor-pointer items-start gap-2 text-sm">
-        <input
+        <Checkbox
           id={fieldId({ field: "scoring" })}
-          type="checkbox"
-          className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
           checked={!!scoring}
           data-testid="checkbox-scored"
-          onChange={(e) => onChange(e.target.checked
+          onCheckedChange={(v) => onChange(v === true
             ? { higherIsBetter: true, bands: [{ upTo: 39, label: "Faible" }, { upTo: 69, label: "Moyen" }, { upTo: 100, label: "Bon" }] }
             : null)}
         />
