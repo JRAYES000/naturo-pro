@@ -25,7 +25,7 @@ const items = [{ description: "Bilan <script>alert(1)</script>", quantity: 1, un
 
 test("page publique — devis ouvert : formulaire d'accord, contenu échappé", () => {
   const html = renderPublicDocumentPage({
-    doc: { ...base, docType: "devis", status: "sent", dueDate: Date.now() + 10 * JOUR }, items, token: "a".repeat(32),
+    doc: { ...base, docType: "devis", status: "sent", dueDate: Date.now() + 10 * JOUR, notes: "Valable 3 mois.\nAcompte <b>30 %</b>" }, items, token: "a".repeat(32),
     practitionerName: "Marie <Dupont>", onlinePayment: true,
   });
   assert.match(html, /Accepter le devis/);
@@ -34,6 +34,7 @@ test("page publique — devis ouvert : formulaire d'accord, contenu échappé", 
   assert.doesNotMatch(html, /<script>alert/);
   assert.match(html, /Bilan &lt;script&gt;/);
   assert.match(html, /Marie &lt;Dupont&gt;/);
+  assert.match(html, /<p class="notes">Valable 3 mois\.\nAcompte &lt;b&gt;30 %&lt;\/b&gt;<\/p>/, "la cliente lit les conditions avant d'accepter");
   assert.match(html, /noindex/);
 });
 
@@ -42,7 +43,7 @@ test("page publique — devis accepté, expiré, facture payable ou non", () => 
     doc: { ...base, docType: "devis", status: "accepted", quoteDecidedAt: Date.UTC(2026, 9, 3, 10), quoteSignerName: "Léa Martin" },
     items, token: "b".repeat(32), practitionerName: "Marie", onlinePayment: false,
   });
-  assert.match(accepte, /Devis accepté le 03\/10\/2026 par Léa Martin/);
+  assert.match(accepte, /Devis accepté le 3 octobre 2026 par Léa Martin/);
   assert.doesNotMatch(accepte, /name="signerName"/);
 
   const expire = renderPublicDocumentPage({
@@ -53,12 +54,12 @@ test("page publique — devis accepté, expiré, facture payable ou non", () => 
 
   const facture = { ...base, docType: "invoice", number: "FACT-2026-0001", status: "sent" };
   const avecStripe = renderPublicDocumentPage({ doc: facture, items, token: "d".repeat(32), practitionerName: "Marie", onlinePayment: true });
-  assert.match(avecStripe, /Payer 120,00 € par carte/);
+  assert.match(avecStripe, /Payer 120,00\s€ par carte/);
   const sansStripe = renderPublicDocumentPage({ doc: facture, items, token: "d".repeat(32), practitionerName: "Marie", onlinePayment: false });
   assert.doesNotMatch(sansStripe, /par carte/);
   assert.match(sansStripe, /n'est pas proposé/);
   const payee = renderPublicDocumentPage({ doc: { ...facture, status: "paid", paidAt: Date.UTC(2026, 9, 5, 10) }, items, token: "d".repeat(32), practitionerName: "Marie", onlinePayment: true });
-  assert.match(payee, /Facture réglée le 05\/10\/2026/);
+  assert.match(payee, /Facture réglée le 5 octobre 2026/);
 });
 
 test("page publique — comment régler : IBAN à copier, référence, échéance, acompte et avoir déduits", () => {
@@ -68,11 +69,12 @@ test("page publique — comment régler : IBAN à copier, référence, échéanc
     iban: "FR76 3000 6000 0112", practitionerEmail: "marie@exemple.fr", creditedCents: 1000, now, ...over,
   });
   assert.match(page(), /data-copy="FR76300060000112"/);
+  assert.match(page(), /<span class="iban">FR76 3000 6000 0112<\/span>/);
   assert.match(page(), /mailto:marie@exemple\.fr\?subject=Facture%20FACT-2026-0002/);
-  assert.match(page(), /Reste à régler<\/span><span>90,00 €/);
+  assert.match(page(), /Reste à régler<\/span><span>90,00\s€/);
   assert.match(page(), /À régler avant le 31 octobre 2026/);
   assert.match(page({}, zonedTimeToUtc(2026, 11, 1, 8, 0)), /En retard depuis le 31 octobre 2026/);
-  assert.match(page({ onlinePayment: true }), /Payer 90,00 € par carte/);
+  assert.match(page({ onlinePayment: true }), /Payer 90,00\s€ par carte/);
   assert.match(page({ creditedCents: 10000 }), /soldée par un avoir/);
   assert.doesNotMatch(page({ creditedCents: 10000 }), /IBAN/);
 });
@@ -278,9 +280,12 @@ test("envoi par Naturo Pro : e-mail confirmé et plafond la première semaine", 
   assert.equal(broadcastRefusal({ ...essai, emailVerifiedAt: now, createdAt: now - 8 * JOUR }, 51, false, now), null);
 });
 
-test("pages sans suite : trois textes, un titre, retour au document quand seul le PDF échoue", () => {
-  assert.match(renderUnavailablePage(), /<h1>Document introuvable<\/h1>/);
-  assert.match(renderUnavailablePage("unsubscribe"), /<h1>Lien de désinscription invalide<\/h1>/);
+test("pages sans suite : un titre, une issue, retour au document quand seul le PDF échoue", () => {
+  for (const html of [renderUnavailablePage(), renderUnavailablePage("unsubscribe")]) {
+    assert.match(html, /<h1>Ce lien n&#39;est plus valable<\/h1>/);
+    assert.match(html, /href="\/">Revenir à l&#39;accueil/);
+  }
+  assert.match(renderUnsubscribePage({ practitionerName: "Marie", token: "e".repeat(32), done: false }), /<form method="post" action="\/api\/public\/unsubscribe\/e{32}">/);
   assert.match(renderUnavailablePage("pdf", "/api/public/doc/x"), /href="\/api\/public\/doc\/x">Revenir au document/);
 });
 

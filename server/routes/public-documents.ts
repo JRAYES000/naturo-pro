@@ -58,7 +58,7 @@ async function load(token: string) {
   return { inv, user, snapshot: snapshotOf(inv, user) };
 }
 
-const practitionerName = (snap: PractitionerSnapshot, user: any) => snap.companyName || snap.name || user?.name || "Votre praticienne";
+const practitionerName = (snap: PractitionerSnapshot, user: any) => snap.companyName || snap.name || user?.name || "Votre naturopathe";
 
 const notifyDocumentEvent = (user: any, subject: string, lines: string[], inv: Invoice) =>
   sendToPractitioner(
@@ -197,7 +197,7 @@ export function registerPublicDocumentRoutes(app: Express): void {
     const client = TOKEN_RE.test(token) ? await storage.getClientByOptOutToken(token) : undefined;
     if (!client) return sendHtml(res, 404, renderUnavailablePage("unsubscribe"));
     const user = await storage.getUserById(client.userId);
-    const name = (user as any)?.emailFromName || user?.name || "votre praticienne";
+    const name = (user as any)?.emailFromName || user?.name || "votre naturopathe";
     if (apply && !client.emailOptOutAt) {
       await storage.updateClient(client.id, { emailOptOutAt: Date.now() } as any);
       await storage.createClientFollowup({ userId: client.userId, clientId: client.id, kind: "email", content: "Désinscription des messages groupés et des relances (lien de l'e-mail).", occurredAt: Date.now() }).catch(() => undefined);
