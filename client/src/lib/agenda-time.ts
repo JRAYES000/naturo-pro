@@ -61,8 +61,9 @@ export function dayBounds(slots: Slot[], appts: { status?: string | null; source
 }
 
 /**
- * Heure en haut de la grille à l'ouverture : une heure avant maintenant si la période contient
- * aujourd'hui, sinon la première ouverture ou le premier rendez-vous. Jamais avant `min`, d'où part la grille.
+ * Heure en haut de la grille : aujourd'hui, une heure avant maintenant ; sinon la première ouverture ou
+ * le premier rendez-vous. La semaine part toujours du matin : le soir, elle cachait ceux des jours suivants.
+ * Jamais avant `min`, d'où part la grille.
  */
 export function scrollStart({ from, to, now, min, slots, events }: {
   from: Date; to: Date; now: Date; min: Date; slots: Slot[]; events: { start: Date; allDay: boolean }[];
@@ -74,7 +75,7 @@ export function scrollStart({ from, to, now, min, slots, events }: {
     ...slots.filter((s) => !oneDay || s.dayOfWeek === from.getDay()).map((s) => minutesOf(s.startTime)),
     ...events.filter((e) => !e.allDay && within(e.start)).map((e) => minutes(e.start)),
   ];
-  const at = within(now) ? minutes(now) - 60 : Math.min(...starts);
+  const at = oneDay && within(now) ? minutes(now) - 60 : Math.min(...starts);
   return new Date(from.getFullYear(), from.getMonth(), from.getDate(), 0, Math.max(minutes(min), Number.isFinite(at) ? at : 0));
 }
 

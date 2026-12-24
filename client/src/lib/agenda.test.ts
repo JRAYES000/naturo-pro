@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { apparenceRdv, echeance, encreSur, FORMATS_AGENDA, initialesRdv, plageDeDates, titreRdv } from "./agenda";
 import { zonedTimeToUtc } from "@shared/zoned-time";
 import { contrastRatio } from "./public-page";
@@ -26,8 +27,9 @@ test("chaque état a son apparence : prestation, à valider, Google", () => {
   assert.equal(apparenceRdv({ categoryId: 99 }, prestations).fond, "#186749");
   const demande = apparenceRdv({ categoryId: 2, status: "pending" }, prestations);
   assert.match(demande.bord!, /dashed/);
-  assert.notEqual(demande.fond, "#17EC9B");
-  assert.ok((contrastRatio(demande.fond, demande.encre) ?? 0) >= 4.5);
+  const css = readFileSync(new URL("../components/agenda/agenda.css", import.meta.url), "utf8");
+  const valeur = (v: string) => css.match(new RegExp(`${v.slice(4, -1)}: (#[0-9a-f]{6})`))![1];
+  assert.ok((contrastRatio(valeur(demande.fond), valeur(demande.encre)) ?? 0) >= 4.5);
   for (const status of ["confirmed", "blocked"]) {
     const g = apparenceRdv({ source: "google", status, categoryId: 2 }, prestations);
     assert.notEqual(g.fond, "#17EC9B");

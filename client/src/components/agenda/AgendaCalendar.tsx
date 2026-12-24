@@ -1,5 +1,5 @@
 /** Calendrier : semaine, mois, jour ou liste. Dates à l'heure du cabinet (voir lib/agenda-time.ts). */
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Calendar, dateFnsLocalizer, type ToolbarProps, type View } from "react-big-calendar";
 import withDragAndDrop from "react-big-calendar/lib/addons/dragAndDrop";
 import "react-big-calendar/lib/css/react-big-calendar.css";
@@ -80,6 +80,16 @@ export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate,
   const [from, to] = view === "week"
     ? [startOfWeek(date, { weekStartsOn: 1 }), endOfWeek(date, { weekStartsOn: 1 })]
     : [startOfDay(date), endOfDay(date)];
+  const top = scrollStart({ from, to, now: toCalendar(Date.now()), min: hours.min, slots, events });
+  // La bibliothèque ne place la grille qu'à son ouverture : le lendemain gardait l'heure de la veille, ses matins hors de vue.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const grid = box.current?.querySelector(".rbc-time-content");
+    const minutes = (d: Date) => d.getHours() * 60 + d.getMinutes();
+    if (grid) grid.scrollTop = (grid.scrollHeight * (minutes(top) - minutes(hours.min))) / (minutes(hours.max) - minutes(hours.min));
+    // Seulement quand la période change : un rendez-vous ajouté ou l'heure qui tourne ne déplacent pas la page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, +from]);
   const hasAllDay = events.some((e) => (e.allDay || +e.end - +e.start >= DAY) && e.start <= to && e.end > from);
 
   const components = useMemo(() => {
@@ -165,7 +175,7 @@ export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate,
   }), [empty, phone]);
 
   return (
-    <div className={`${hasAllDay ? "" : "agenda-sans-journee"} ${initials ? "agenda-initiales" : ""}`} data-testid="calendar-agenda">
+    <div ref={box} className={`${hasAllDay ? "" : "agenda-sans-journee"} ${initials ? "agenda-initiales" : ""}`} data-testid="calendar-agenda">
       <DnDCalendar
         localizer={localizer}
         culture="fr"
@@ -180,7 +190,7 @@ export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate,
         getNow={() => toCalendar(Date.now())}
         min={hours.min}
         max={hours.max}
-        scrollToTime={scrollStart({ from, to, now: toCalendar(Date.now()), min: hours.min, slots, events })}
+        scrollToTime={top}
         step={30}
         timeslots={2}
         dayLayoutAlgorithm="no-overlap"
@@ -189,7 +199,7 @@ export function AgendaCalendar({ appts, cats, slots, view, onView, date, onDate,
         eventPropGetter={(e) => {
           if (view === "agenda") return {};
           const look = apparenceRdv(e.appt, cats);
-          return { style: { backgroundColor: look.fond, color: look.encre, ...(look.bord ? { border: look.bord } : {}) } };
+          return { className: look.bord && "rdv-demande", style: { backgroundColor: look.fond, color: look.encre, ...(look.bord ? { border: look.bord } : {}) } };
         }}
         onSelectEvent={(e) => onOpen(e.id)}
         onKeyPressEvent={(ev, e) => {

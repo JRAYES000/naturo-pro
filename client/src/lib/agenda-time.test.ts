@@ -67,6 +67,7 @@ test("la grille s'ouvre sur l'heure utile, pas au milieu de la journée", () => 
   assert.equal(lire(...lundi, jour(8, 14)), "9:00", "jour passé : la première ouverture");
   assert.equal(lire(...lundi, jour(1, 14), [{ start: jour(4, 8, 30), allDay: false }, { start: jour(5, 7), allDay: false }]), "8:30", "un rendez-vous avant l'ouverture");
   assert.equal(lire(...semaine, jour(1, 14)), "7:00", "semaine : le jour qui ouvre le plus tôt");
+  assert.equal(lire(...semaine, jour(4, 20, 45)), "7:00", "semaine en cours, le soir : les matins suivants restent visibles");
   assert.equal(lire(jour(9), jour(9, 23, 59), jour(1, 14), [{ start: jour(9), allDay: true }]), "7:00", "jour fermé");
   assert.equal(lire(...lundi, jour(1, 14), [], 0), "9:00", "grille qui part de minuit");
 });

@@ -36,8 +36,8 @@ export function apparenceRdv(rdv: RdvAffiche, prestations: PrestationAffichee[])
     const fond = rdv.status === "blocked" ? "#d1d5db" : "#6b7280";
     return { fond, encre: encreSur(fond) };
   }
-  // Le créneau est retenu, rien n'est confirmé : un contour, pas un aplat.
-  if (rdv.status === "pending") return { fond: "#f3faf6", encre: COULEUR_PAR_DEFAUT, bord: `1px dashed ${COULEUR_PAR_DEFAUT}` };
+  // Le créneau est retenu, rien n'est confirmé : un contour, pas un aplat. Couleurs dans agenda.css, pour le thème sombre.
+  if (rdv.status === "pending") return { fond: "var(--demande-fond)", encre: "var(--demande-encre)", bord: "1px dashed var(--demande-encre)" };
   const choisie = prestations.find((p) => p.id === rdv.categoryId)?.color?.trim() || "";
   const fond = /^#[0-9a-f]{6}$/i.test(choisie) ? choisie : COULEUR_PAR_DEFAUT;
   return { fond, encre: encreSur(fond) };
