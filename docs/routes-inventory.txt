@@ -155,6 +155,7 @@ POST    /api/invoices/:id/send                           [requireAuth]  (anonymo
 POST    /api/invoices/:id/share-link                     [requireAuth]  (anonymous)
 POST    /api/invoices/from-appointment/:id               [requireAuth]  (anonymous)
 GET     /api/medications                                 [requireAuth]  (anonymous)
+GET     /api/notes/:id                                   [requireAuth]  (anonymous)
 PATCH   /api/notes/:id                                   [requireAuth]  (anonymous)
 GET     /api/notes/:id/compte-rendu.pdf                  [requireAuth]  (anonymous)
 POST    /api/notes/:id/compte-rendu/envoyer              [requireAuth]  (anonymous)
