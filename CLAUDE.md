@@ -18,9 +18,10 @@ présente.
 
 ## État de la production ↗
 
-**Le déploiement part sur CI verte, pas sur le push** : CI rouge = rien ne part, en silence
-(`Déploiement` en `skipped`). Après un push, `gh run list --limit 6` doit montrer `Déploiement`
-en `success`.
+**Depuis le 28/11/2026, l'app tourne en Docker sur le VPS** (`/opt/naturo-pro`, conteneurs
+`naturo-pro` et `naturo-pro-db`) et **la mise en ligne se fait à la main**, une fois la CI verte.
+Un push seul ne met rien en ligne. Le workflow `Déploiement` visait l'ancien hébergeur : désactivé
+le 24/12/2026. ↗
 
 ## Contexte business ↗
 
@@ -90,8 +91,8 @@ en `success`.
 - **Nouvelle table = 3 fichiers** : `shared/schema.ts`, `shared/schema-mysql.ts`,
   `shared/schema-active.ts` (schéma actif selon `DB_DRIVER`). `shared/schema-drift.test.ts`
   échoue sur schémas divergents, table à `user_id` hors cascade RGPD ou table déclarée non créée.
-- **Schéma vers la prod : `npm run db:generate:mysql`** (migration dans `migrations-mysql/`, seul
-  dossier expédié par `deploy.yml`). `db:push` ne touche que le SQLite local : sans migration, la
+- **Schéma vers la prod : `npm run db:generate:mysql`** (migration dans `migrations-mysql/`, copiée
+  dans l'image et jouée au démarrage du conteneur). `db:push` ne touche que le SQLite local : sans migration, la
   prod ne voit jamais la colonne.
 
 ### Naming
@@ -134,9 +135,10 @@ en `success`.
 ## Ressources
 
 - **`docs/DEPLOY.md` est périmé** et contredit la règle 1 : `CLAUDE.md` fait foi. ↗
-- **WordPress `ecole-naturo.fr`** : même compte SSH que l'app (`naturo-prod`). ↗
+- **WordPress `ecole-naturo.fr`** : resté sur l'ancien hébergement (`naturo-prod`), en secours. Le
+  site public est un autre dépôt (`ecole-naturo-site`), statique. ↗
 - **Action admin en prod sans session navigateur** (créer un compte, activer un plan) : SSH
-  `naturo-prod` + `mysql`. ↗
+  sur le VPS, puis `mariadb` dans `naturo-pro-db`. ↗
 - **SEO : lire `docs/SEO-TRACKING.md` AVANT tout nouvel audit.** `npm run seo:check` dit ce qui
   tient ; n'analyser à fond que ce qui échoue.
 - **Docs du dépôt** ↗ : archives de juin-juillet 2026 (`docs/ARCHITECTURE.md`, `ROADMAP.md`,

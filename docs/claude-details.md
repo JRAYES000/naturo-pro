@@ -45,13 +45,27 @@ Clés de services tiers de la praticienne (Brevo) : chiffrées avec `token-crypt
 
 ## État de la production
 
-**Le déploiement n'est pas déclenché par le push mais par une CI verte** (`deploy.yml` sur
-`workflow_run` de `ci.yml`). Un push sur `main` avec CI rouge ne déploie **rien**, en silence :
-le job `Déploiement` apparaît en `skipped`.
+**Depuis le 28/11/2026, l'app tourne en Docker sur le VPS, et rien ne part tout seul.** Mise en
+ligne, une fois la CI verte sur `main`, sur le VPS :
+
+```bash
+docker tag naturo-pro:local naturo-pro:avant-$(date +%F)   # retour arrière
+git -C /opt/naturo-pro/src pull --ff-only origin main
+cd /opt/naturo-pro && docker compose build naturo-pro && docker compose up -d --no-deps naturo-pro
+docker logs --since 2m naturo-pro                          # « migrations MySQL à jour », puis « serving »
+```
+
+Environ 15 s de coupure. Les migrations de `migrations-mysql/` se jouent au démarrage. Retour
+arrière : `docker tag naturo-pro:avant-<date> naturo-pro:local`, puis la même ligne `up -d`. L'image
+gardée disparaît la nuit suivante (nettoyage du VPS) ; ensuite, revenir au commit voulu dans `src` et
+reconstruire.
+
+Le workflow `Déploiement` (`deploy.yml`) visait l'ancien hébergeur et échouait à chaque push
+depuis la migration : désactivé le 24/12/2026 (`gh workflow enable "Déploiement"` pour le remettre).
 
 Précédent : du 15/08 au 29/09/2026, la CI est restée rouge et **aucun** déploiement n'est parti
 (prod figée au 12/08). Cause : `test:e2e` appelait des routes d'anamnèse inexistantes, masquées
-tant que toute URL inconnue répondait 200. **Après un push, vérifier que `Déploiement` est en
+tant que toute URL inconnue répondait 200. **Avant de mettre en ligne, vérifier que `CI` est en
 `success`** — `gh run list --limit 6` dit l'état réel.
 
 ## Contexte business
@@ -119,13 +133,14 @@ copier `data.db` seul donne un état partiel** — passer par `sqlite3 data.db`.
 
 ## `docs/DEPLOY.md` est périmé
 
-`docs/DEPLOY.md` — déploiement prod. ⚠️ Il décrit encore `deploy.yml` comme « à créer » et pose
+`docs/DEPLOY.md` — déploiement prod sur l'ancien hébergeur, quitté le 28/11/2026. ⚠️ Il pose aussi
 une « règle absolue : ne jamais déployer sans validation », qui contredit la règle 1 du
 `CLAUDE.md`. **C'est `CLAUDE.md` qui fait foi.**
 
 ## WordPress `ecole-naturo.fr`
 
-**Le WordPress `ecole-naturo.fr` vit sur le MÊME compte SSH que l'app** (alias `naturo-prod`) :
+**Depuis le 28/11/2026, ce WordPress n'est plus le site en ligne** : il reste en secours sur
+l'ancien hébergement, et le site public vient du dépôt `ecole-naturo-site`. Accès (alias `naturo-prod`) :
 `domains/ecole-naturo.fr/public_html`, avec `wp-cli` en `/usr/local/bin/wp`. Pas besoin d'une
 seconde clé — celle du déploiement suffit. Utile dès qu'une action SEO demande de toucher au
 site principal (maillage interne, redirections).
@@ -134,8 +149,8 @@ site principal (maillage interne, redirections).
 
 **Action admin en prod sans session navigateur** (créer un compte, activer un plan) : mes
 identifiants admin Naturo Pro ne sont ni dans `secrets.md` ni dans le Chrome piloté. Passer par
-SSH `naturo-prod` + `mysql -h 127.0.0.1` avec les variables `DB_*` du `.env` distant
-(`domains/app.ecole-naturo.fr/nodejs/`). Le hash bcrypt se génère en local avec `bcryptjs`.
+SSH sur le VPS, puis `docker exec -it naturo-pro-db mariadb` avec les variables `MARIADB_*` du
+conteneur. Le hash bcrypt se génère en local avec `bcryptjs`.
 Fait le 2026-09-06 pour le compte 37.
 
 ## Docs du dépôt

@@ -1,6 +1,9 @@
 # Procédure de déploiement — Naturo Pro
 
-L'app tourne en production sur un hébergement Node.js mutualisé (Hostinger Cloud Professional).
+> **Périmé depuis le 28/11/2026.** L'app a quitté l'hébergement Node.js mutualisé décrit ici et tourne
+> en Docker sur le VPS. Mise en ligne actuelle : `docs/claude-details.md`, « État de la production ».
+
+L'app tournait en production sur un hébergement Node.js mutualisé (Hostinger Cloud Professional).
 
 > **Règle absolue** : ne **jamais** déployer sans validation explicite. Toujours backup avant.
 
