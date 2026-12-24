@@ -355,7 +355,7 @@ export default function Landing() {
           <nav className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
             <button onClick={() => scrollToId("fonctionnalites")} className="inline-flex items-center hover:text-primary transition tactile:min-h-11">Fonctionnalités</button>
             <button onClick={() => scrollToId("pourquoi")} className="inline-flex items-center hover:text-primary transition tactile:min-h-11">Pourquoi</button>
-            <button onClick={() => scrollToId("faq")} className="inline-flex items-center hover:text-primary transition tactile:min-h-11">FAQ</button>
+            <button onClick={() => scrollToId("faq")} className="inline-flex items-center justify-center hover:text-primary transition tactile:min-h-11 tactile:min-w-11">FAQ</button>
             {/* Maillage interne (A2/A8) : ces deux pages sont rendues côté serveur
                 et n'existent pas dans le routeur Wouter — <a> natif obligatoire.
                 Sans le lien vers l'annuaire, les fiches seraient orphelines pour Google. */}

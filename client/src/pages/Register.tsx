@@ -68,7 +68,7 @@ export default function Register() {
     <div className="min-h-screen leaf-bg flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
-          <Link href="/" className="inline-block mb-6"><Logo /></Link>
+          <Link href="/" className="mb-6 inline-flex items-center tactile:min-h-11"><Logo /></Link>
           <h1 className="mb-2 text-3xl">Créer mon compte</h1>
           <p className="text-muted-foreground">Essai de {TRIAL_DAYS} jours avec toutes les fonctions, sans carte bancaire.</p>
           {marraine?.name && (
