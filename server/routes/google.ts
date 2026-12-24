@@ -18,6 +18,7 @@ import {
   signState, verifyState, jetonGoogleActif, revoquerAcces,
 } from "../google";
 import { importFromGoogleForUser, detacherAncienAgenda } from "./helpers/google-sync";
+import { background } from "../background";
 import { errorSummary } from "../errors";
 
 export function registerGoogleRoutes(app: Express): void {
@@ -76,9 +77,10 @@ export function registerGoogleRoutes(app: Express): void {
       });
       console.log("[google] tokens stored for user", state.userId, "email lu :", !!email);
       res.redirect("/?google=ok#/app/settings");
-    } catch (e: any) {
+    } catch (e) {
       console.error("[google] callback error:", errorSummary(e));
-      res.redirect("/?google=error&reason=" + encodeURIComponent(e?.message || "unknown") + "#/app/settings");
+      // Jamais le message de l'erreur : celui de la base recopie les jetons Google dans l'adresse.
+      res.redirect("/?google=error&reason=unknown#/app/settings");
     }
   });
 
@@ -108,7 +110,7 @@ export function registerGoogleRoutes(app: Express): void {
       // Google révoque l'accès pour toute l'adresse : pas si un autre compte s'en sert aussi.
       const partage = (await storage.listUsersWithGoogleToken())
         .some((x) => x.id !== userId && x.googleCalendarEmail === u?.googleCalendarEmail);
-      if (!partage) void revoquerAcces(tokens);
+      if (!partage) background("google", revoquerAcces(tokens));
     }
     res.json({ ok: true, removedBlocks });
   });

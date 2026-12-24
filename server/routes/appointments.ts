@@ -23,6 +23,7 @@ import { notifyClientOfChange } from "./helpers/appointment-notice";
 import { formatRdvDate } from "../email";
 import { appointmentIcs, sendBookingConfirmationEmail, sendBookingRefusedEmail } from "./helpers/email-sending";
 import { zodMessage } from "../zod-message";
+import { background } from "../background";
 import { errorSummary } from "../errors";
 import { isGoogleConfigured } from "../google";
 
@@ -145,6 +146,7 @@ async function apresAcceptation(user: User | undefined, appt: Appointment): Prom
   if (!user || !a.clientEmail || isLockedDemoUser(user)) return { appt: a };
   const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
   const confirmation = sendBookingConfirmationEmail(user, a, cat).catch((e) => { console.error("[booking-accept]", errorSummary(e)); return false; });
+  background("booking-accept", confirmation);
   return { appt: a, confirmation };
 }
 
@@ -324,7 +326,7 @@ export function registerAppointmentRoutes(app: Express): void {
     const updated = await storage.updateAppointment(id, { status: "cancelled" } as any);
     const user = await storage.getUserById(req.userId!);
     const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
-    if (user && !isLockedDemoUser(user)) void sendBookingRefusedEmail(user, a, cat, parsed.data.message).catch((e) => console.error("[booking-refuse]", errorSummary(e)));
+    if (user && !isLockedDemoUser(user)) background("booking-refuse", sendBookingRefusedEmail(user, a, cat, parsed.data.message));
     res.json(updated);
   });
 

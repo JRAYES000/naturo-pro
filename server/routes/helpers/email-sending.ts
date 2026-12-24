@@ -10,7 +10,7 @@
  */
 import { storage } from "../../storage";
 import { escapeHtml } from "../../html-shell";
-import { sendEmail, getSystemEmailConfig, formatRdvDate, type EmailConfig, type EmailAttachment } from "../../email";
+import { sendEmail, getSystemEmailConfig, formatRdvDate, UNCONFIRMED_ADDRESS_NOTE, type EmailConfig, type EmailAttachment } from "../../email";
 import { buildIcsForAppointment } from "../../ics";
 import { emailButtons, emailShell, FOOTER_REPLY, FOOTER_SYSTEM } from "../../email-templates/defaults";
 import { renderUserTemplate } from "../../email-templates/render-user";
@@ -46,16 +46,32 @@ export function getEmailConfigOrSystem(u: any): EmailConfig | null {
   return getEmailConfigForUser(u) ?? getSystemEmailConfig();
 }
 
+/** Avis envoyé à la place d'un message qui nomme une cliente, tant que l'adresse n'est pas confirmée. */
+function renderUnconfirmedNotice(): { subject: string; html: string; text: string } {
+  const subject = "Du nouveau dans Naturo Pro";
+  const phrase = "Une de vos clientes a fait quelque chose qui vous attend dans l'application.";
+  const lien = `${appUrl()}/#/app`;
+  const html = emailShell(subject, `
+    <p>Bonjour,</p>
+    <p>${phrase}</p>
+    ${emailButtons({ href: lien, label: "Ouvrir Naturo Pro" })}
+    <p>${UNCONFIRMED_ADDRESS_NOTE}</p>
+  `, { footer: FOOTER_SYSTEM });
+  return { subject, html, text: `${phrase}\n${lien}\n\n${UNCONFIRMED_ADDRESS_NOTE}` };
+}
+
 /**
  * E-mail à la praticienne. Un échec est journalisé, jamais bloquant ; rien sans adresse ni configuration.
  * `cfg` : `getSystemEmailConfig()` pour un message de l'application elle-même.
+ * `anonymous` : le message ne dit rien d'une cliente, il part tel quel même à une adresse pas encore confirmée.
  */
 export async function sendToPractitioner(
-  user: any, mail: { subject: string; html: string; text: string }, tag: string, cfg = getEmailConfigOrSystem(user),
+  user: any, mail: { subject: string; html: string; text: string }, tag: string, cfg = getEmailConfigOrSystem(user), { anonymous = false } = {},
 ): Promise<void> {
   if (!user?.email) return;
   if (!cfg) return console.warn(`[${tag}] aucune configuration d'envoi, user=${user.id}`);
-  const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
+  const { subject, html, text } = user.emailVerifiedAt || anonymous ? mail : renderUnconfirmedNotice();
+  const r = await sendEmail(cfg, user.email, subject, html, text);
   if (!r.ok) console.error(`[${tag}] échec user=${user.id} : ${r.error}`);
 }
 
@@ -199,7 +215,7 @@ export async function sendNewBookingNotificationEmail(
     pending: appt.status === "pending",
     depositNotRequested: opts?.depositNotRequested,
   });
-  await sendToPractitioner(user, mail, `booking-notif rdv=${appt.id}`);
+  await sendToPractitioner(user, mail, `booking-notif rdv=${appt.id}`, undefined, { anonymous: !user.emailVerifiedAt });
 }
 
 /**

@@ -270,6 +270,24 @@ test("message groupé coupé : la reprise n'écrit qu'aux clientes restantes", a
   assert.equal((await storage.getBroadcast(b.id))?.sentCount, 3);
 });
 
+test("message groupé avec sa propre clé : pas de repli par Naturo Pro pour un compte qui n'y aurait pas droit", async () => {
+  const cle = { resendApiKey: "re_test", emailFromAddress: "x@gmail.com" };
+  const u = (await storage.getUserById(autre.id))!;
+  const destinataires = broadcastRecipients(await storage.listClients(autre.id)).slice(0, 1);
+  const envoyer = async (compte: Record<string, unknown>, alreadySent = 0) => {
+    const b = await storage.createBroadcast({ userId: autre.id, subject: "S", body: "B", recipientCount: 1 });
+    let repli: boolean | undefined;
+    await runBroadcast(b.id, { ...u, ...cle, ...compte }, destinataires, { subject: "S", body: "B" }, {
+      send: async (cfg) => { repli = !cfg.noSystemFallback; return { ok: true, id: "x" }; }, pause: async () => undefined, alreadySent,
+    });
+    return repli;
+  };
+  assert.equal(await envoyer({ emailVerifiedAt: null }), false, "adresse pas confirmée");
+  assert.equal(await envoyer({ emailVerifiedAt: Date.now() }), true, "compte confirmé, peu de clientes");
+  assert.equal(await envoyer({ emailVerifiedAt: Date.now() }, 60), false, "première semaine, au-delà du plafond, reprise comprise");
+  assert.equal(await envoyer({ emailVerifiedAt: null, plan: "active" }), true, "abonnée");
+});
+
 test("envoi par Naturo Pro : e-mail confirmé et plafond la première semaine", () => {
   const now = Date.now();
   const essai = { plan: "trial", emailVerifiedAt: null, createdAt: now - 1000 };

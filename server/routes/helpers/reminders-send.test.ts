@@ -24,7 +24,7 @@ before(async () => {
   const now = Date.now();
   const u = await storage.createUser({
     email: `rappel-${now}@example.invalid`, passwordHash: "x", googleId: null, name: "Marie Test", slug: `rappel-${now}`,
-    bio: "", photoUrl: null, phone: null, specialties: "[]", address: null, city: null, createdAt: now, plan: "active",
+    bio: "", photoUrl: null, phone: null, specialties: "[]", address: null, city: null, createdAt: now, plan: "active", emailVerifiedAt: now,
   } as any);
   user = await storage.updateUser(u.id, { resendApiKey: "re_test", emailFromAddress: "a@b.fr" } as any);
   demain = getLocalDayBounds(1).from + 10 * H;
@@ -80,10 +80,21 @@ test("demandes d'avis : une par adresse, séances récentes seulement", async ()
   assert.equal((await sendReviewRequestsForUser(u, deps)).sent, 0);
 });
 
-test("récapitulatif du jour : une fois par jour", async () => {
+test("récapitulatif du jour : une fois par jour, sans rien des clientes tant que l'adresse n'est pas confirmée", async () => {
   const u = await storage.updateUser(user.id, { dailyRecapEnabled: true } as any);
+  const midi = getLocalDayBounds(0).from + 12 * H;
+  await rdv({ startAt: midi, endAt: midi + H, clientFirstName: "Capucine", clientLastName: "Durand", location: "À domicile : 4 allée des Tilleuls" });
+  envois.length = 0;
+  await sendDailyRecapForUser({ ...u, emailVerifiedAt: null }, deps);
+  await storage.updateUser(user.id, { recapSentAt: null } as any);
+  assert.equal(envois[0].text.includes("12:00"), true);
+  assert.doesNotMatch(envois[0].html + envois[0].text, /Capucine|Durand|Tilleuls/);
+  assert.match(envois[0].text, /pas encore confirmée/);
+  envois.length = 0;
   assert.equal((await sendDailyRecapForUser(u, deps)).ok, true);
   assert.equal((await sendDailyRecapForUser(await storage.getUserById(user.id), deps)).reason, "already-sent-today");
+  assert.match(envois[0].html, /Capucine Durand/);
+  assert.doesNotMatch(envois[0].html, /pas encore confirmée/);
 });
 
 test("panne d'envoi : notée sur le compte, effacée au premier succès", async () => {

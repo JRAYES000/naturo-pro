@@ -264,7 +264,9 @@ async function streamReply(req: AuthedRequest, res: Response, d: AiDiscussion, u
   }
 
   // Régénération interrompue : la réponse complète d'avant vaut mieux qu'un morceau de la nouvelle.
-  if (replaceIds.length && (failure || stopped)) return res.end();
+  // Sur une panne, la réponse est rompue : terminée normalement, l'écran la prenait pour une réponse reçue.
+  if (replaceIds.length && failure) return res.destroy();
+  if (replaceIds.length && stopped) return res.end();
   // Discussion supprimée pendant la réponse : rien à enregistrer.
   if (!(await storage.getDiscussion(d.id))) return res.end();
 

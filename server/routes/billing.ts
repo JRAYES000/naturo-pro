@@ -17,6 +17,7 @@ import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { recordEvent } from "../analytics";
+import { background } from "../background";
 import { errorSummary } from "../errors";
 import {
   getSubscriptionConfig, createSubscriptionCheckoutSession, verifyStripeSignature, firstChargeAt,
@@ -231,7 +232,7 @@ async function handleEvent(event: any, secretKey: string): Promise<boolean> {
       const sub = await currentState(String(obj.subscription?.id ?? obj.subscription));
       if (!sub || (await applySubscription(user.id, sub)) !== "granted") return false;
       // Pendant l'essai rien n'est encore prélevé : le mois offert attend `invoice.paid`.
-      if (Number(obj.amount_total) > 0) void rewardFirstPayment(user.id);
+      if (Number(obj.amount_total) > 0) background("parrainage", rewardFirstPayment(user.id));
       return true;
     }
     case "customer.subscription.updated": {
@@ -256,7 +257,7 @@ async function handleEvent(event: any, secretKey: string): Promise<boolean> {
       const sub = await currentState(String(subscriptionId));
       if (!sub) return false;
       const effect = await applySubscription(user.id, sub);
-      if (event.type === "invoice.paid" && effect === "granted" && Number(obj.amount_paid) > 0) void rewardFirstPayment(user.id);
+      if (event.type === "invoice.paid" && effect === "granted" && Number(obj.amount_paid) > 0) background("parrainage", rewardFirstPayment(user.id));
       return effect !== "ignored";
     }
     default:

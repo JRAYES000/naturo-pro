@@ -112,12 +112,12 @@ test("flux coupé : la réponse partielle est gardée, et le dit", async (t) => 
   assert.match(saved.content, /interrompue/);
 });
 
-test("régénération coupée : l'ancienne réponse reste", async (t) => {
+test("régénération coupée : la connexion est rompue, l'ancienne réponse reste", async (t) => {
   t.mock.method(console, "error", () => {});
   const d = await newDiscussion();
   await call("POST", `/api/discussions/${d.id}/messages`, { message: "Une question assez longue" }).then((r) => r.text());
   chat = () => sse(delta("Moitié"), { error: { message: "surcharge" } });
-  await call("POST", `/api/discussions/${d.id}/regenerate`).then((r) => r.text());
+  await assert.rejects(async () => { await (await call("POST", `/api/discussions/${d.id}/regenerate`)).text(); });
   const rows = await storage.listDiscussionMessages(d.id);
   assert.deepEqual(rows.map((m) => m.content), ["Une question assez longue", "Réponse complète."]);
 

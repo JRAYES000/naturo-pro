@@ -22,7 +22,7 @@ import { broadcastRecipients } from "../broadcast";
 import { zonedTimeKey } from "../timezone";
 import { getLocalDayBounds } from "./helpers/reminders";
 import { manageLink } from "../email-templates/appointment-vars";
-import { errorSummary } from "../errors";
+import { errorSummary, messageForUser } from "../errors";
 import { zodMessage } from "../zod-message";
 
 export const BREVO_PURPOSE = "brevo-api-key";
@@ -33,7 +33,7 @@ export function brevoKeyOf(user: any): string | null {
 
 const fail = (res: any, e: any) => {
   const status = e instanceof BrevoError ? (e.status === 401 ? 400 : 502) : 500;
-  res.status(status).json({ message: e?.message || "Erreur Brevo" });
+  res.status(status).json({ message: messageForUser(e, "La demande n'a pas pu aboutir. Réessayez dans un instant.") });
 };
 
 /**
@@ -47,9 +47,9 @@ export async function sendSmsRemindersForUser(user: any, deps: { send?: typeof b
   const send = deps.send ?? brevoSendSms;
   const { from, to } = getLocalDayBounds(1);
   for (const a of await storage.listAppointmentsForSmsReminder(user.id, from, to)) {
-    // Le numéro corrigé dans la fiche prime sur celui saisi à la réservation.
+    // Le numéro corrigé dans la fiche prime sur celui saisi à la réservation, sauf si aucun SMS ne peut y arriver (un fixe).
     const client = a.clientId ? await storage.getClient(a.clientId) : null;
-    const recipient = normalizePhone(client?.phone || a.clientPhone);
+    const recipient = normalizePhone(client?.phone) ?? normalizePhone(a.clientPhone);
     if (!recipient) { out.skipped++; continue; }
     try {
       const manage = await storage.ensureCancelToken(a.id);
@@ -82,7 +82,7 @@ export function registerIntegrationRoutes(app: Express): void {
       const [account, lists] = await Promise.all([brevoAccount(key), brevoLists(key)]);
       res.json({ ...base, account, lists, error: null });
     } catch (e: any) {
-      res.json({ ...base, account: null, lists: [], error: e?.message || "Brevo injoignable" });
+      res.json({ ...base, account: null, lists: [], error: messageForUser(e, "Brevo injoignable") });
     }
   });
 

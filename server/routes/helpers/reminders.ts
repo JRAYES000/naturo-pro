@@ -9,7 +9,7 @@ import { appointmentPlace } from "@shared/appointment-place";
 import { daysBetween } from "@shared/cabinet-period";
 import { formatJourCabinet } from "@shared/format";
 import { hasFullAccess } from "@shared/plan-access";
-import { sendEmail, renderRecapEmail, renderReviewRequestEmail, type RecapAppointmentRow } from "../../email";
+import { sendEmail, renderRecapEmail, renderReviewRequestEmail, UNCONFIRMED_ADDRESS_NOTE, type RecapAppointmentRow } from "../../email";
 import { appUrl } from "../../app-url";
 import { appointmentVars, bookingLink, manageLink } from "../../email-templates/appointment-vars";
 import { renderUserTemplate } from "../../email-templates/render-user";
@@ -188,8 +188,10 @@ export async function sendDailyRecapForUser(user: any, deps: SendDeps = {}): Pro
   const { subject, html, text } = renderRecapEmail({
     practitionerFirstName: (user.name || user.email || "").split(" ")[0],
     dateText: formatJourCabinet(Date.now()),
-    rows,
+    // Adresse pas encore confirmée : les horaires et leur état, rien sur les clientes.
+    rows: user.emailVerifiedAt ? rows : rows.map((r) => ({ ...r, clientName: "Rendez-vous", categoryName: null, location: null })),
     appUrl: appUrl(),
+    note: user.emailVerifiedAt ? undefined : UNCONFIRMED_ADDRESS_NOTE,
   });
 
   const r = await (deps.send ?? sendEmail)(cfg, user.email, subject, html, text);

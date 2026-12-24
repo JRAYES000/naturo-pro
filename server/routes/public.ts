@@ -33,6 +33,7 @@ import { bookingRules, clampSlotWindow, creneauProposable, creneauxLibres } from
 import { creerRdvDepuisSessionPayee } from "./helpers/stripe-booking";
 import { escapeHtmlMin, htmlFeedbackPage, type FeedbackAction } from "./helpers/html";
 import type { RouteContext } from "./_context";
+import { background } from "../background";
 import { errorSummary } from "../errors";
 
 export { bookingRules, clampSlotWindow, computeSlotsByDay, isDateBlocked, isSlotBlocked } from "./helpers/booking-slots";
@@ -167,10 +168,8 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     if (!appt) return pris();
 
     // Un e-mail en échec ne bloque jamais la réservation.
-    void (rules.requiresApproval ? sendBookingPendingEmail : sendBookingConfirmationEmail)(u, appt, cat)
-      .catch((e) => console.error("[booking-confirm]", errorSummary(e)));
-    void sendNewBookingNotificationEmail(u, appt, cat, { depositNotRequested })
-      .catch((e) => console.error("[booking-notif]", errorSummary(e)));
+    background("booking-confirm", (rules.requiresApproval ? sendBookingPendingEmail : sendBookingConfirmationEmail)(u, appt, cat));
+    background("booking-notif", sendNewBookingNotificationEmail(u, appt, cat, { depositNotRequested }));
 
     // Ni fiche ni jeton Google : la visiteuse n'a pas à savoir si elle est déjà connue du cabinet.
     res.json({

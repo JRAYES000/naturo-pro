@@ -75,11 +75,13 @@ export async function reglerFactureDepuisSession(user: any, session: any, paidAt
 
   const doublon = isAwaiting(inv) ? null
     : `Attention : cette facture était déjà « ${inv.status === "paid" ? "payée" : "annulée"} » avant ce paiement. Vérifiez s'il faut rembourser depuis votre tableau de bord Stripe.`;
+  // Adresse pas encore confirmée : le numéro et le montant partent, pas le nom.
+  const cliente = (user.emailVerifiedAt && invoiceClientName(inv)) || "Votre cliente";
   await sendToPractitioner(user, renderPractitionerNotice({
     subject: `Facture ${inv.number} réglée en ligne — ${montant}`,
-    lines: [`${invoiceClientName(inv) || "Votre cliente"} vient de régler la facture ${inv.number} par carte (${montant}).`, ...(doublon ? [doublon] : [])],
+    lines: [`${cliente} vient de régler la facture ${inv.number} par carte (${montant}).`, ...(doublon ? [doublon] : [])],
     linkUrl: practitionerDocumentUrl(user, inv),
     linkLabel: "Voir la facture",
-  }), `stripe-invoice facture=${inv.id}`);
+  }), `stripe-invoice facture=${inv.id}`, undefined, { anonymous: !user.emailVerifiedAt });
   return "reglee";
 }

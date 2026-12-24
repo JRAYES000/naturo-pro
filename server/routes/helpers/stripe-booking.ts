@@ -40,6 +40,7 @@ import { ficheConcordante } from "./booking";
 import { syncApptAndSave } from "./google-sync";
 import { getClientEmailConfig, sendBookingConfirmationEmail, sendNewBookingNotificationEmail, sendToPractitioner } from "./email-sending";
 import { isInvoiceSession, reglerFactureDepuisSession } from "./stripe-invoice";
+import { background } from "../../background";
 import { errorSummary } from "../../errors";
 
 export type ResultatSessionPayee =
@@ -74,7 +75,9 @@ async function signalerAcompteSansRdv(user: any, session: any, statut: "creneau_
   const m = session.metadata || {};
   const montant = formatTarif(acompteDe(session));
   const date = formatRdvDate(Number(m.startAt));
-  const nom = `${couper(m.firstName, 100)} ${couper(m.lastName, 100)}`.trim() || "Une cliente";
+  // Adresse pas encore confirmée : elle peut être celle d'une inconnue, rien sur la cliente n'y part.
+  const confirmee = !!user.emailVerifiedAt;
+  const nom = (confirmee && `${couper(m.firstName, 100)} ${couper(m.lastName, 100)}`.trim()) || "Une cliente";
   const prestation = couper(m.categoryName, 255);
   const cause = statut === "creneau_pris" ? "Le créneau n'était plus libre quand le paiement est arrivé." : "La prestation a été supprimée pendant le paiement.";
 
@@ -83,16 +86,17 @@ async function signalerAcompteSansRdv(user: any, session: any, statut: "creneau_
     const lignes = [
       `Montant : ${montant}`, `Date demandée : ${date}`,
       ...(prestation ? [`Prestation : ${prestation}`] : []),
-      ...(m.email ? [`E-mail : ${m.email}`] : []), ...(m.phone ? [`Téléphone : ${m.phone}`] : []),
+      ...(confirmee && m.email ? [`E-mail : ${m.email}`] : []), ...(confirmee && m.phone ? [`Téléphone : ${m.phone}`] : []),
       `Référence Stripe : ${session.payment_intent || session.id}`,
     ];
-    const suite = "Aucun rendez-vous n'a été créé et aucun remboursement n'est lancé. Contactez votre cliente pour lui proposer un autre créneau, ou remboursez-la depuis votre tableau de bord Stripe.";
+    const suite = "Aucun rendez-vous n'a été créé et aucun remboursement n'est lancé. Contactez votre cliente pour lui proposer un autre créneau, ou remboursez-la depuis votre tableau de bord Stripe."
+      + (confirmee ? "" : " Son adresse e-mail se trouve dans Stripe, avec cette référence : elle ne figure pas ici tant que la vôtre n'est pas confirmée.");
     await sendToPractitioner(user, {
       subject: sujet,
       html: emailShell(sujet, `<h1>Acompte reçu sans rendez-vous</h1><p><strong>${escapeHtml(nom)}</strong> a payé un acompte. ${cause}</p>` +
         `<div class="info">${lignes.map((l) => `<p>${escapeHtml(l)}</p>`).join("")}</div><p>${suite}</p>`, { footer: FOOTER_SYSTEM }),
       text: [`${nom} a payé un acompte. ${cause}`, ...lignes, suite].join("\n"),
-    }, `stripe-booking session=${session.id}`);
+    }, `stripe-booking session=${session.id}`, undefined, { anonymous: !confirmee });
   }
   if (m.email) {
     const praticienne = user.name || "Votre naturopathe";
@@ -178,14 +182,10 @@ export async function creerRdvDepuisSessionPayee(
   // Relu après Google : le lien de visio vient d'y être écrit, l'e-mail doit le porter.
   const appt = (await storage.getAppointment(r.appt.id)) ?? r.appt;
   if (appt.clientEmail) {
-    void sendBookingConfirmationEmail(user, appt, r.cat).catch((e) =>
-      console.error("[stripe-booking] email de confirmation:", errorSummary(e)),
-    );
+    background("stripe-booking confirmation", sendBookingConfirmationEmail(user, appt, r.cat));
   }
   // Y compris pour les rendez-vous repêchés par le rattrapage périodique.
-  void sendNewBookingNotificationEmail(user, appt, r.cat, { depositCents: appt.depositAmountCents }).catch((e) =>
-    console.error("[stripe-booking] notification praticienne:", errorSummary(e)),
-  );
+  background("stripe-booking notification", sendNewBookingNotificationEmail(user, appt, r.cat, { depositCents: appt.depositAmountCents }));
   return { statut: "cree", appointmentId: appt.id };
 }
 

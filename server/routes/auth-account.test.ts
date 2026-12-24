@@ -98,21 +98,21 @@ test("nouveau mot de passe : un lien coupé est refusé pour le lien, pas pour l
 });
 
 test("confirmation : deux clics sur le même lien, 200 puis « déjà confirmée »", async () => {
-  const u = await createTestUser({ emailVerifyToken: `jeton-${tag}-verification`, emailVerifyExpiresAt: Date.now() + 1000 });
+  const u = await createTestUser({ emailVerifiedAt: null, emailVerifyToken: `jeton-${tag}-verification`, emailVerifyExpiresAt: Date.now() + 1000 });
   const click = () => app.anonymous("POST", `/api/auth/verify-email/jeton-${tag}-verification`);
   assert.deepEqual((await click()).data, { ok: true, email: u.email });
   assert.deepEqual((await click()).data, { ok: true, alreadyVerified: true });
 });
 
 test("renvoi du lien : un échec d'envoi se dit", async () => {
-  const call = await app.as(await createTestUser());
+  const call = await app.as(await createTestUser({ emailVerifiedAt: null }));
   assert.equal((await call("POST", "/api/auth/resend-verification")).status, 502, "aucun service configuré");
   await withMail(false, async () => assert.equal((await call("POST", "/api/auth/resend-verification")).status, 502));
   await withMail(true, async () => assert.equal((await call("POST", "/api/auth/resend-verification")).status, 200));
 });
 
 test("changer d'adresse : l'ancienne sert jusqu'au clic, puis la nouvelle", async () => {
-  const u = await createTestUser();
+  const u = await createTestUser({ emailVerifiedAt: null });
   const taken = await createTestUser();
   const next = `corrigee-${tag}@example.invalid`;
   const call = await app.as(u);

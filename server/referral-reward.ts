@@ -57,7 +57,7 @@ function rewardMessage(r: GrantResult, quoi: string): string {
 async function notify(user: any, lines: string[]) {
   if (!lines.length) return;
   const mail = renderPractitionerNotice({ subject: "Un mois offert grâce au parrainage", lines, linkUrl: `${appUrl()}/?section=compte#/app/settings`, linkLabel: "Voir mon parrainage" });
-  await sendToPractitioner(user, mail, "parrainage", getSystemEmailConfig());
+  await sendToPractitioner(user, mail, "parrainage", getSystemEmailConfig(), { anonymous: true });
 }
 
 /**

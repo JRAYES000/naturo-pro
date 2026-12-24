@@ -272,20 +272,27 @@ function useFrame(ref: RefObject<HTMLElement>, answering: boolean): { height?: n
 
 /**
  * Attend que le serveur ait enregistré l'échange (réponse arrêtée ou connexion coupée) : le fil finit
- * alors par un autre message que `lastId`.
+ * alors par une autre réponse que `lastId`. `cancelled` : l'attente n'a plus d'objet.
  */
-async function waitForSaved(id: number, lastId: number | undefined): Promise<AiChatMessage[] | null> {
-  for (let i = 0; i < 12; i++) {
-    await new Promise((r) => setTimeout(r, 250));
+async function waitForSaved(
+  id: number, lastId: number | undefined, { tries = 12, everyMs = 250, cancelled = (): boolean => false } = {},
+): Promise<AiChatMessage[] | null> {
+  for (let i = 0; i < tries; i++) {
+    await new Promise((r) => setTimeout(r, everyMs));
+    if (cancelled()) return null;
     try {
       const fresh = await queryClient.fetchQuery<AiChatMessage[]>({ queryKey: messagesKey(id), staleTime: 0 });
-      if (fresh.length && fresh[fresh.length - 1].id !== lastId) return fresh;
+      const last = fresh[fresh.length - 1];
+      if (last?.role === "assistant" && last.id !== lastId) return fresh;
     } catch { /* on réessaie */ }
   }
   return null;
 }
 
 type Send = { message: string; discussionId: number | null; lastId?: number; regenerate?: boolean };
+/** Question dont la réponse s'est perdue en route, la connexion ayant coupé. */
+type Lost = { id: number; lastId?: number; message: string };
+const CHECKING = "La connexion a coupé. On vérifie si la réponse est arrivée…";
 
 function Chat() {
   const { toast } = useToast();
@@ -310,6 +317,7 @@ function Chat() {
   const [sources, setSources] = useState<Source[]>([]);
   const [regenerating, setRegenerating] = useState(false);
   const [liveMsg, setLiveMsg] = useState("");
+  const [lost, setLost] = useState<Lost | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
@@ -459,10 +467,12 @@ function Chat() {
           // Arrêt volontaire : le serveur enregistre la réponse partielle après coup.
           return { id, saved: !!(await waitForSaved(id, lastId)) };
         }
-        // `read()` échoue avec un message du navigateur, en anglais.
-        throw reading && e instanceof TypeError
-          ? new Error("Connexion interrompue. La réponse a pu être enregistrée : vérifiez le fil avant de renvoyer votre question.")
-          : e;
+        // Coupée avant le premier mot (aucun statut) ou pendant la lecture (message du navigateur, en anglais).
+        const cut = reading ? e instanceof TypeError : (e as { status?: number }).status === undefined;
+        if (!cut) throw e;
+        throw regenerate
+          ? new Error("Régénération interrompue, la réponse précédente est conservée.")
+          : Object.assign(new Error(CHECKING), { cut });
       } finally {
         if (frame) cancelAnimationFrame(frame);
         flush();
@@ -483,24 +493,20 @@ function Chat() {
       queryClient.invalidateQueries({ queryKey: ["/api/ai-usage"] });
       if (selectedIdRef.current === id) requestAnimationFrame(() => requestAnimationFrame(() => scrollToQuestion("smooth")));
     },
-    onError: (e: Error & { status?: number }, { message, discussionId, lastId, regenerate }) => {
+    onError: (e: Error & { cut?: boolean }, { message, discussionId, lastId, regenerate }) => {
       const id = discussionId ?? sendingIdRef.current;
+      const check = !!e.cut && id != null;
       setPending(null); setStreamText(""); setSources([]); setRegenerating(false);
-      setLiveMsg("");
+      setLiveMsg(check ? CHECKING : "");
       queryClient.invalidateQueries({ queryKey: ["/api/ai-usage"] });
-      toast({ title: "Pas de réponse de Naturobot", description: e.message, variant: "destructive" });
+      if (!check) toast({ title: "Pas de réponse de Naturobot", description: e.message, variant: "destructive" });
       if (regenerate) {
         if (id != null) queryClient.invalidateQueries({ queryKey: messagesKey(id) });
         return;
       }
       // La question n'est pas perdue : elle revient dans la saisie de sa discussion.
       setInput((cur) => cur || message, id);
-      if (id == null || e.status) return;
-      // Connexion coupée : si l'échange a tout de même été enregistré, la question quitte la saisie,
-      // sauf si elle a été modifiée entre-temps. Sans attendre : hors ligne, la lecture est en pause.
-      void waitForSaved(id, lastId).then((fresh) => {
-        if (fresh?.slice(-2).some((m) => m.role === "user" && m.content === message)) setInput((cur) => (cur === message ? "" : cur), id);
-      });
+      if (check) setLost({ id, lastId, message });
     },
     onSettled: () => { busyRef.current = false; },
   });
@@ -514,6 +520,26 @@ function Chat() {
   // Pendant une régénération, l'ancien dernier échange est masqué (il sera remplacé).
   const visibleMessages = regenerating && here ? messages.slice(0, -2) : messages;
   const canRegenerate = messages.length >= 2 && messages[messages.length - 1].role === "assistant" && messages[messages.length - 2].role === "user";
+
+  // Connexion coupée : le serveur finit souvent la réponse seul, 20 à 60 s plus tard. Le fil est relu
+  // jusqu'à 3 minutes, tant que cette discussion est ouverte et que rien d'autre n'y est envoyé.
+  const checking = lost != null && lost.id === selectedId;
+  useEffect(() => {
+    if (!lost || !checking) return;
+    let left = false;
+    void waitForSaved(lost.id, lost.lastId, { tries: 60, everyMs: 3000, cancelled: () => left }).then((fresh) => {
+      if (left) return;
+      setLost(null);
+      setLiveMsg(fresh ? "Réponse de Naturobot reçue." : "");
+      if (!fresh) return void toast({ title: "La réponse n'est pas arrivée", description: "Vous pouvez renvoyer votre question.", variant: "destructive" });
+      // La question quitte la saisie, sauf si elle a été modifiée entre-temps.
+      if (fresh.slice(-2).some((m) => m.role === "user" && m.content === lost.message)) setInput((cur) => (cur === lost.message ? "" : cur), lost.id);
+      queryClient.invalidateQueries({ queryKey: DISCUSSIONS_KEY, exact: true });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-usage"] });
+      requestAnimationFrame(() => requestAnimationFrame(() => scrollToQuestion("smooth")));
+    });
+    return () => { left = true; };
+  }, [lost, checking]);
 
   // Aucune discussion dans l'adresse : la plus récente. Discussion supprimée ou adresse fausse : on le dit.
   // Lu dans le cache, à jour avant le rendu suivant après une création ou une suppression.
@@ -647,13 +673,24 @@ function Chat() {
 
   function start(vars: Send) {
     busyRef.current = true;
+    setLost((cur) => (cur?.id === vars.discussionId ? null : cur));
     setSendingId(vars.discussionId); setPending(vars.message); setStreamText(""); setSources([]); setRegenerating(!!vars.regenerate);
     sendMut.mutate(vars);
   }
-  function submit(text?: string) {
+  async function submit(text?: string) {
     const t = (text ?? input).trim();
     // `busyRef` : deux appuis dans le même instant ne créent pas deux discussions.
     if (!t || t.length > CHAT_MAX_CHARS || quota.reached || busyRef.current || !discussionsQuery.isSuccess || isLoading) return;
+    if (checking && t === lost?.message) {
+      const again = await confirm({
+        title: "Renvoyer la même question ?",
+        description: "La connexion a coupé et la réponse est peut-être en route. Renvoyée maintenant, la question peut figurer deux fois dans la discussion.",
+        confirmLabel: "Renvoyer",
+        cancelLabel: "Attendre la réponse",
+      });
+      // La réponse a pu arriver pendant qu'elle choisissait.
+      if (!again || busyRef.current || messagesRef.current[messagesRef.current.length - 1]?.id !== lost.lastId) return;
+    }
     if (dictation.listening) dictation.stop();
     if (text == null) setInput("");
     start({ message: t, discussionId: selectedId, lastId: messages[messages.length - 1]?.id });
@@ -670,7 +707,7 @@ function Chat() {
     // isComposing : ne pas intercepter Entrée pendant une composition IME (accents, etc.).
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      submit();
+      void submit();
     }
   }
 
@@ -832,7 +869,7 @@ function Chat() {
                           {cat.questions.map((q) => (
                             <button
                               key={q}
-                              onClick={() => submit(q)}
+                              onClick={() => void submit(q)}
                               disabled={elsewhere || quota.reached}
                               className="rounded-md border border-primary/30 bg-card px-3 py-1.5 text-left text-xs font-semibold text-primary transition hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 tactile:min-h-11"
                               data-testid="chip-suggested-question"
@@ -926,9 +963,10 @@ function Chat() {
               {answering ? (
                 <Button onClick={() => abortRef.current?.abort()} variant="outline" size="icon" className="h-11 w-11" aria-label="Arrêter la réponse" title="Arrêter la réponse" data-testid="button-stop-message"><Square className="fill-current" /></Button>
               ) : (
-                <Button onClick={() => submit()} disabled={!input.trim() || tooLong || elsewhere || quota.reached || !discussionsQuery.isSuccess || isLoading} size="icon" className="h-11 w-11" aria-label="Envoyer" title="Envoyer" data-testid="button-send-message"><Send /></Button>
+                <Button onClick={() => void submit()} disabled={!input.trim() || tooLong || elsewhere || quota.reached || !discussionsQuery.isSuccess || isLoading} size="icon" className="h-11 w-11" aria-label="Envoyer" title="Envoyer" data-testid="button-send-message"><Send /></Button>
               )}
             </div>
+            {checking && <p className="mt-1.5 text-xs text-muted-foreground" data-testid="text-checking-answer">{CHECKING}</p>}
             {elsewhere && (
               <p className="mt-1.5 text-xs text-muted-foreground" data-testid="text-answering-elsewhere">
                 Naturobot répond dans une autre discussion. Vous pourrez envoyer votre question ici dès qu'il aura fini.

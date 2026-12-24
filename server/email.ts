@@ -34,6 +34,8 @@ export interface EmailConfig {
   replyTo?: string | null;
   /** Praticienne au nom de qui part l'e-mail : ses échecs d'envoi sont notés sur son compte. */
   ownerId?: number;
+  /** Ne jamais repartir par le domaine de Naturo Pro si celui de la praticienne n'est pas vérifié. */
+  noSystemFallback?: boolean;
 }
 
 /** Expéditeur affiché. Virgule, chevrons ou guillemets dans un nom faisaient refuser l'envoi. */
@@ -113,7 +115,7 @@ export function unverifiedDomainFallback(
 /**
  * Envoi bas-niveau d'un email via Resend (avec pièces jointes optionnelles).
  * Si le domaine d'expédition de la praticienne n'est pas vérifié, renvoie par la
- * config système (voir `unverifiedDomainFallback`).
+ * config système (voir `unverifiedDomainFallback`), sauf avec `noSystemFallback`.
  */
 export async function sendEmail(
   cfg: EmailConfig,
@@ -125,7 +127,7 @@ export async function sendEmail(
   headers?: Record<string, string>,
 ): Promise<SendResult> {
   let res = await sendEmailOnce(cfg, to, subject, html, text, attachments, headers);
-  const fallback = res.ok ? null : unverifiedDomainFallback(cfg, res.error, getSystemEmailConfig());
+  const fallback = res.ok || cfg.noSystemFallback ? null : unverifiedDomainFallback(cfg, res.error, getSystemEmailConfig());
   if (fallback) {
     console.warn(`[email] domaine non vérifié chez Resend user=${cfg.ownerId ?? "?"} : envoi par la configuration système`);
     res = await sendEmailOnce(fallback, to, subject, html, text, attachments, headers);
@@ -230,6 +232,13 @@ export function formatRdvTime(startAtMs: number, tz = APP_TZ): string {
   return formatHeureCabinet(startAtMs, tz);
 }
 
+/**
+ * Un message à une praticienne dont l'adresse n'est pas confirmée ne dit rien de ses clientes : mal
+ * tapée, elle peut être celle d'une inconnue.
+ */
+export const UNCONFIRMED_ADDRESS_NOTE =
+  "Votre adresse n'est pas encore confirmée : confirmez-la depuis le bandeau en haut de l'application pour recevoir le détail par e-mail.";
+
 // ─── Template : Récap quotidien praticienne ─────────────────────────────────
 export interface RecapAppointmentRow {
   startAtMs: number;
@@ -247,6 +256,7 @@ export interface RecapTemplateData {
   dateText: string;        // "jeudi 7 mai 2026"
   rows: RecapAppointmentRow[];
   appUrl: string;          // pour lien "Ouvrir mon agenda"
+  note?: string;           // phrase ajoutée sous le bouton
 }
 
 /** État d'un rendez-vous du jour, dit à la praticienne. */
@@ -275,6 +285,7 @@ ${detail ? `<div style="font-size:14px;color:#526f5d;">${detail}</div>` : ""}<di
     <p>Voici votre planning pour <strong>${escapeHtml(d.dateText)}</strong>.</p>
     ${rows || `<p class="muted">Aucun rendez-vous prévu aujourd'hui.</p>`}
     ${emailButtons({ href: `${d.appUrl}/#/app/agenda`, label: "Ouvrir mon agenda" })}
+    ${d.note ? `<p>${escapeHtml(d.note)}</p>` : ""}
   `, { footer: FOOTER_SYSTEM });
 
   const text = [
@@ -286,6 +297,7 @@ ${detail ? `<div style="font-size:14px;color:#526f5d;">${detail}</div>` : ""}<di
     ...(d.rows.length === 0 ? ["Aucun rendez-vous prévu aujourd'hui."] : []),
     ``,
     `Ouvrir mon agenda : ${d.appUrl}/#/app/agenda`,
+    ...(d.note ? [``, d.note] : []),
   ].join("\n");
 
   return { subject, html, text };

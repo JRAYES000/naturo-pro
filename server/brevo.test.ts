@@ -149,5 +149,10 @@ test("rappels SMS de la veille : envoyés une fois, uniquement aux RDV confirmé
   assert.equal(envois[0].sender, "Naturo");
   assert.match(envois[0].content, /^Rappel : RDV avec Marie Test demain .+ a 12h00\. Modifier : https?:\/\/.+\/#\/manage\/[a-f0-9]{32}$/);
   assert.deepEqual(await sendSmsRemindersForUser(user, { send }), { sent: 0, skipped: 0, errors: 0 }, "déjà envoyé");
+  // Un fixe dans la fiche ne reçoit pas de SMS : le mobile saisi à la réservation sert.
+  await storage.updateClient(client.id, { phone: "01 42 00 00 00" } as any);
+  await storage.createAppointment({ userId: u.id, startAt: midi + 4 * 3600_000, endAt: midi + 5 * 3600_000, status: "confirmed", clientId: client.id, clientPhone: "06 99 99 99 99" } as any);
+  assert.deepEqual(await sendSmsRemindersForUser(user, { send }), { sent: 1, skipped: 0, errors: 0 });
+  assert.equal(envois[1].recipient, "33699999999");
   assert.deepEqual(await sendSmsRemindersForUser({ ...user, smsRemindersEnabled: false }, { send }), { sent: 0, skipped: 0, errors: 0 });
 });
