@@ -28,6 +28,13 @@ test("renderNewBookingNotification — sujet, contenu et lien agenda corrects", 
   assert.ok(r.text.includes("marie@ex.fr"));
 });
 
+test("notification — lieu, lien de visio à envoyer, et demande qui ouvre l'agenda", () => {
+  const visio = renderNewBookingNotification({ clientName: "Marie", rdvDateText: "demain", place: "En visio", visioLinkMissing: true });
+  assert.ok(visio.text.includes("Lieu : En visio\nPensez à envoyer le lien de connexion"));
+  const demande = renderNewBookingNotification({ clientName: "Marie", rdvDateText: "demain", pending: true });
+  assert.ok(demande.html.includes('/#/app/agenda"'), "les demandes se valident dans l'agenda");
+});
+
 test("renderNewBookingNotification — nom vide et HTML échappé", () => {
   const r = renderNewBookingNotification({
     clientName: "  ",

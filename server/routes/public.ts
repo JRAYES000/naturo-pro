@@ -429,11 +429,11 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
         "Ce lien de confirmation n'est pas valide. Si vous avez un doute, contactez directement votre praticienne.",
       ));
     }
-    if ((appt as any).clientCancelledAt) {
+    if (appt.status === "cancelled" || (appt as any).clientCancelledAt) {
       return res.type("html").send(htmlFeedbackPage(
         "warning",
         "Rendez-vous déjà annulé",
-        "Ce rendez-vous a déjà été annulé via le lien d'annulation.",
+        "Ce rendez-vous a été annulé. Pour en prendre un autre, contactez votre praticienne.",
       ));
     }
     const dateText = formatRdvDate(appt.startAt);

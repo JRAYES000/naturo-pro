@@ -44,7 +44,8 @@ const lastRelanceRunDay = new Map<number, string>();
 const lastSmsRunDay = new Map<number, string>();
 
 /** Délai de réponse d'une praticienne à une demande de rendez-vous. */
-export const PENDING_BOOKING_TTL_MS = 48 * 3600 * 1000;
+import { PENDING_BOOKING_TTL_MS } from "@shared/booking";
+export { PENDING_BOOKING_TTL_MS };
 
 /** Expire les demandes trop anciennes (ou dont le créneau est passé). Exporté pour les tests. */
 export async function expirePendingBookings(now = Date.now()): Promise<number> {

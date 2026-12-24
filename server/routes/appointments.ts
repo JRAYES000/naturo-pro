@@ -8,11 +8,15 @@
 
 import type { Express } from "express";
 import { z } from "zod";
-import { storage } from "../storage";
+import { storage, serialiserParUser } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
-import { insertAppointmentSchema } from "@shared/schema-active";
-import { syncApptToGoogle } from "./helpers/google-sync";
+import type { Appointment, User } from "@shared/schema-active";
+import { appointmentPlace } from "@shared/appointment-place";
+import { hasFullAccess } from "@shared/plan-access";
+import { occurrenceStarts } from "@shared/recurrence";
+import { syncApptAndSave, syncApptToGoogle, RAPPELS_A_ZERO } from "./helpers/google-sync";
 import { createInvoiceFromAppointment } from "./helpers/invoices";
+import { notifyClientOfChange } from "./helpers/appointment-notice";
 import { buildIcsForAppointment } from "../ics";
 import { formatRdvDate } from "../email";
 import { sendBookingConfirmationEmail, sendBookingRefusedEmail } from "./helpers/email-sending";
@@ -26,12 +30,14 @@ const patchAppointmentSchema = z.object({
   startAt: z.number().int().optional(),
   endAt: z.number().int().optional(),
   status: z.enum(["confirmed", "cancelled", "completed", "blocked"]).optional(),
-  clientFirstName: z.string().nullable().optional(),
-  clientLastName: z.string().nullable().optional(),
-  clientEmail: z.string().nullable().optional(),
-  clientPhone: z.string().nullable().optional(),
-  notesBefore: z.string().nullable().optional(),
-  location: z.string().max(512).nullable().optional(),
+  // Longueurs des colonnes en production : au-delà, la base refusait l'écriture sans dire quel champ.
+  clientFirstName: z.string().max(255, "Prénom trop long").nullable().optional(),
+  clientLastName: z.string().max(255, "Nom trop long").nullable().optional(),
+  clientEmail: z.string().max(255, "Adresse e-mail trop longue").nullable().optional(),
+  clientPhone: z.string().max(50, "Téléphone trop long").nullable().optional(),
+  notesBefore: z.string().max(5000, "Notes trop longues").nullable().optional(),
+  location: z.string().max(512, "Lieu trop long").nullable().optional(),
+  googleMeetLink: z.string().max(512).regex(/^https:\/\/\S+$/i, "Le lien de visio doit commencer par https://").nullable().optional(),
   reminderSent: z.boolean().optional(),
   paymentStatus: z.enum(["unpaid", "paid", "partial"]).optional(),
   paymentAmountCents: z.number().int().min(0).optional(),
@@ -40,7 +46,24 @@ const patchAppointmentSchema = z.object({
   // Non persisté : indique que le praticien a déjà vu l'avertissement de conflit
   // et veut créer/déplacer le RDV quand même (cf. trouverConflit ci-dessous).
   force: z.boolean().optional(),
+  // Non persisté : prévenir la cliente de l'annulation ou du déplacement.
+  notifyClient: z.boolean().optional(),
 }).strict();
+
+const createAppointmentSchema = patchAppointmentSchema.omit({ notifyClient: true }).extend({
+  startAt: z.number().int(),
+  endAt: z.number().int(),
+  recurrence: z.enum(["weekly", "biweekly", "monthly"]).optional(),
+  occurrences: z.number().int().min(2).max(12).optional(),
+}).strip();
+
+const FIN_AVANT_DEBUT = "L'heure de fin doit être après l'heure de début.";
+
+/** Message du premier champ refusé, lisible à l'écran. */
+const premierMessage = (e: z.ZodError) => {
+  const m = e.errors[0]?.message ?? "";
+  return /[éèàç]|https|trop/.test(m) ? `${m}.` : "Données invalides";
+};
 
 const noteContentSchema = z.object({
   motif: z.string().nullable().optional(),
@@ -102,6 +125,38 @@ function conflictMessage(c: { clientFirstName: string | null; clientLastName: st
   return `Ce créneau chevauche le rendez-vous de ${nom}, prévu le ${formatRdvDate(c.startAt)}.`;
 }
 
+/**
+ * Une demande vient d'être acceptée, par le bouton ou par le statut : même suite dans les deux cas.
+ * Une cliente qui a déjà sa fiche y est rattachée ; aucune fiche n'est créée sans que la praticienne le décide.
+ */
+async function apresAcceptation(user: User | undefined, appt: Appointment): Promise<Appointment> {
+  let a = appt;
+  if (!a.clientId && a.clientEmail) {
+    const fiche = await storage.findClientByEmail(a.userId, a.clientEmail);
+    if (fiche) a = (await storage.updateAppointment(a.id, { clientId: fiche.id })) ?? a;
+  }
+  a = await syncApptAndSave("create", a);
+  if (user && a.clientEmail) {
+    const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
+    void sendBookingConfirmationEmail(user, a, cat).catch((e) => console.error("[booking-accept]", e));
+  }
+  return a;
+}
+
+/** Facture automatique à la fin d'une séance. « failed » : le réglage est actif mais rien n'a été créé. */
+async function factureAutomatique(user: User | undefined, appt: Appointment): Promise<"created" | "failed" | undefined> {
+  // La facturation fait partie de l'abonnement : l'option restée cochée ne doit pas la contourner.
+  if (!user?.autoInvoiceOnCompleted || !hasFullAccess(user)) return undefined;
+  try {
+    if (await storage.getInvoiceByAppointment(appt.id)) return undefined;
+    await createInvoiceFromAppointment(appt.userId, appt, user);
+    return "created";
+  } catch (e: any) {
+    console.error("[auto-invoice]", e?.message || e);
+    return "failed";
+  }
+}
+
 export function registerAppointmentRoutes(app: Express): void {
   // ---------- APPOINTMENTS ----------
   app.get("/api/appointments", requireAuth, async (req: AuthedRequest, res) => {
@@ -114,80 +169,40 @@ export function registerAppointmentRoutes(app: Express): void {
     const list = (await storage.listPendingAppointments(req.userId!)).sort((a, b) => a.startAt - b.startAt);
     res.json(list);
   });
-  // Schéma de récurrence (champs optionnels, ignorés si absents)
-  const recurrenceSchema = z.object({
-    recurrence: z.enum(["weekly", "biweekly", "monthly"]).optional(),
-    occurrences: z.number().int().min(2).max(12).optional(),
-    force: z.boolean().optional(),
-  });
-
   app.post("/api/appointments", requireAuth, async (req: AuthedRequest, res) => {
-    const recParsed = recurrenceSchema.safeParse(req.body);
-    const recurrence = recParsed.success ? recParsed.data.recurrence : undefined;
-    const occurrences = recParsed.success ? recParsed.data.occurrences : undefined;
-    const force = recParsed.success ? !!recParsed.data.force : false;
-
-    const parsed = insertAppointmentSchema.safeParse({ ...req.body, userId: req.userId });
-    if (!parsed.success) return res.status(400).json({ message: "Invalide", errors: parsed.error.errors });
-    if (!(await referencesValides(req.userId!, (parsed.data as any).clientId, (parsed.data as any).categoryId))) {
-      return res.status(400).json({ message: "Client ou prestation introuvable" });
+    const userId = req.userId!;
+    const parsed = createAppointmentSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: premierMessage(parsed.error), errors: parsed.error.errors });
+    const { force, recurrence, occurrences, ...data } = parsed.data;
+    if (data.endAt <= data.startAt) return res.status(400).json({ message: FIN_AVANT_DEBUT });
+    if (!(await referencesValides(userId, data.clientId, data.categoryId))) {
+      return res.status(400).json({ message: "Cliente ou prestation introuvable" });
     }
 
-    // Construire TOUS les créneaux à créer (récurrence incluse) avant la moindre
-    // écriture : un conflit sur la 3e occurrence ne doit pas laisser les 2
-    // premières déjà créées derrière lui.
-    const occurrencesData: (typeof parsed.data)[] = [parsed.data];
-    if (recurrence && occurrences && occurrences > 1) {
-      for (let i = 1; i < occurrences; i++) {
-        let offsetMs: number;
-        if (recurrence === "weekly") offsetMs = i * 7 * 24 * 60 * 60 * 1000;
-        else if (recurrence === "biweekly") offsetMs = i * 14 * 24 * 60 * 60 * 1000;
-        else {
-          // monthly : décaler mois par mois depuis la date de base
-          const base = new Date(parsed.data.startAt as number);
-          const shifted = new Date(base);
-          shifted.setMonth(shifted.getMonth() + i);
-          offsetMs = shifted.getTime() - base.getTime();
-        }
-        occurrencesData.push({
-          ...parsed.data,
-          startAt: (parsed.data.startAt as number) + offsetMs,
-          endAt: (parsed.data.endAt as number) + offsetMs,
-        });
-      }
-    }
+    const debuts = recurrence && occurrences ? occurrenceStarts(data.startAt, recurrence, occurrences) : [data.startAt];
+    const serie = debuts.map((startAt, i) => ({
+      ...data, userId, startAt, endAt: startAt + (data.endAt - data.startAt),
+      // Le règlement saisi vaut pour la première séance, pas pour toute la série.
+      ...(i > 0 ? { paymentStatus: "unpaid", paymentAmountCents: 0 } : {}),
+    }));
 
-    if (!force) {
-      for (const occ of occurrencesData) {
-        const conflit = await trouverConflit(req.userId!, occ.startAt as number, occ.endAt as number);
-        if (conflit) {
-          return res.status(409).json({ message: conflictMessage(conflit), conflictId: conflit.id });
+    // Contrôle et écriture d'un bloc : deux créations simultanées passaient toutes les deux le contrôle.
+    const resultat = await serialiserParUser(userId, async () => {
+      if (!force) {
+        for (const occ of serie) {
+          const conflit = await trouverConflit(userId, occ.startAt, occ.endAt);
+          if (conflit) return { conflit };
         }
       }
+      return { crees: await storage.createAppointments(serie as any) };
+    });
+    if (resultat.conflit) {
+      return res.status(409).json({ message: conflictMessage(resultat.conflit), conflictId: resultat.conflit.id });
     }
 
-    let appt = await storage.createAppointment(occurrencesData[0]);
-    const eventId = await syncApptToGoogle("create", req.userId!, appt);
-    if (eventId) {
-      const refreshed = await storage.updateAppointment(appt.id, { googleEventId: eventId });
-      if (refreshed) appt = refreshed;
-    }
-
-    if (occurrencesData.length > 1) {
-      const created = [appt];
-      for (const occData of occurrencesData.slice(1)) {
-        let occAppt = await storage.createAppointment(occData);
-        const occEventId = await syncApptToGoogle("create", req.userId!, occAppt);
-        if (occEventId) {
-          const refreshed = await storage.updateAppointment(occAppt.id, { googleEventId: occEventId });
-          if (refreshed) occAppt = refreshed;
-        }
-        created.push(occAppt);
-      }
-      return res.json(created);
-    }
-
-    res.json(appt);
+    const crees: Appointment[] = [];
+    for (const a of resultat.crees) crees.push(await syncApptAndSave("create", a));
+    res.json(crees.length > 1 ? crees : crees[0]);
   });
   // Lot 5 — isolation : GET détail avec ownership filter
   app.get("/api/appointments/:id", requireAuth, async (req: AuthedRequest, res) => {
@@ -200,50 +215,70 @@ export function registerAppointmentRoutes(app: Express): void {
     const a = await storage.getAppointment(id);
     if (!a || a.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = patchAppointmentSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json({ message: premierMessage(parsed.error), errors: parsed.error.errors });
     if (!(await referencesValides(req.userId!, parsed.data.clientId, parsed.data.categoryId))) {
-      return res.status(400).json({ message: "Client ou prestation introuvable" });
+      return res.status(400).json({ message: "Cliente ou prestation introuvable" });
     }
-    const { force, ...patch } = parsed.data;
-    if (!force && (patch.startAt !== undefined || patch.endAt !== undefined)) {
-      const newStart = patch.startAt ?? a.startAt;
-      const newEnd = patch.endAt ?? a.endAt;
-      const conflit = await trouverConflit(req.userId!, newStart, newEnd, id);
-      if (conflit) {
-        return res.status(409).json({ message: conflictMessage(conflit), conflictId: conflit.id });
+    const { force, notifyClient, ...saisie } = parsed.data;
+
+    const resultat = await serialiserParUser(req.userId!, async () => {
+      const avant = await storage.getAppointment(id);
+      if (!avant) return {};
+      const startAt = saisie.startAt ?? avant.startAt;
+      const endAt = saisie.endAt ?? avant.endAt;
+      const horaireChange = startAt !== avant.startAt || endAt !== avant.endAt;
+      if (horaireChange && endAt <= startAt) return { invalide: FIN_AVANT_DEBUT };
+      const statut = saisie.status ?? avant.status;
+      // Une annulation a libéré le créneau : il a pu être repris depuis.
+      const reactive = avant.status === "cancelled" && statut !== "cancelled";
+      if (!force && statut !== "cancelled" && (horaireChange || reactive)) {
+        const conflit = await trouverConflit(req.userId!, startAt, endAt, id);
+        if (conflit) return { conflit };
+      }
+      const apres = await storage.updateAppointment(id, {
+        ...saisie,
+        ...(startAt !== avant.startAt ? RAPPELS_A_ZERO : {}),
+        ...(reactive ? { clientCancelledAt: null } : {}),
+      } as Partial<Appointment>);
+      return { avant, apres };
+    });
+    if (resultat.invalide) return res.status(400).json({ message: resultat.invalide });
+    if (resultat.conflit) {
+      return res.status(409).json({ message: conflictMessage(resultat.conflit), conflictId: resultat.conflit.id });
+    }
+
+    const { avant, apres } = resultat;
+    if (!avant || !apres) return res.status(404).json({ message: "Introuvable" });
+    if (saisie.clientId !== undefined && saisie.clientId !== avant.clientId) await storage.setNoteClient(id, saisie.clientId);
+    const user = await storage.getUserById(req.userId!);
+    const updated = avant.status === "pending" && apres.status === "confirmed"
+      ? await apresAcceptation(user, apres)
+      : await syncApptAndSave("update", apres);
+    const autoInvoice = avant.status !== "completed" && updated.status === "completed"
+      ? await factureAutomatique(user, updated)
+      : undefined;
+
+    let clientNotified: boolean | undefined;
+    if (notifyClient && user) {
+      if (updated.status === "cancelled" && avant.status !== "cancelled") {
+        clientNotified = await notifyClientOfChange("cancelled", user, avant, updated);
+      } else if (updated.status !== "cancelled" && updated.startAt !== avant.startAt) {
+        clientNotified = await notifyClientOfChange("moved", user, avant, updated);
       }
     }
-    const wasCompleted = a.status === "completed";
-    let updated = await storage.updateAppointment(id, patch as any);
-    if (!updated) return res.status(404).json({ message: "Introuvable" });
-    const eventId = await syncApptToGoogle("update", req.userId!, updated);
-    if (eventId && eventId !== updated.googleEventId) {
-      const refreshed = await storage.updateAppointment(id, { googleEventId: eventId });
-      if (refreshed) updated = refreshed;
-    }
-    // Hook auto-facture : si le RDV passe en "completed" et toggle activé
-    if (!wasCompleted && updated.status === "completed") {
-      try {
-        const user = await storage.getUserById(req.userId!);
-        if (user?.autoInvoiceOnCompleted) {
-          const existing = await storage.getInvoiceByAppointment(id);
-          if (!existing) {
-            await createInvoiceFromAppointment(req.userId!, updated, user);
-          }
-        }
-      } catch (e: any) {
-        console.error("[auto-invoice]", e?.message || e);
-      }
-    }
-    res.json(updated);
+    res.json({ ...updated, autoInvoice, clientNotified });
   });
   app.delete("/api/appointments/:id", requireAuth, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);
     const a = await storage.getAppointment(id);
     if (!a || a.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
-    await syncApptToGoogle("delete", req.userId!, a);
-    await storage.deleteAppointment(id);
-    res.json({ ok: true });
+    const googleEventId = await syncApptToGoogle("delete", req.userId!, a);
+    const kept = (await storage.deleteAppointment(id)) === "cancelled";
+    if (kept && googleEventId === null) await storage.updateAppointment(id, { googleEventId: null });
+    const user = req.body?.notifyClient === true && a.status !== "cancelled" ? await storage.getUserById(req.userId!) : undefined;
+    const clientNotified = user ? await notifyClientOfChange("cancelled", user, a, a) : undefined;
+    // kept : une note de consultation y est attachée, le rendez-vous est annulé au lieu d'être effacé.
+    res.json({ ok: true, kept, clientNotified });
   });
 
   // ---------- DEMANDES À VALIDER (validation manuelle des réservations) ----------
@@ -254,16 +289,10 @@ export function registerAppointmentRoutes(app: Express): void {
     const id = Number(req.params.id);
     const a = await storage.getAppointment(id);
     if (!a || a.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
-    if (a.status !== "pending") return res.status(409).json({ message: "Cette demande n'est plus en attente." });
-    let updated = (await storage.updateAppointment(id, { status: "confirmed" } as any))!;
-    const user = await storage.getUserById(req.userId!);
-    const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
-    const eventId = await syncApptToGoogle("create", req.userId!, updated);
-    if (eventId) updated = (await storage.updateAppointment(id, { googleEventId: eventId } as any)) ?? updated;
-    if (user && updated.clientEmail) {
-      void sendBookingConfirmationEmail(user, updated, cat).catch((e) => console.error("[booking-accept]", e));
-    }
-    res.json(updated);
+    const accepte = await serialiserParUser(req.userId!, async () =>
+      (await storage.getAppointment(id))?.status === "pending" ? storage.updateAppointment(id, { status: "confirmed" }) : undefined);
+    if (!accepte) return res.status(409).json({ message: "Cette demande n'est plus en attente." });
+    res.json(await apresAcceptation(await storage.getUserById(req.userId!), accepte));
   });
 
   app.post("/api/appointments/:id/refuse", requireAuth, async (req: AuthedRequest, res) => {
@@ -291,19 +320,37 @@ export function registerAppointmentRoutes(app: Express): void {
     const apptId = Number(req.params.id);
     const a = await storage.getAppointment(apptId);
     if (!a || a.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
-    const parsed = noteContentSchema.safeParse(req.body);
+    // base : rubriques telles qu'elles étaient à l'ouverture. Changées depuis un autre appareil, elles
+    // ne sont pas écrasées. Facultatif : sans lui, le dernier enregistrement l'emporte.
+    const parsed = noteContentSchema.extend({ base: noteContentSchema.optional() }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
-    const existing = await storage.getNoteByAppointment(apptId);
-    if (existing) return res.json(await storage.updateNote(existing.id, { ...parsed.data, updatedAt: Date.now() } as any));
-    const tnow = Date.now();
-    const note = await storage.createNote({
-      ...parsed.data,
-      appointmentId: apptId,
-      clientId: a.clientId ?? null,
-      userId: req.userId!,
-      createdAt: tnow, updatedAt: tnow,
-    } as any);
+    const { base, ...contenu } = parsed.data;
+    // Un enregistrement à la fois : deux simultanés créaient deux notes, dont une seule restait visible.
+    const { conflit, note } = await serialiserParUser(req.userId!, async () => {
+      const existing = await storage.getNoteByAppointment(apptId);
+      const tnow = Date.now();
+      if (!existing) {
+        return { note: await storage.createNote({
+          ...contenu, appointmentId: apptId, clientId: a.clientId ?? null, userId: req.userId!, createdAt: tnow, updatedAt: tnow,
+        } as any) };
+      }
+      const conflit = base && (Object.keys(contenu) as (keyof typeof contenu)[]).find((k) =>
+        k in base && (existing[k] ?? "") !== (base[k] ?? "") && (existing[k] ?? "") !== (contenu[k] ?? ""));
+      if (conflit) return { conflit, note: existing };
+      return { note: await storage.updateNote(existing.id, {
+        ...contenu, clientId: existing.clientId ?? a.clientId ?? null, updatedAt: tnow,
+      } as any) };
+    });
+    if (conflit) {
+      return res.status(409).json({ message: "Cette note a été modifiée depuis un autre appareil.", code: "NOTE_CONFLICT", field: conflit, note });
+    }
     res.json(note);
+  });
+  // Une note dont le rendez-vous a disparu reste lisible par son propre identifiant.
+  app.get("/api/notes/:id", requireAuth, async (req: AuthedRequest, res) => {
+    const n = await storage.getNote(Number(req.params.id));
+    if (!n || n.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
+    res.json(n);
   });
   app.patch("/api/notes/:id", requireAuth, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);
@@ -324,8 +371,8 @@ export function registerAppointmentRoutes(app: Express): void {
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
 
     const practitionerName = user?.name || user?.email || "Votre praticien";
-    const durationMin: number = cat?.durationMinutes ?? 60;
-    const location: string | null = appt.location || cat?.location || null;
+    const durationMin = Math.round((appt.endAt - appt.startAt) / 60000);
+    const location = appointmentPlace(appt.location || cat?.location, user ?? {}).label;
     const clientFirstName = appt.clientFirstName || "Client";
     const clientFullName = `${clientFirstName} ${appt.clientLastName || ""}`.trim();
     const clientEmail = appt.clientEmail || user?.email || "";

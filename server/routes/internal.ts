@@ -9,16 +9,14 @@
  *   - POST /api/internal/send-reminders     (rappels J-1 pour tous les users)
  *   - POST /api/internal/send-daily-recap   (récap quotidien pour tous les users)
  *
- * ⚠️ Deux styles de protection DIFFÉRENTS conservés verbatim :
- *   - sync-google-all : check inline `process.env.INTERNAL_CRON_TOKEN`, header
- *     `X-Internal-Token` OU query `token`, 500 si absent / 403 si mismatch.
- *   - send-reminders / send-daily-recap : helper checkInternalToken via la const
- *     INTERNAL_TOKEN, header `x-internal-token`, 500 si non configuré / 401 si mismatch.
+ * Jeton attendu dans l'en-tête `X-Internal-Token` seulement : dans l'adresse, il finissait dans les
+ * journaux du serveur et du proxy.
  *
  * NB : le cron in-process (cron.ts) importe directement importFromGoogleForUser depuis
  * helpers/google-sync. startCrons() est câblé depuis server/routes/index.ts.
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { Express } from "express";
 import { storage } from "../storage";
 import { importFromGoogleForUser } from "./helpers/google-sync";
@@ -27,25 +25,26 @@ import {
 } from "./helpers/reminders";
 import { reconcilierPaiementsStripe } from "./helpers/stripe-booking";
 
-const INTERNAL_TOKEN = process.env.INTERNAL_CRON_TOKEN;
+/** Comparaison en temps constant ; les empreintes ont la même longueur quel que soit le jeton reçu. */
+function jetonValide(recu: unknown, attendu: string): boolean {
+  const empreinte = (v: string) => createHash("sha256").update(v).digest();
+  return typeof recu === "string" && timingSafeEqual(empreinte(recu), empreinte(attendu));
+}
 
 export function registerInternalRoutes(app: Express): void {
   // ---------- Internal cron-trigger endpoint (token-protected) ----------
   // Called by Hostinger cron every 15 minutes via curl with X-Internal-Token header.
   app.post("/api/internal/sync-google-all", async (req, res) => {
-    const expected = process.env.INTERNAL_CRON_TOKEN;
-    if (!expected) return res.status(500).json({ message: "INTERNAL_CRON_TOKEN missing" });
-    const provided = req.header("X-Internal-Token") || req.query.token;
-    if (provided !== expected) return res.status(403).json({ message: "Forbidden" });
+    if (!checkInternalToken(req, res)) return;
 
     const usersWithToken = await storage.listUsersWithGoogleToken();
     const results: any[] = [];
     for (const u of usersWithToken) {
       try {
         const stats = await importFromGoogleForUser(u.id);
-        results.push({ userId: u.id, email: u.email, ...stats });
+        results.push({ userId: u.id, ...stats });
       } catch (e: any) {
-        results.push({ userId: u.id, email: u.email, error: e?.message || String(e) });
+        results.push({ userId: u.id, error: e?.message || String(e) });
       }
     }
     res.json({ ok: true, processedAt: Date.now(), results });
@@ -53,12 +52,12 @@ export function registerInternalRoutes(app: Express): void {
 
   // ─── Endpoints internes (X-Internal-Token gated) ────────────────────────────
   function checkInternalToken(req: any, res: any): boolean {
-    if (!INTERNAL_TOKEN) {
+    const attendu = process.env.INTERNAL_CRON_TOKEN;
+    if (!attendu) {
       res.status(500).json({ message: "INTERNAL_CRON_TOKEN non configuré côté serveur" });
       return false;
     }
-    const token = req.headers["x-internal-token"];
-    if (token !== INTERNAL_TOKEN) {
+    if (!jetonValide(req.headers["x-internal-token"], attendu)) {
       res.status(401).json({ message: "Unauthorized" });
       return false;
     }

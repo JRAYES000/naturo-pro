@@ -7,6 +7,8 @@
 
 import { storage } from "../../storage";
 import { APP_TZ } from "../../timezone";
+import { appointmentPlace } from "@shared/appointment-place";
+import type { Appointment } from "@shared/schema-active";
 import {
   isGoogleConfigured,
   pushEventToCalendar, updateEventInCalendar, deleteEventFromCalendar,
@@ -14,8 +16,28 @@ import {
   type GoogleTokens, type CalendarEventInput, type GoogleEventLite,
 } from "../../google";
 
-// ---------- Internal helper: sync an appointment to Google Calendar ----------
-// Skip syncing RDV that originate from Google to avoid loops.
+/** À remettre à zéro quand un rendez-vous change d'heure : rappel à renvoyer, présence à reconfirmer. */
+export const RAPPELS_A_ZERO = {
+  reminderSent: false, reminderSentAt: null, smsReminderSentAt: null, clientConfirmedAt: null, confirmToken: null,
+} as const;
+
+/** Google refuse le jeton : sans ce marqueur, l'interface affiche « Connecté » alors que plus rien ne passe. */
+async function marquerAccesRefuse(userId: number, jetonLu: string, tokens: GoogleTokens): Promise<void> {
+  // Relecture avant écriture : la praticienne vient peut-être de se reconnecter.
+  const actuel = await storage.getUserById(userId);
+  if (actuel?.googleCalendarToken === jetonLu) {
+    await storage.updateUser(userId, { googleCalendarToken: JSON.stringify({ ...tokens, revoked_at: Date.now() }) });
+  }
+  console.error(`[google] user=${userId} : accès refusé par Google (invalid_grant), synchro arrêtée jusqu'à la reconnexion`);
+}
+
+/**
+ * Reporte un rendez-vous dans Google Agenda.
+ *
+ * Rend l'identifiant de l'événement, `null` s'il vient d'être retiré, `undefined` si rien n'a changé
+ * (Google non relié, rendez-vous importé, panne). C'est le statut qui décide : un rendez-vous annulé
+ * n'a pas d'événement, une demande à valider n'en a pas encore.
+ */
 export async function syncApptToGoogle(
   op: "create" | "update" | "delete",
   userId: number,
@@ -23,6 +45,8 @@ export async function syncApptToGoogle(
 ): Promise<string | null | undefined> {
   if (!isGoogleConfigured()) return undefined;
   if (appt?.source === "google") return undefined; // imported events are read-only locally
+  const retirer = op === "delete" || appt.status === "cancelled";
+  if (retirer ? !appt.googleEventId : appt.status === "pending") return undefined;
   const u = await storage.getUserById(userId);
   const tokens = jetonGoogleActif(u?.googleCalendarToken);
   if (!u || !tokens) return undefined;
@@ -44,15 +68,18 @@ export async function syncApptToGoogle(
     ? `${client.firstName || ""} ${client.lastName || ""}`.trim()
     : `${appt.clientFirstName || ""} ${appt.clientLastName || ""}`.trim();
 
+  // Lu par la praticienne comme par la cliente invitée : « Au domicile de la cliente », pas « À votre domicile ».
+  const lieu = appt.location ? appointmentPlace(appt.location, u, "praticienne").label : null;
+
   const description = formatRdvDescription({
     practitionerName: u.name,
     categoryName: category?.name || null,
-    durationMinutes: category?.durationMinutes || (appt.endAt && appt.startAt ? Math.round((appt.endAt - appt.startAt) / 60000) : null),
+    durationMinutes: Math.round((appt.endAt - appt.startAt) / 60000) || null,
     priceCents: category?.priceCents || 0,
     clientFullName: fullName || null,
     clientEmail: client?.email || appt.clientEmail || null,
     clientPhone: client?.phone || appt.clientPhone || null,
-    location: appt.location || null,
+    location: lieu,
   });
 
   const summary = fullName
@@ -62,7 +89,7 @@ export async function syncApptToGoogle(
   const ev: CalendarEventInput = {
     summary,
     description,
-    location: appt.location,
+    location: lieu,
     startAt: appt.startAt,
     endAt: appt.endAt,
     attendeeEmail: client?.email || appt.clientEmail || null,
@@ -83,45 +110,90 @@ export async function syncApptToGoogle(
   };
 
   try {
-    if (op === "create") {
-      const { eventId, meetLink } = await pushEventToCalendar(tokens, ev, onRefresh, addMeet);
-      await persistMeet(meetLink);
-      return eventId;
-    } else if (op === "update" && appt.googleEventId) {
-      const { meetLink } = await updateEventInCalendar(tokens, appt.googleEventId, ev, onRefresh, addMeet);
-      await persistMeet(meetLink);
-      return appt.googleEventId;
-    } else if (op === "update" && !appt.googleEventId) {
-      const { eventId, meetLink } = await pushEventToCalendar(tokens, ev, onRefresh, addMeet);
-      await persistMeet(meetLink);
-      return eventId;
-    } else if (op === "delete" && appt.googleEventId) {
-      await deleteEventFromCalendar(tokens, appt.googleEventId, onRefresh);
-      return null;
+    if (retirer) {
+      return (await deleteEventFromCalendar(tokens, appt.googleEventId, onRefresh)) ? null : undefined;
     }
+    if (op === "update" && appt.googleEventId) {
+      const { meetLink, notFound } = await updateEventInCalendar(tokens, appt.googleEventId, ev, onRefresh, addMeet);
+      if (!notFound) {
+        await persistMeet(meetLink);
+        return appt.googleEventId;
+      }
+    }
+    const { eventId, meetLink } = await pushEventToCalendar(tokens, ev, onRefresh, addMeet);
+    await persistMeet(meetLink);
+    return eventId ?? undefined;
   } catch (e: any) {
-    console.error("[google] syncApptToGoogle failed:", e?.message || e);
+    if (estAccesRefuse(e)) await marquerAccesRefuse(userId, u.googleCalendarToken!, tokens);
+    else console.error("[google] syncApptToGoogle failed:", e?.message || e);
   }
   return undefined;
+}
+
+/** Reporte dans Google, enregistre l'identifiant de l'événement et rend le rendez-vous à jour (lien visio compris). */
+export async function syncApptAndSave(op: "create" | "update", appt: Appointment): Promise<Appointment> {
+  const eventId = await syncApptToGoogle(op, appt.userId, appt);
+  if (eventId === undefined) return appt;
+  return (eventId === appt.googleEventId
+    ? await storage.getAppointment(appt.id)
+    : await storage.updateAppointment(appt.id, { googleEventId: eventId })) ?? appt;
+}
+
+/** Par passage : un compte qui vient de relier Google ne doit pas envoyer tout son agenda d'un coup. */
+const MAX_REPRISES = 20;
+
+/** Rattrape ce que Google a manqué : panne, événement resté après une annulation, agenda relié après coup. */
+async function reprendreEnvois(userId: number): Promise<void> {
+  if (!isGoogleConfigured()) return;
+  for (const a of (await storage.listAppointmentsToSyncToGoogle(userId, Date.now())).slice(0, MAX_REPRISES)) {
+    await syncApptAndSave("update", a);
+  }
 }
 
 // Google rend les événements du plus ancien au plus récent : à 250, un agenda chargé s'arrêtait
 // avant aujourd'hui, et les RDV à venir passaient pour supprimés.
 const MAX_EVENTS = 2500;
 
-// ---------- Internal helper: import events FROM Google Calendar ----------
-// Reconciles the user's Google Calendar with local appointments in a 6-month window.
-// - Creates local RDV from new Google events (auto-create client if invitee email matches, otherwise blocked RDV without client)
-// - Updates local RDV when Google event changed
-// - Soft-deletes local Google-sourced RDV when Google event was removed
-// - Does NOT touch RDV created in Naturo Pro (source !== 'google') except when Naturo originally pushed them — those are matched via googleEventId.
-export async function importFromGoogleForUser(userId: number, lister = listEventsFromCalendar): Promise<{
+export type ImportStats = {
   created: number; updated: number; deleted: number; skipped: number; total: number;
-}> {
-  const stats = { created: 0, updated: 0, deleted: 0, skipped: 0, total: 0 };
+  /** « acces_refuse » : la praticienne doit se reconnecter. « indisponible » : Google n'a pas répondu. */
+  status: "ok" | "acces_refuse" | "indisponible";
+};
+
+const importsEnCours = new Map<number, Promise<ImportStats>>();
+
+/**
+ * Synchronise l'agenda Google d'une praticienne. Un passage déjà en cours est partagé : deux
+ * imports simultanés (bouton et tâche de fond) créaient chaque rendez-vous en double.
+ */
+export function importFromGoogleForUser(userId: number, lister = listEventsFromCalendar): Promise<ImportStats> {
+  let enCours = importsEnCours.get(userId);
+  if (!enCours) {
+    enCours = importer(userId, lister)
+      .then(async (stats) => {
+        if (stats.status === "ok") await reprendreEnvois(userId);
+        return stats;
+      })
+      .finally(() => importsEnCours.delete(userId));
+    importsEnCours.set(userId, enCours);
+  }
+  return enCours;
+}
+
+const HEURE = 3600000;
+
+/**
+ * Rapproche Google et l'application sur 90 jours de part et d'autre d'aujourd'hui.
+ * - Un événement avec une cliente déjà connue devient son rendez-vous ; tout autre bloque le créneau.
+ *   Aucune fiche n'est créée : une collègue ou une proche invitée recevait les rappels du cabinet.
+ * - Google fait foi pour l'horaire ; l'issue (terminé, annulé) appartient à l'application.
+ * - Un rendez-vous disparu de Google ne perd ni sa note, ni sa facture, ni son règlement.
+ */
+async function importer(userId: number, lister: typeof listEventsFromCalendar): Promise<ImportStats> {
+  const stats: ImportStats = { created: 0, updated: 0, deleted: 0, skipped: 0, total: 0, status: "ok" };
   const u = await storage.getUserById(userId);
   const tokens = jetonGoogleActif(u?.googleCalendarToken);
-  if (!u || !tokens) return stats;
+  if (!u || !tokens) return { ...stats, status: "acces_refuse" };
 
   const onRefresh = (newTokens: GoogleTokens) => {
     storage.updateUser(userId, { googleCalendarToken: JSON.stringify(newTokens) }).catch(() => {});
@@ -137,16 +209,10 @@ export async function importFromGoogleForUser(userId: number, lister = listEvent
     events = await lister(tokens, rangeStart, rangeEnd, onRefresh, MAX_EVENTS);
   } catch (e) {
     if (!estAccesRefuse(e)) throw e;
-    // Sans ce marqueur, l'interface affiche « Connecté » alors que plus rien ne se synchronise.
-    // Relecture avant écriture : le praticien vient peut-être de se reconnecter.
-    const actuel = await storage.getUserById(userId);
-    if (actuel?.googleCalendarToken === u.googleCalendarToken) {
-      await storage.updateUser(userId, { googleCalendarToken: JSON.stringify({ ...tokens, revoked_at: Date.now() }) });
-    }
-    console.error(`[google] user=${userId} : accès refusé par Google (invalid_grant), synchro arrêtée jusqu'à la reconnexion`);
-    return stats;
+    await marquerAccesRefuse(userId, u.googleCalendarToken!, tokens);
+    return { ...stats, status: "acces_refuse" };
   }
-  if (!events) return stats;
+  if (!events) return { ...stats, status: "indisponible" };
   stats.total = events.length;
 
   // Build set of remote event ids for delete-detection
@@ -156,29 +222,30 @@ export async function importFromGoogleForUser(userId: number, lister = listEvent
     const location = ev.location ? ev.location.slice(0, 512) : null; // taille de la colonne
     const existing = await storage.getAppointmentByGoogleEventId(userId, ev.id);
     if (existing) {
-      // It already exists locally. Update only if Google is the source of truth (RDV de source 'google').
-      if (existing.source === "google") {
-        const patch: any = {
-          startAt: ev.startAt,
-          endAt: ev.endAt,
-          location: location || existing.location,
-          // For Google-sourced RDV, Google is the source of truth: always overwrite
-          // notesBefore (including with null) so cleanup of bad legacy descriptions propagates.
-          notesBefore: ev.isCreatedByNaturo
-            ? existing.notesBefore
-            : (ev.description ? ev.description.slice(0, 4000) : null),
-          status: ev.status === "cancelled" ? "cancelled" : (existing.status === "blocked" ? "blocked" : "confirmed"),
-        };
-        // Update title only if it changed and was not Naturo-created
-        if (!ev.isCreatedByNaturo) {
-          // Try to extract a human title; for blocked events we keep clientFirstName/Last as is.
+      // Né dans l'application : c'est elle qui fait foi.
+      if (existing.source !== "google") { stats.skipped++; return; }
+      const patch: Partial<Appointment> = {
+        startAt: ev.startAt,
+        endAt: ev.endAt,
+        location: location || existing.location,
+        // Toujours réécrite, même vide : une description nettoyée dans Google doit l'être ici.
+        notesBefore: ev.isCreatedByNaturo ? existing.notesBefore : (ev.description ? ev.description.slice(0, 4000) : null),
+      };
+      if (!existing.clientId && existing.status === "blocked") patch.clientFirstName = ev.summary.slice(0, 80);
+      // Une journée entière était importée à minuit UTC : la recaler n'est pas la déplacer.
+      const ecart = Math.abs(ev.startAt - existing.startAt);
+      if (ecart && !(ev.isAllDay && ecart < 3 * HEURE)) {
+        Object.assign(patch, RAPPELS_A_ZERO);
+        // Déplacé dans Google après avoir été clos ici : la praticienne l'a remis à son agenda.
+        if ((existing.status === "cancelled" || existing.status === "completed") && ev.startAt > now) {
+          patch.status = existing.clientId ? "confirmed" : "blocked";
+          patch.clientCancelledAt = null;
         }
-        await storage.updateAppointment(existing.id, patch);
-        stats.updated++;
-      } else {
-        // Naturo-originated, just leave it (we own the source-of-truth here)
-        stats.skipped++;
       }
+      if (ev.status === "cancelled") patch.status = "cancelled";
+      if (Object.entries(patch).every(([k, v]) => (existing as any)[k] === v)) { stats.skipped++; return; }
+      await storage.updateAppointment(existing.id, patch);
+      stats.updated++;
       return;
     }
 
@@ -186,59 +253,23 @@ export async function importFromGoogleForUser(userId: number, lister = listEvent
     // Skip events Naturo created itself (just to be safe on first sync if marker present and event is a duplicate of an upcoming RDV without googleEventId)
     if (ev.isCreatedByNaturo) { stats.skipped++; return; }
 
-    // Try to match an attendee email → client
-    let clientId: number | null = null;
-    let clientFirst: string | null = null;
-    let clientLast: string | null = null;
-    let clientEmail: string | null = null;
-    const attendees = ev.attendees || [];
-    const guestEmail = attendees.find(a => a.email && a.email.toLowerCase() !== (u.googleCalendarEmail || "").toLowerCase())?.email || null;
-
-    if (guestEmail) {
-      const existingClient = await storage.findClientByEmail(userId, guestEmail);
-      if (existingClient) {
-        clientId = existingClient.id;
-        clientFirst = existingClient.firstName;
-        clientLast = existingClient.lastName;
-        clientEmail = existingClient.email;
-      } else {
-        // auto-create client from invitee
-        const displayName = attendees.find(a => a.email === guestEmail)?.displayName || guestEmail;
-        const parts = displayName.split(/\s+/);
-        const firstName = parts[0] || "Invité";
-        const lastName = parts.slice(1).join(" ") || "Google";
-        const created = await storage.createClient(userId, {
-          firstName, lastName,
-          email: guestEmail.toLowerCase(),
-          phone: null, dateOfBirth: null, address: null,
-          allergies: null, antecedents: null, lifestyleNotes: null,
-          penseBete: "Créé automatiquement depuis Google Calendar",
-        } as any);
-        clientId = created.id;
-        clientFirst = firstName;
-        clientLast = lastName;
-        clientEmail = guestEmail;
-      }
-    } else {
-      // No invitee → RDV bloquant (vacances/perso). Use the event title as label.
-      clientFirst = ev.summary.slice(0, 80);
-      clientLast = "";
+    let client: Awaited<ReturnType<typeof storage.findClientByEmail>>;
+    const compte = (u.googleCalendarEmail || "").toLowerCase();
+    for (const { email } of ev.attendees || []) {
+      if (client || !email || email.toLowerCase() === compte) continue;
+      client = await storage.findClientByEmail(userId, email);
     }
-
-    const status = clientId
-      ? (ev.status === "cancelled" ? "cancelled" : "confirmed")
-      : "blocked";
 
     await storage.createAppointment({
       userId,
-      clientId,
+      clientId: client?.id ?? null,
       categoryId: null,
       startAt: ev.startAt,
       endAt: ev.endAt,
-      status,
-      clientFirstName: clientFirst,
-      clientLastName: clientLast,
-      clientEmail,
+      status: client ? "confirmed" : "blocked",
+      clientFirstName: client?.firstName ?? ev.summary.slice(0, 80),
+      clientLastName: client?.lastName ?? "",
+      clientEmail: client?.email ?? null,
       clientPhone: null,
       notesBefore: ev.description ? ev.description.slice(0, 4000) : null,
       location,
@@ -264,20 +295,30 @@ export async function importFromGoogleForUser(userId: number, lister = listEvent
   // Liste tronquée : un RDV absent n'a pas forcément été supprimé dans Google.
   if (events.length >= MAX_EVENTS) return stats;
 
-  // Delete local Google-sourced RDV that no longer exist remotely (only within window)
+  // Disparus de Google. Le passé reste : c'est l'historique du cabinet, et peut-être une note.
+  // À venir : un simple blocage libère le créneau, le rendez-vous d'une cliente devient « Annulé ».
   try {
-    const localGoogleAppts = await storage.listAppointmentsWithGoogleEventId(userId, rangeStart, rangeEnd);
-    for (const a of localGoogleAppts) {
-      if (!a.googleEventId) continue;
-      if (a.source !== "google") continue; // never delete Naturo-originated RDV
-      if (!remoteIds.has(a.googleEventId)) {
-        await storage.deleteAppointment(a.id);
-        stats.deleted++;
-      }
+    for (const a of await storage.listAppointmentsWithGoogleEventId(userId, rangeStart, rangeEnd)) {
+      if (a.endAt <= now || a.source !== "google" || a.status === "cancelled" || remoteIds.has(a.googleEventId!)) continue;
+      if (a.status === "blocked" && !(await storage.appointmentHasRecords(a.id))) await storage.deleteAppointment(a.id);
+      else await storage.updateAppointment(a.id, { status: "cancelled" });
+      stats.deleted++;
     }
   } catch (e: any) {
     console.error("[google] delete reconciliation failed:", e?.message || e);
   }
 
   return stats;
+}
+
+/**
+ * L'agenda relié n'est plus le même : les rendez-vous à venir venus de l'ancien compte deviennent des
+ * rendez-vous ordinaires, sinon le premier import du nouveau, où ils manquent, les annulerait tous.
+ */
+export async function detacherAncienAgenda(userId: number): Promise<void> {
+  const now = Date.now();
+  for (const a of await storage.listAppointmentsWithGoogleEventId(userId, now, now + 10 * 365 * 86400000)) {
+    if (a.status === "blocked") continue; // le nouvel import les retire
+    await storage.updateAppointment(a.id, { googleEventId: null, ...(a.source === "google" ? { source: "manual" } : {}) });
+  }
 }
