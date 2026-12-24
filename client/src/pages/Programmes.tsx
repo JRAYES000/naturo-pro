@@ -19,6 +19,9 @@ import { HelpNote } from "@/components/HelpNote";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { AutoTextarea } from "@/components/AutoTextarea";
+import { Field } from "@/components/Field";
+import { FilterChip } from "@/components/FilterChip";
+import { Notice } from "@/components/Notice";
 import { ClientCombobox } from "@/components/ClientCombobox";
 import { LoadError } from "@/components/LoadError";
 import { NumberField } from "@/components/NumberField";
@@ -33,7 +36,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
-import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
+import { useDialogGuard } from "@/hooks/use-dialog-guard";
 import { consumeIntent } from "@/lib/url-intent";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { filterSolutions } from "@/lib/solutions-filter";
@@ -46,7 +49,9 @@ import {
   parseSections, filterPrograms, countByStatus, cleanSections, untitledSectionsWithContent,
   stageSchedule, programEndDate, formatDayFR, PROGRAM_TEMPLATES,
 } from "@/lib/programmes";
-import { moveItem } from "@/lib/utils";
+import { formatDateCabinet, plural } from "@/lib/format";
+import { AMBER, EMERALD, RED } from "@/lib/status";
+import { cn, moveItem } from "@/lib/utils";
 import type { Client, NaturalSolution } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";
@@ -73,11 +78,7 @@ interface ObservanceData {
 }
 
 const ADHERENCE_LABEL = ["Non suivi", "En partie", "Suivi"];
-const ADHERENCE_CLASS = [
-  "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200",
-  "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200",
-  "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200",
-];
+const ADHERENCE_CLASS = [RED, AMBER, EMERALD];
 
 /** Lot 3a — observance saisie par la cliente dans son espace (relevé quotidien). */
 function ObservancePanel({ programId }: { programId: number }) {
@@ -100,7 +101,7 @@ function ObservancePanel({ programId }: { programId: number }) {
           <ul className="space-y-1 max-h-48 overflow-y-auto">
             {data.checkins.slice(0, 14).map((c) => (
               <li key={c.day} className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="w-24 text-muted-foreground">{new Date(`${c.day}T12:00:00`).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })}</span>
+                <span className="w-24 text-muted-foreground">{formatDayFR(c.day, "short")}</span>
                 <span className={`rounded-sm px-1.5 py-0.5 text-xs font-bold ${ADHERENCE_CLASS[c.adherence] ?? ""}`}>{ADHERENCE_LABEL[c.adherence] ?? "?"}</span>
                 {c.energy != null && <span className="text-xs text-muted-foreground">énergie {c.energy}/5</span>}
                 {c.note && <span className="text-xs italic text-muted-foreground">« {c.note} »</span>}
@@ -113,15 +114,11 @@ function ObservancePanel({ programId }: { programId: number }) {
   );
 }
 
-function formatDate(ms: number): string {
-  return new Date(ms).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" });
-}
-
 // ── Choix du modèle de départ (nouveau programme) ─────────────────────────────
 
 function TemplatePicker({ onPick }: { onPick: (t: ProgramTemplate) => void }) {
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
+    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
       <p className="text-sm text-muted-foreground">
         Partez d'un modèle : tous les conseils restent modifiables avant l'envoi.
       </p>
@@ -193,23 +190,13 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
   const currentSnapshot = JSON.stringify([title, clientId, status, startDate, sections]);
   const [initialSnapshot] = useState(currentSnapshot);
   const dirty = currentSnapshot !== initialSnapshot;
-  useUnsavedGuard(dirty, { back: false });
+  const { canLeave, requestClose } = useDialogGuard(dirty, "ce programme", onClose);
+  registerCanLeave(canLeave);
 
   const sortedClients = useMemo(
     () => [...clients].sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, "fr")),
     [clients],
   );
-
-  async function canLeave() {
-    return !dirty || confirm({
-      title: "Quitter sans enregistrer ?",
-      description: "Vos modifications sur ce programme seront perdues.",
-      confirmLabel: "Quitter sans enregistrer",
-      cancelLabel: "Continuer l'édition",
-      destructive: true,
-    });
-  }
-  registerCanLeave(canLeave);
 
   // Picker « base de solutions »
   const { data: solutions = [] } = useQuery<NaturalSolution[]>({ queryKey: ["/api/solutions"] });
@@ -308,23 +295,24 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
   const hasStages = sections.some(s => s.durationDays);
   const untitled = untitledSectionsWithContent(sections);
   const itemCount = sections.reduce((n, s) => n + s.items.filter(it => it.trim()).length, 0);
-  const canSave = !!title.trim() && untitled === 0;
+  /** Ce qui empêche d'enregistrer, écrit à côté du bouton grisé. */
+  const blocker = !title.trim() ? "Donnez un titre au programme."
+    : untitled > 0 ? `${plural(untitled, "section")} sans nom.`
+    : null;
+
+  // Conseils vides retirés : le serveur refuse une chaîne vide.
+  const body = (nextStatus: "draft" | "sent") => ({
+    title: title.trim(),
+    clientId: clientId ? Number(clientId) : null,
+    status: nextStatus,
+    startDate: startDate || null,
+    content: cleanSections(sections),
+  });
 
   const saveMut = useMutation({
-    mutationFn: async () => {
-      const body = {
-        title: title.trim(),
-        clientId: clientId ? Number(clientId) : null,
-        status,
-        startDate: startDate || null,
-        // Conseils vides retirés : le serveur refuse une chaîne vide (400 avant ce correctif).
-        content: cleanSections(sections),
-      };
-      if (isNew) {
-        return apiRequest("POST", "/api/programmes", body);
-      }
-      return apiRequest("PATCH", `/api/programmes/${initial!.id}`, body);
-    },
+    mutationFn: () => (initial
+      ? apiRequest("PATCH", `/api/programmes/${initial.id}`, body(status))
+      : apiRequest("POST", "/api/programmes", body(status))),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/programmes"] });
       toast({ title: isNew ? "Programme créé" : "Programme mis à jour", variant: "success" });
@@ -344,9 +332,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
     },
   });
   const copyMut = useMutation({
-    mutationFn: async (): Promise<Program> => (await apiRequest("POST", "/api/programmes", {
-      title: title.trim(), clientId: clientId ? Number(clientId) : null, status: "draft", startDate: startDate || null, content: cleanSections(sections),
-    })).json(),
+    mutationFn: async (): Promise<Program> => (await apiRequest("POST", "/api/programmes", body("draft"))).json(),
     onSuccess: (copy) => {
       queryClient.invalidateQueries({ queryKey: ["/api/programmes"] });
       toast({ title: "Copie créée en brouillon", description: "Le programme de la première cliente n'a pas changé.", variant: "success" });
@@ -356,7 +342,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
   });
 
   function save() {
-    if (canSave && !saveMut.isPending) saveMut.mutate();
+    if (!blocker && !saveMut.isPending) saveMut.mutate();
   }
 
   return (
@@ -367,24 +353,27 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
       }}
     >
-      <div className="flex-1 overflow-y-auto space-y-5 px-4 py-4 sm:px-6">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
       {/* Titre */}
       <div className="space-y-1.5">
         <Label htmlFor="prog-title">Titre du programme</Label>
         <Input
           id="prog-title"
-          placeholder="ex. Programme personnalisé Alimentation & Phytothérapie"
+          placeholder="Ex. : Sommeil et digestion"
           value={title}
           onChange={e => setTitle(e.target.value)}
           maxLength={TITLE_MAX}
+          aria-invalid={!title.trim()}
+          aria-describedby="prog-state"
           data-testid="input-title-programme"
         />
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5" data-testid="select-client-programme">
-          <Label htmlFor="prog-client">Cliente (facultatif)</Label>
-          <ClientCombobox id="prog-client" clients={sortedClients} value={clientId} onChange={setClientId} emptyLabel="Aucune cliente" />
+        <div data-testid="select-client-programme">
+          <Field label="Cliente" optional>
+            <ClientCombobox clients={sortedClients} value={clientId} onChange={setClientId} emptyLabel="Aucune cliente" />
+          </Field>
         </div>
 
         {/* Statut */}
@@ -409,27 +398,23 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
       )}
 
       {client && (clientRisks.length > 0 || programAlerts.length > 0) && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 space-y-1.5 -mt-1 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200" data-testid="panel-client-risks">
-          <p className="flex items-start gap-1.5">
-            <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
-            <span>
-              <strong>À surveiller pour {client.firstName} :</strong>{" "}
-              {clientRisks.map(r => `${SAFETY_LABELS[r.key]} (${r.reasons.join(", ")})`).join(" · ") || `${ageFromBirthDate(client.dateOfBirth)} ans`}
-            </span>
-          </p>
-          {programAlerts.length > 0 ? (
-            <ul className="pl-6 space-y-0.5" data-testid="list-program-alerts">
-              {programAlerts.map(({ sol, alerts, minAge }) => (
-                <li key={sol.id}>
-                  <strong>{sol.name}</strong> : <AlertLabels alerts={alerts} minAge={minAge} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="pl-6 text-xs">Aucune solution de la bibliothèque citée dans ce programme n'est signalée pour ce profil.</p>
-          )}
-          <p className="pl-6 text-xs">Repérage automatique dans les traitements et la fiche cliente, non exhaustif : il ne remplace pas votre vérification.</p>
-        </div>
+        <Notice tone="warning" title={`À surveiller pour ${client.firstName}`} testid="panel-client-risks">
+          <div className="space-y-1.5">
+            <p>{clientRisks.map(r => `${SAFETY_LABELS[r.key]} (${r.reasons.join(", ")})`).join(" · ") || `${ageFromBirthDate(client.dateOfBirth)} ans`}</p>
+            {programAlerts.length > 0 ? (
+              <ul className="space-y-0.5" data-testid="list-program-alerts">
+                {programAlerts.map(({ sol, alerts, minAge }) => (
+                  <li key={sol.id}>
+                    <strong>{sol.name}</strong> : <AlertLabels alerts={alerts} minAge={minAge} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs">Aucune solution de la bibliothèque citée dans ce programme n'est signalée pour ce profil.</p>
+            )}
+            <p className="text-xs">Repérage automatique dans les traitements et la fiche cliente, non exhaustif : il ne remplace pas votre vérification.</p>
+          </div>
+        </Notice>
       )}
 
       {untracked && (
@@ -471,12 +456,10 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
 
       {/* Sections */}
       <div className="space-y-3">
-        <Label className="block">
-          Sections du programme
-          <span className="ml-2 text-xs font-normal text-muted-foreground">
-            {sections.length} section{sections.length !== 1 ? "s" : ""} · {itemCount} conseil{itemCount !== 1 ? "s" : ""}
-          </span>
-        </Label>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <h3 className="text-base">Sections du programme</h3>
+          <span className="text-xs text-muted-foreground">{plural(sections.length, "section")} · {plural(itemCount, "conseil")}</span>
+        </div>
 
         {sections.length === 0 && (
           <p className="text-sm text-muted-foreground italic">
@@ -494,7 +477,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
                 placeholder="Nom de la section (ex. Alimentation)"
                 value={sec.section}
                 onChange={e => updateSectionTitle(sIdx, e.target.value)}
-                className={`min-w-0 basis-full font-semibold sm:flex-1 sm:basis-0 ${missingTitle ? "border-destructive" : ""}`}
+                className="min-w-0 basis-full font-semibold sm:flex-1 sm:basis-0"
                 maxLength={TITLE_MAX}
                 aria-label={`Nom de la section ${sIdx + 1}`}
                 aria-invalid={missingTitle}
@@ -517,7 +500,6 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
                   onClick={() => moveSection(sIdx, -1)}
                   disabled={sIdx === 0}
                   aria-label="Monter la section" title="Monter la section"
-                  className="tactile:h-11 tactile:w-11"
                   data-testid={`button-up-section-${sIdx}`}
                 >
                   <ChevronUp />
@@ -527,7 +509,6 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
                   onClick={() => moveSection(sIdx, 1)}
                   disabled={sIdx === sections.length - 1}
                   aria-label="Descendre la section" title="Descendre la section"
-                  className="tactile:h-11 tactile:w-11"
                   data-testid={`button-down-section-${sIdx}`}
                 >
                   <ChevronDown />
@@ -537,7 +518,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
                   onClick={() => removeSection(sIdx)}
                   data-testid={`button-remove-section-${sIdx}`}
                   aria-label="Supprimer la section" title="Supprimer la section"
-                  className="text-destructive hover:text-destructive tactile:h-11 tactile:w-11"
+                  className="text-destructive hover:text-destructive"
                 >
                   <Trash2 />
                 </Button>
@@ -564,7 +545,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
                       onClick={() => removeItem(sIdx, iIdx)}
                       data-testid={`button-remove-item-${sIdx}-${iIdx}`}
                       aria-label={`Supprimer le conseil ${iIdx + 1}`} title="Supprimer le conseil"
-                      className="text-muted-foreground hover:text-destructive tactile:h-11 tactile:w-11"
+                      className="text-muted-foreground hover:text-destructive"
                     >
                       <X />
                     </Button>
@@ -574,7 +555,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
                       placeholder="Conseil ou recommandation…"
                       value={item}
                       onChange={e => updateItem(sIdx, iIdx, e.target.value)}
-                      rows={2}
+                      className="min-h-14"
                       maxLength={ITEM_MAX}
                       aria-label={`Conseil ${iIdx + 1} de la section ${sec.section.trim() || sIdx + 1}`}
                       data-testid={`input-item-${sIdx}-${iIdx}`}
@@ -595,7 +576,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
                   data-testid={`button-add-item-${sIdx}`}
                   className="text-primary hover:text-primary/80 px-2"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Ajouter un conseil
+                  <Plus /> Ajouter un conseil
                 </Button>
                 <Button
                   type="button"
@@ -605,7 +586,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
                   data-testid={`button-pick-solution-${sIdx}`}
                   className="text-primary hover:text-primary/80 px-2"
                 >
-                  <Leaf className="h-3.5 w-3.5" /> Piocher dans la base
+                  <Leaf /> Piocher dans la base
                 </Button>
               </div>
             </div>
@@ -627,35 +608,30 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
       </div>
 
       {/* Actions — pied de page collant, toujours visible */}
-      <div className="shrink-0 flex items-center justify-between gap-2 border-t px-4 py-3 bg-background sm:px-6">
-        <span className="text-xs text-muted-foreground hidden sm:block" data-testid="text-editor-state">
-          {untitled > 0
-            ? <span className="text-destructive">{untitled} section{untitled > 1 ? "s" : ""} sans nom</span>
-            : dirty ? "Modifications non enregistrées · Ctrl+S pour enregistrer" : "Aucune modification"}
-        </span>
-        <div className="flex gap-2 ml-auto">
-          <Button type="button" variant="outline" className="tactile:h-11" onClick={async () => { if (await canLeave()) onClose(); }}>
-            Annuler
-          </Button>
-          <Button
-            type="button"
-            onClick={save}
-            disabled={!canSave || saveMut.isPending || copyMut.isPending}
-            className="tactile:h-11"
-            data-testid="button-save-programme"
-          >
-            {saveMut.isPending ? "Enregistrement…" : isNew ? "Créer le programme" : "Enregistrer"}
+      <DialogFooter className="shrink-0 flex-row flex-wrap items-center justify-end gap-x-4 border-t border-border px-5 py-3 sm:px-6">
+        <p
+          id="prog-state"
+          role="status"
+          className={cn("mr-auto text-sm", blocker ? "w-full text-destructive sm:w-auto" : "hidden text-muted-foreground sm:block")}
+          data-testid="text-editor-state"
+        >
+          {blocker ?? (dirty ? "Modifications non enregistrées · Ctrl+S pour enregistrer" : !isNew && "Aucune modification")}
+        </p>
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" onClick={() => void requestClose()}>Annuler</Button>
+          <Button type="button" onClick={save} disabled={!!blocker || saveMut.isPending || copyMut.isPending} data-testid="button-save-programme">
+            {saveMut.isPending ? "Enregistrement…" : isNew ? "Créer" : "Enregistrer"}
           </Button>
         </div>
-      </div>
+      </DialogFooter>
 
       {/* Picker : base de solutions naturelles */}
       <Dialog open={pickerSection !== null} onOpenChange={(o) => { if (!o) setPickerSection(null); }}>
-        <DialogContent className="max-w-lg max-h-[80dvh] flex flex-col gap-0 p-0">
-          <DialogHeader className="px-6 pt-6 pb-3 border-b shrink-0">
+        <DialogContent className="flex max-w-lg flex-col gap-0 p-0 sm:max-h-[80dvh] sm:p-0" aria-describedby={undefined}>
+          <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-14 sm:px-6">
             <DialogTitle>Piocher dans la base de solutions</DialogTitle>
           </DialogHeader>
-          <div className="px-6 py-3 shrink-0 space-y-2">
+          <div className="shrink-0 space-y-2 px-5 py-3 sm:px-6">
             {client && clientRisks.length > 0 && (
               <p className="text-xs text-amber-900 dark:text-amber-200 flex items-start gap-1.5" data-testid="text-picker-risks">
                 <AlertTriangle className="h-3.5 w-3.5 mt-px shrink-0" aria-hidden="true" />
@@ -663,14 +639,16 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
               </p>
             )}
             <Input
-              placeholder="Rechercher (nom, propriété, catégorie)…"
+              type="search"
+              aria-label="Rechercher une solution"
+              placeholder="Nom, propriété, catégorie…"
               value={pickerSearch}
               onChange={(e) => setPickerSearch(e.target.value)}
               autoFocus
               data-testid="input-picker-search"
             />
           </div>
-          <div className="flex-1 overflow-y-auto px-6 pb-4 space-y-2">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-5 pb-4 pt-1 sm:px-6">
             {pickerResults.map((s) => {
               const { alerts, minAge } = alertsFor(s);
               return (
@@ -736,8 +714,8 @@ function ShareDialog({ client, pending, onClose, onShare }: { client?: Client; p
           {client && !client.portalLastSeenAt && <p className="text-muted-foreground">Elle n'a encore jamais ouvert son espace.</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" className="tactile:h-11" onClick={onClose} disabled={pending}>Annuler</Button>
-          <Button className="tactile:h-11" onClick={() => onShare(notify)} disabled={pending} data-testid="button-confirm-share">{pending ? "Partage en cours…" : "Partager"}</Button>
+          <Button variant="outline" onClick={onClose} disabled={pending}>Annuler</Button>
+          <Button onClick={() => onShare(notify)} disabled={pending} data-testid="button-confirm-share">{pending ? "Partage en cours…" : "Partager"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -793,7 +771,7 @@ function ProgrammesPage() {
     () => new Map(clients.map(c => [c.id, `${c.firstName} ${c.lastName}`.trim()])),
     [clients],
   );
-  const clientName = (id: number | null) => (id ? clientNames.get(id) ?? "" : "");
+  const clientName = useCallback((id: number | null) => (id ? clientNames.get(id) ?? "" : ""), [clientNames]);
 
   const counts = useMemo(() => countByStatus(programmes), [programmes]);
   // Seules les clientes qui ont au moins un programme alimentent le filtre.
@@ -809,8 +787,8 @@ function ProgrammesPage() {
     () => filterPrograms(programmes, {
       query, status: statusFilter, sort,
       clientId: clientFilter === "all" ? null : Number(clientFilter),
-    }, (id) => (id ? clientNames.get(id) ?? "" : "")),
-    [programmes, query, statusFilter, clientFilter, sort, clientNames],
+    }, clientName),
+    [programmes, query, statusFilter, clientFilter, sort, clientName],
   );
   const filtersActive = !!query.trim() || statusFilter !== "all" || clientFilter !== "all";
   function resetFilters() {
@@ -830,9 +808,9 @@ function ProgrammesPage() {
     onSuccess: () => {
       toast({ title: "Programme supprimé", variant: "success" });
     },
-    onError: (_e, _id, ctx: any) => {
+    onError: (e: Error, _id, ctx: any) => {
       if (ctx?.prev) queryClient.setQueryData(["/api/programmes"], ctx.prev);
-      toast({ title: "Erreur lors de la suppression", variant: "destructive" });
+      toast({ title: "Programme non supprimé", description: e.message, variant: "destructive" });
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/programmes"] }),
   });
@@ -911,15 +889,12 @@ function ProgrammesPage() {
           title="Programmes"
           subtitle="Vos programmes d'hygiène de vie personnalisés."
           icon={FileText}
-          actions={
-            <Button
-              onClick={() => setEditing("pick")}
-              className="tactile:h-11"
-              data-testid="button-new-programme"
-            >
+          // Page vide : le bouton est dans le message.
+          actions={(!loaded || programmes.length > 0) && (
+            <Button onClick={() => setEditing("pick")} data-testid="button-new-programme">
               <Plus /> Nouveau programme
             </Button>
-          }
+          )}
         />
 
         <HelpNote>
@@ -937,7 +912,7 @@ function ProgrammesPage() {
               <li>Adaptez les <strong>sections</strong> et les <strong>conseils</strong>, réordonnez-les, piochez dans votre base de solutions.</li>
               <li>Pour une cure par étapes, indiquez une <strong>date de début</strong> et la durée de chaque étape.</li>
               <li>Liez le programme à une cliente puis cliquez sur <strong>« Partager avec la cliente »</strong> : il apparaît dans son espace.</li>
-              <li><strong>« Ouvrir »</strong> affiche le <strong>PDF</strong>, un document à remettre en main propre.</li>
+              <li><strong>« Voir le PDF »</strong> affiche un document à remettre en main propre.</li>
             </ol>
           </div>
         </HelpNote>
@@ -953,12 +928,8 @@ function ProgrammesPage() {
             description="Créez votre premier programme d'hygiène de vie à partir d'un modèle prêt à adapter."
             testid="empty-programmes"
             action={
-              <Button
-                onClick={() => setEditing("pick")}
-
-                data-testid="button-new-programme-empty"
-              >
-                <Plus /> Créer un programme
+              <Button onClick={() => setEditing("pick")} data-testid="button-new-programme-empty">
+                <Plus /> Nouveau programme
               </Button>
             }
           />
@@ -966,7 +937,7 @@ function ProgrammesPage() {
           <>
             {/* Barre de filtres */}
             <div className="space-y-3 mb-4" data-testid="toolbar-programmes">
-              <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="flex flex-col gap-2 lg:flex-row">
                 <div className="relative flex-1">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" aria-hidden="true" />
                   <Input
@@ -979,49 +950,41 @@ function ProgrammesPage() {
                     data-testid="input-search-programmes"
                   />
                 </div>
-                {clientsWithPrograms.length > 1 && (
-                  <Select value={clientFilter} onValueChange={setClientFilter}>
-                    <SelectTrigger className="sm:w-48" data-testid="select-filter-client" aria-label="Filtrer par cliente">
+                <div className="grid grid-cols-2 gap-2 lg:flex">
+                  {clientsWithPrograms.length > 1 && (
+                    <Select value={clientFilter} onValueChange={setClientFilter}>
+                      <SelectTrigger className="lg:w-48" data-testid="select-filter-client" aria-label="Filtrer par cliente">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Toutes les clientes</SelectItem>
+                        {clientsWithPrograms.map(c => (
+                          <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                  <Select value={sort} onValueChange={v => setSort(v as SortKey)}>
+                    <SelectTrigger className={cn("lg:w-48", clientsWithPrograms.length < 2 && "col-span-2")} data-testid="select-sort-programmes" aria-label="Trier">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">Toutes les clientes</SelectItem>
-                      {clientsWithPrograms.map(c => (
-                        <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
-                      ))}
+                      <SelectItem value="recent">Plus récents</SelectItem>
+                      <SelectItem value="title">Titre, A à Z</SelectItem>
+                      <SelectItem value="client">Cliente, A à Z</SelectItem>
                     </SelectContent>
                   </Select>
-                )}
-                <Select value={sort} onValueChange={v => setSort(v as SortKey)}>
-                  <SelectTrigger className="sm:w-48" data-testid="select-sort-programmes" aria-label="Trier">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="recent">Modifiés récemment</SelectItem>
-                    <SelectItem value="title">Titre (A → Z)</SelectItem>
-                    <SelectItem value="client">Cliente (A → Z)</SelectItem>
-                  </SelectContent>
-                </Select>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtrer par statut">
-                {STATUS_CHIPS.map(chip => {
-                  const active = statusFilter === chip.value;
-                  return (
-                    <button
-                      key={chip.value}
-                      type="button"
-                      onClick={() => setStatusFilter(chip.value)}
-                      aria-pressed={active}
-                      className={`rounded-sm border px-3 py-1 text-sm transition-colors tactile:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-primary text-primary-foreground border-primary" : "bg-background hover:bg-muted"}`}
-                      data-testid={`button-filter-${chip.value}`}
-                    >
-                      {chip.label} <span className={active ? undefined : "text-muted-foreground"}>({counts[chip.value]})</span>
-                    </button>
-                  );
-                })}
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2" role="group" aria-label="Filtrer par statut">
+                {STATUS_CHIPS.map(({ value, label }) => (
+                  <FilterChip key={value} active={statusFilter === value} onClick={() => setStatusFilter(value)} count={counts[value]} testid={`button-filter-${value}`}>
+                    {label}
+                  </FilterChip>
+                ))}
                 {filtersActive && (
                   <Button variant="ghost" size="sm" onClick={resetFilters} data-testid="button-reset-filters">
-                    <X className="h-3.5 w-3.5" /> Réinitialiser
+                    <X /> Réinitialiser
                   </Button>
                 )}
               </div>
@@ -1036,97 +999,105 @@ function ProgrammesPage() {
                 action={<Button variant="outline" onClick={resetFilters}>Réinitialiser les filtres</Button>}
               />
             ) : (
-              <div className="space-y-3">
-                {visible.map(prog => {
-                  const sections = parseSections(prog.content);
-                  const cn = clientName(prog.clientId);
-                  const itemCount = sections.reduce((n, s) => n + s.items.length, 0);
-                  const end = prog.startDate ? programEndDate(sections, prog.startDate) : null;
-                  return (
-                    <div key={prog.id} className="card-naturo p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between" data-testid={`card-programme-${prog.id}`}>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-start gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setEditing({ program: prog, template: null })}
-                            className="line-clamp-2 min-w-0 tactile:-my-2.5 tactile:py-2.5 font-bold text-base text-heading [overflow-wrap:anywhere] text-left hover:underline focus-visible:outline-none focus-visible:underline"
-                            title="Ouvrir le programme"
-                            data-testid={`text-title-${prog.id}`}
-                          >
-                            {prog.title}
-                          </button>
-                          <StatusBadge domain="program" status={prog.status} />
-                        </div>
-                        {cn && (
-                          <p className="text-sm text-muted-foreground mt-0.5">
-                            Cliente : <strong className="text-foreground">{cn}</strong>
-                          </p>
-                        )}
-                        <p className="text-xs text-muted-foreground mt-1">
-                          {sections.length} section{sections.length !== 1 ? "s" : ""} · {itemCount} conseil{itemCount !== 1 ? "s" : ""}
-                          {" · "}Modifié le {formatDate(prog.updatedAt || prog.createdAt)}
-                          {prog.startDate && end && <> · Du {formatDayFR(prog.startDate)} au {formatDayFR(end)}</>}
-                        </p>
-                        {sections.length > 0 && (
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {sections.map((s, i) => (
-                              <span key={i} className="text-xs bg-primary/10 text-primary max-w-full truncate rounded-sm px-2.5 py-0.5 font-medium">
-                                {s.section}{s.durationDays ? ` · ${s.durationDays} j` : ""}
-                              </span>
-                            ))}
+              <>
+                <ul className="space-y-3">
+                  {visible.map(prog => {
+                    const sections = parseSections(prog.content);
+                    const name = clientName(prog.clientId);
+                    const itemCount = sections.reduce((n, s) => n + s.items.length, 0);
+                    const end = prog.startDate ? programEndDate(sections, prog.startDate) : null;
+                    return (
+                      <li key={prog.id} className="card-naturo p-4 sm:p-5 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between" data-testid={`card-programme-${prog.id}`}>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
+                            <h2 className="min-w-0 text-base">
+                              <button
+                                type="button"
+                                onClick={() => setEditing({ program: prog, template: null })}
+                                className="block max-w-full rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:-my-2.5 tactile:py-2.5"
+                                title="Modifier le programme"
+                                data-testid={`text-title-${prog.id}`}
+                              >
+                                {/* Coupé à l'intérieur : la marge du bouton laisserait voir le haut de la ligne suivante. */}
+                                <span className="line-clamp-2 [overflow-wrap:anywhere]">{prog.title}</span>
+                              </button>
+                            </h2>
+                            <StatusBadge domain="program" status={prog.status} />
                           </div>
-                        )}
-                      </div>
-                      <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        {prog.status === "draft" && cn && (
-                          <Button size="sm" className="tactile:h-11" onClick={() => setSharing(prog)} data-testid={`button-send-${prog.id}`}>
-                            <Share2 /> Partager avec la cliente
-                          </Button>
-                        )}
-                        <Button variant="outline" size="sm" className="tactile:h-11" asChild>
-                          <a href={`/api/programmes/${prog.id}/pdf`} target="_blank" rel="noopener" data-testid={`button-preview-${prog.id}`} aria-label={`Ouvrir le PDF « ${prog.title} »`}>
-                            <FileText /> Ouvrir
-                          </a>
-                        </Button>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button variant="outline" size="icon" className="h-9 w-9 tactile:h-11 tactile:w-11" aria-label={`Plus d'actions pour « ${prog.title} »`} data-testid={`button-more-${prog.id}`}>
-                              <MoreHorizontal />
+                          {name ? (
+                            <p className="text-sm text-muted-foreground mt-0.5">
+                              Cliente : <strong className="text-foreground">{name}</strong>
+                            </p>
+                          ) : prog.clientId === null && (
+                            <p className="text-sm text-muted-foreground mt-0.5">
+                              Sans cliente : {prog.status === "draft" ? "liez-en une pour le partager" : "il n'apparaît dans aucun espace"}
+                            </p>
+                          )}
+                          <p className="text-xs text-muted-foreground mt-1">
+                            {plural(sections.length, "section")} · {plural(itemCount, "conseil")} · Modifié le {formatDateCabinet(prog.updatedAt || prog.createdAt)}
+                            {prog.startDate && end && <> · Du {formatDayFR(prog.startDate)} au {formatDayFR(end)}</>}
+                          </p>
+                          {sections.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {sections.map((s, i) => (
+                                <span key={i} className="text-xs bg-primary/10 text-primary max-w-full truncate rounded-sm px-2.5 py-0.5 font-medium">
+                                  {s.section}{s.durationDays ? ` · ${s.durationDays} j` : ""}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          {prog.status === "draft" && name && (
+                            <Button className="w-full sm:w-auto" onClick={() => setSharing(prog)} data-testid={`button-send-${prog.id}`}>
+                              <Share2 /> Partager avec la cliente
                             </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onSelect={() => setEditing({ program: prog, template: null })} data-testid={`button-edit-${prog.id}`}><Pencil className="mr-2 h-4 w-4" /> Modifier</DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => downloadPdf(prog)} data-testid={`button-pdf-${prog.id}`}><Download className="mr-2 h-4 w-4" /> Télécharger le PDF</DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => dupMut.mutate(prog)} disabled={dupMut.isPending} data-testid={`button-duplicate-${prog.id}`}><CopyIcon className="mr-2 h-4 w-4" /> Dupliquer</DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              className="text-destructive focus:text-destructive"
-                              data-testid={`button-delete-${prog.id}`}
-                              onSelect={async () => {
-                                if (!(await confirm({
-                                  title: "Supprimer ce programme ?",
-                                  description: `${prog.status === "sent" && cn ? `Il disparaît de l'espace de ${cn}, avec ses relevés. ` : ""}Cette action est définitive.`,
-                                  confirmLabel: "Supprimer",
-                                  cancelLabel: "Annuler",
-                                  destructive: true,
-                                }))) return;
-                                deleteMut.mutate(prog.id);
-                              }}
-                            >
-                              <Trash2 className="mr-2 h-4 w-4" /> Supprimer
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                    </div>
-                  );
-                })}
+                          )}
+                          <Button variant="outline" className="flex-1 sm:flex-none" asChild>
+                            <a href={`/api/programmes/${prog.id}/pdf`} target="_blank" rel="noopener" data-testid={`button-preview-${prog.id}`} aria-label={`Voir le PDF « ${prog.title} »`}>
+                              <FileText /> Voir le PDF
+                            </a>
+                          </Button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="ghost" size="icon" aria-label={`Plus d'actions pour « ${prog.title} »`} data-testid={`button-more-${prog.id}`}>
+                                <MoreHorizontal />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem onSelect={() => setEditing({ program: prog, template: null })} data-testid={`button-edit-${prog.id}`}><Pencil /> Modifier</DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => downloadPdf(prog)} data-testid={`button-pdf-${prog.id}`}><Download /> Télécharger le PDF</DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => dupMut.mutate(prog)} disabled={dupMut.isPending} data-testid={`button-duplicate-${prog.id}`}><CopyIcon /> Dupliquer</DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                className="text-destructive focus:text-destructive"
+                                data-testid={`button-delete-${prog.id}`}
+                                onSelect={async () => {
+                                  if (!(await confirm({
+                                    title: "Supprimer ce programme ?",
+                                    description: `${prog.status === "sent" && name ? `Il disparaît de l'espace de ${name}, avec ses relevés. ` : ""}Cette action est définitive.`,
+                                    confirmLabel: "Supprimer",
+                                    cancelLabel: "Annuler",
+                                    destructive: true,
+                                  }))) return;
+                                  deleteMut.mutate(prog.id);
+                                }}
+                              >
+                                <Trash2 /> Supprimer
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
                 {filtersActive && (
-                  <p className="text-xs text-muted-foreground text-center" data-testid="text-count-programmes">
-                    {visible.length} programme{visible.length !== 1 ? "s" : ""} sur {programmes.length}
+                  <p className="mt-3 text-center text-xs text-muted-foreground" data-testid="text-count-programmes">
+                    {plural(visible.length, "programme")} sur {programmes.length}
                   </p>
                 )}
-              </div>
+              </>
             )}
           </>
         )}
@@ -1144,12 +1115,12 @@ function ProgrammesPage() {
 
       {/* Dialog : choix du modèle puis éditeur */}
       <Dialog open={editing !== null} onOpenChange={open => { if (!open) void requestClose(); }}>
-        <DialogContent className="flex max-h-[90dvh] max-w-2xl flex-col gap-0 p-0">
-          <DialogHeader className="px-6 pt-6 pb-3 border-b shrink-0">
-            <DialogTitle className="flex items-center gap-2 pr-8">
+        <DialogContent className="flex max-w-3xl flex-col gap-0 p-0 sm:p-0" aria-describedby={undefined}>
+          <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-14 sm:px-6">
+            <DialogTitle className="flex items-center gap-2">
               {editing !== null && editing !== "pick" && !editing.program && (
                 <Button
-                  type="button" variant="ghost" size="icon" className="h-8 w-8 -ml-2 shrink-0 tactile:h-11 tactile:w-11"
+                  type="button" variant="ghost" size="icon" className="-my-2 -ml-2 tactile:-my-2.5"
                   onClick={async () => {
                     if (canLeaveRef.current && !(await canLeaveRef.current())) return;
                     canLeaveRef.current = null;

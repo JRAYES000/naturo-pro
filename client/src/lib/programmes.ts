@@ -8,6 +8,7 @@
 
 // Recherche tolérante (« detox » trouve « Détox ») : même normalisation que la base de solutions.
 import { normalizeText } from "./solutions-filter";
+import { premierDuMois } from "@shared/format";
 export { normalizeText };
 
 export interface ProgramSection {
@@ -129,8 +130,9 @@ export function programEndDate(sections: ProgramSection[], startDate: string | n
   return ends.length ? ends[ends.length - 1].end : null;
 }
 
-export function formatDayFR(day: string): string {
-  return new Date(`${day}T12:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+/** « 24 déc. », « 1er janv. » pour un jour civil « 2026-12-24 ». */
+export function formatDayFR(day: string, weekday?: "short"): string {
+  return premierDuMois(new Date(`${day}T12:00:00`).toLocaleDateString("fr-FR", { weekday, day: "numeric", month: "short" }));
 }
 
 // ── Modèles de départ ─────────────────────────────────────────────────────────
@@ -180,12 +182,12 @@ export const PROGRAM_TEMPLATES: ProgramTemplate[] = [
     description: "Détox douce 7 jours, puis revitalisation 21 jours : la cliente suit l'étape du jour.",
     title: "Cure saisonnière par étapes",
     sections: () => [
-      { section: "Étape 1 — Détox douce", durationDays: 7, items: [
+      { section: "Étape 1 : détox douce", durationDays: 7, items: [
         "Commencez la journée par un grand verre d'eau tiède, éventuellement avec un filet de citron.",
         "Allégez les repas du soir : soupe de légumes, légumes vapeur, peu de protéines animales.",
         "Supprimez alcool, café en excès et produits ultra-transformés pendant cette étape.",
       ] },
-      { section: "Étape 2 — Revitalisation", durationDays: 21, items: [
+      { section: "Étape 2 : revitalisation", durationDays: 21, items: [
         "Réintroduisez progressivement des protéines de qualité (œufs, légumineuses, petits poissons).",
         "Misez sur les aliments riches en minéraux : oléagineux, légumes verts, algues, céréales complètes.",
         "Reprenez une activité physique régulière, en augmentant l'intensité semaine après semaine.",
