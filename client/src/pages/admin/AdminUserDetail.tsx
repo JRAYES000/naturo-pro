@@ -10,24 +10,22 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
+import { dateKey, parseSlot, timeKey } from "@/lib/agenda-time";
 import { formatDate } from "@/lib/format";
 import { PLAN_STATUS } from "@/lib/status";
 import { AdminLoadError, PlanBadge, activity, canExtendTrial, trialNote, useAccountActions, type AdminUser } from "./accounts";
 
-function toLocalInput(ts?: number | null): string {
-  if (!ts) return "";
-  const d = new Date(ts);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+/** Valeur du champ « Fin de l'essai », à l'heure du cabinet. */
+const toCabinetInput = (ts?: number | null): string => (ts ? `${dateKey(ts)}T${timeKey(ts)}` : "");
 
 const draftFrom = (u: AdminUser) => ({
   plan: u.plan || "trial",
-  trialEndsAt: toLocalInput(u.trialEndsAt),
+  trialEndsAt: toCabinetInput(u.trialEndsAt),
   isDemo: !!u.isDemo,
   emailVerified: !!u.emailVerifiedAt,
 });
@@ -69,7 +67,7 @@ export default function AdminUserDetail() {
         title={u?.name || "Compte"}
         icon={Shield}
         backTo={{ href: "/admin/users", label: "Comptes" }}
-        actions={u && <PlanBadge user={u} />}
+        subtitle={u && <><PlanBadge user={u} />{trialNote(u) && <span className="ml-2">{trialNote(u)}</span>}</>}
       />
       {error ? <AdminLoadError what="ce compte" error={error} onRetry={refetch} />
         : isLoading || !u ? <Loading label="Chargement du compte…" />
@@ -99,7 +97,7 @@ function Account({ u }: { u: AdminUser }) {
     actions.save(u, {
       plan: draft.plan,
       isDemo: draft.isDemo,
-      trialEndsAt: draft.trialEndsAt ? new Date(draft.trialEndsAt).getTime() : null,
+      trialEndsAt: parseSlot(draft.trialEndsAt.slice(0, 10), draft.trialEndsAt.slice(11)),
       emailVerifiedAt: draft.emailVerified ? u.emailVerifiedAt || Date.now() : null,
     });
   }
@@ -108,16 +106,15 @@ function Account({ u }: { u: AdminUser }) {
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <form className="card-naturo space-y-5" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <h2 className="text-lg">Formule et accès</h2>
-        <Field label="Formule">
-          <select
-            value={draft.plan}
-            onChange={(e) => set({ plan: e.target.value })}
-            className="h-9 w-full rounded-md border border-input bg-card px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 tactile:h-11 md:text-sm"
-            data-testid="select-plan"
-          >
-            {["free", "trial", "active", "suspended"].map((p) => <option key={p} value={p}>{PLAN_STATUS[p].label}</option>)}
-          </select>
-        </Field>
+        <div className="space-y-1.5">
+          <Label htmlFor="account-plan">Formule</Label>
+          <Select value={draft.plan} onValueChange={(plan) => set({ plan })}>
+            <SelectTrigger id="account-plan" data-testid="select-plan"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {["free", "trial", "active", "suspended"].map((p) => <SelectItem key={p} value={p}>{PLAN_STATUS[p].label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
         <Field label="Fin de l'essai" help="Sans date de fin, un compte en essai garde un accès illimité.">
           <Input
             type="datetime-local"
@@ -127,6 +124,7 @@ function Account({ u }: { u: AdminUser }) {
           />
         </Field>
         <CheckField id="email-verified" label="E-mail vérifié" checked={draft.emailVerified}
+          help={u.emailVerifiedAt ? `Vérifié le ${formatDate(u.emailVerifiedAt)}.` : "Pas encore. À cocher si le lien de vérification ne lui parvient pas."}
           onChange={(emailVerified) => set({ emailVerified })} testid="checkbox-email-verified" />
         <CheckField id="is-demo" label="Compte de démonstration" checked={draft.isDemo}
           help="Pour un compte fictif ou de test : sa page reste accessible par son lien, mais sort de l'annuaire et de Google."
@@ -143,7 +141,6 @@ function Account({ u }: { u: AdminUser }) {
             <Info label="E-mail">{u.email}</Info>
             <Info label="Page publique">/p/{u.slug}</Info>
             <Info label="Inscription">{formatDate(u.createdAt)}</Info>
-            <Info label="E-mail vérifié">{u.emailVerifiedAt ? formatDate(u.emailVerifiedAt) : "Non"}</Info>
             <Info label="Configuration terminée">{u.onboardingCompletedAt ? formatDate(u.onboardingCompletedAt) : "Non"}</Info>
             <Info label="Activité">{activity(u).join(", ")}</Info>
           </dl>
@@ -165,11 +162,6 @@ function Account({ u }: { u: AdminUser }) {
                 ))}
               </div>
             </div>
-          )}
-          {!u.emailVerifiedAt && (
-            <Button variant="outline" disabled={actions.pending} onClick={() => actions.save(u, { emailVerifiedAt: Date.now() })} data-testid="button-force-email-verified">
-              Marquer l'e-mail comme vérifié
-            </Button>
           )}
           {me?.id !== u.id && (
             <div>
