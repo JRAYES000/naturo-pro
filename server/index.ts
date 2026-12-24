@@ -9,6 +9,10 @@ import { createServer } from "node:http";
 import { seedIfEmpty } from "./seed";
 import { seedNaturalSolutions } from "./solutions-seed";
 import { migrationsReady } from "./storage";
+import { closeDb } from "./db";
+import { stopCrons } from "./routes/cron";
+import { readBody } from "./body-limits";
+import { errorResponse, errorSummary } from "./errors";
 
 const app = express();
 
@@ -55,7 +59,8 @@ app.use(
         // (positionnement popovers/dropdowns/drawers). Google Fonts (CSS Nunito).
         styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
         fontSrc: ["'self'", "https://fonts.gstatic.com"],
-        imgSrc: ["'self'", "data:", "https://images.unsplash.com"],
+        // blob: — image d'un carrousel du Studio, relue avant son export.
+        imgSrc: ["'self'", "data:", "blob:", "https://images.unsplash.com"],
         // Dev : WebSocket HMR Vite (/vite-hmr).
         connectSrc: isDev
           ? ["'self'", "ws://localhost:*", "wss://localhost:*"]
@@ -63,7 +68,8 @@ app.use(
         frameSrc: ["'self'", "https://www.loom.com"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
-        formAction: ["'self'"],
+        // Le formulaire de réservation mène à la page de paiement de Stripe quand un acompte est dû.
+        formAction: ["'self'", "https://checkout.stripe.com"],
         ...(isDev ? {} : { upgradeInsecureRequests: [] }),
       },
     },
@@ -76,29 +82,9 @@ declare module "http" {
   }
 }
 
-// Body JSON : 2 Mo par défaut (images base64 : photo de profil, logo facture via
-// PATCH /api/profile ; le défaut Express de 100 Ko renvoyait un 413 dès ~70 Ko).
-// Exception : l'upload de supports de cours de l'assistant accepte jusqu'à 30 Mo
-// (PDF de cours jusqu'à ~20 Mo + overhead base64). Limite haute confinée à cette
-// seule route pour ne pas élargir la surface d'attaque ailleurs.
-const jsonSmall = express.json({
-  limit: "2mb",
-  verify: (req, _res, buf) => {
-    req.rawBody = buf;
-  },
-});
-const jsonLarge = express.json({
-  limit: "30mb",
-  verify: (req, _res, buf) => {
-    req.rawBody = buf;
-  },
-});
-app.use((req, res, next) => {
-  if (req.method === "POST" && req.path === "/api/admin/assistant/documents") {
-    return jsonLarge(req, res, next);
-  }
-  return jsonSmall(req, res, next);
-});
+// Corps JSON : 2 Mo par défaut (photo de profil, logo de facture), davantage pour les
+// quelques adresses qui reçoivent un fichier. Voir server/body-limits.ts.
+app.use(readBody);
 
 app.use(express.urlencoded({ extended: false }));
 
@@ -154,15 +140,14 @@ app.use((req, res, next) => {
   // deux environnements (setupVite ne les connaît pas — voir server/static.ts).
   registerSeoRoutes(app);
 
-  app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
-    const status = err.status || err.statusCode || 500;
-    const message = err.message || "Internal Server Error";
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const { status, message } = errorResponse(err);
+    const request = `${req.method} ${redactPathTokens(req.path)} ${status}`;
+    if (status >= 500) console.error(`[erreur] ${request}`, errorSummary(err));
+    else console.warn(`[refus] ${request} ${message}`);
 
-    console.error("Internal Server Error:", err);
-
-    if (res.headersSent) {
-      return next(err);
-    }
+    // Réponse déjà commencée : la couper, le navigateur la verra comme un échec.
+    if (res.headersSent) return res.destroy();
 
     return res.status(status).json({ message });
   });
@@ -197,4 +182,24 @@ app.use((req, res, next) => {
       log(`serving on port ${port} (pid ${process.pid})`);
     },
   );
+
+  // En développement, Ctrl+C coupe tout de suite.
+  if (!isDev) {
+    process.once("SIGTERM", stop);
+    process.once("SIGINT", stop);
+  }
 })();
+
+/**
+ * Arrêt demandé par Docker à chaque mise en ligne : finir les requêtes et les envois en cours,
+ * puis fermer la base. Docker tue le processus au bout de 10 s, d'où la limite à 8.
+ */
+async function stop(signal: NodeJS.Signals) {
+  log(`arrêt demandé (${signal})`);
+  setTimeout(() => process.exit(1), 8_000).unref();
+  const requestsDone = new Promise<void>((done) => httpServer.close(() => done()));
+  httpServer.closeIdleConnections();
+  await Promise.all([requestsDone, stopCrons()]);
+  await closeDb();
+  process.exit(0);
+}

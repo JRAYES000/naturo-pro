@@ -56,7 +56,7 @@ export default function PortalLogin() {
                   placeholder="vous@exemple.fr" data-testid="input-portal-email" />
                 <p className="text-xs text-muted-foreground mt-1">Celle que vous avez donnée à votre praticienne.</p>
               </div>
-              <Button type="submit" disabled={loading || !email.trim()} className="w-full rounded-md py-5 font-bold" data-testid="button-portal-request">
+              <Button type="submit" disabled={loading || !email.trim()} size="lg" className="w-full" data-testid="button-portal-request">
                 <Mail className="h-4 w-4 mr-1" /> {loading ? "Envoi…" : "Recevoir mon lien de connexion"}
               </Button>
             </form>

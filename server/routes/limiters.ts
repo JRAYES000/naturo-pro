@@ -4,13 +4,31 @@
  * Source unique des limiters express-rate-limit, jusqu'ici définis inline dans
  * server/routes.ts. Exportés comme singletons module-level : une seule instance
  * par limiter, partagée entre routes.ts (app.use + routes auth) et le contexte
- * (_context.ts → createContext). Options/seuils/messages STRICTEMENT identiques à
- * l'ancienne définition inline → comportement runtime inchangé.
+ * (_context.ts → createContext).
  */
 
 import rateLimit from "express-rate-limit";
 
-// Rate limiter for auth + public booking — protects against brute force
+// Connexion : seuls les échecs comptent. Un cabinet partagé ou une salle de cours sort sur
+// Internet par une seule adresse ; au onzième accès réussi, tout le monde était refusé.
+export const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Trop de tentatives, réessayez dans quelques minutes." },
+});
+// Inscription et lien de confirmation reçu par e-mail : une promotion entière s'inscrit
+// depuis la même salle.
+export const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Trop d'inscriptions depuis cette adresse, réessayez dans une heure." },
+});
+// Mot de passe oublié, réinitialisation, renvoi du lien : chaque appel peut envoyer un e-mail.
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,

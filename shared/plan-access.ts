@@ -36,11 +36,11 @@ export const FREE_CATEGORY_LIMIT = 1;
  * availability — le socle gratuit de la décision 5.
  */
 export const PAID_PATH_RE =
-  /^\/api\/(invoices|einvoicing|broadcasts|integrations|programmes|anamnesis-templates|anamnesis-responses|reminders|email-templates|packages|google|solutions|discussions|content|stats|documents|notes|saved-replies)([/?]|$)|^\/api\/appointments\/\d+\/(note|send-reminder)([/?]|$)|^\/api\/clients\/\d+\/(notes|documents|portal-invite|import-notes)([/?]|$)/;
+  /^\/api\/(invoices|einvoicing|broadcasts|integrations|programmes|anamnesis-templates|anamnesis-responses|reminders|email-templates|packages|google|solutions|discussions|content|stats|documents|notes|saved-replies)([/?]|$)|^\/api\/appointments\/\d+\/(note|send-reminder)([/?]|$)|^\/api\/clients\/\d+\/(notes|documents|portal-invite|import-notes)([/?]|$)/i;
 
 /** Libellé de fonctionnalité déduit du chemin — alimente le corps du 402 et les analytics. */
 export function paidFeatureFromPath(path: string): string {
-  const m = path.match(/^\/api\/([a-z-]+)/);
+  const m = path.toLowerCase().match(/^\/api\/([a-z-]+)/);
   const seg = m ? m[1] : "fonctionnalite";
   if (seg === "appointments" || seg === "clients" || seg === "notes") return "notes-consultation";
   return seg;

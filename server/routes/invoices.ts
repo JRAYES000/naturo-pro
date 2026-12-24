@@ -15,6 +15,7 @@
 
 import type { Express } from "express";
 import { z } from "zod";
+import { isDuplicateKeyError } from "../errors";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { sendEmail } from "../email";
@@ -212,8 +213,7 @@ export function registerInvoiceRoutes(app: Express): void {
           inv = await storage.createInvoice({ ...base, docType: "devis", number: buildDevisNumber(year, seq) } as any);
           break;
         } catch (e: any) {
-          const signature = `${e?.code || ""} ${e?.message || e}`;
-          if (!/UNIQUE|ER_DUP_ENTRY|Duplicate entry|SQLITE_CONSTRAINT/i.test(signature)) throw e;
+          if (!isDuplicateKeyError(e)) throw e;
           derniere = e;
         }
       }

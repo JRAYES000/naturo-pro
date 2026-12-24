@@ -11,6 +11,7 @@ const Progress = React.forwardRef<
 >(({ className, value, ...props }, ref) => (
   <ProgressPrimitive.Root
     ref={ref}
+    value={Math.min(100, Math.max(0, value || 0))}
     className={cn(
       "relative h-4 w-full overflow-hidden rounded-full bg-secondary",
       className

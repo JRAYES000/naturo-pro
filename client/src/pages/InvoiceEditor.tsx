@@ -164,7 +164,7 @@ function EInvoiceCard({ invoice, platformConnected, canTransmit }: {
       )}
       {failed && <p className="text-xs text-destructive">{failed}</p>}
       {canSend && platformConnected && (
-        <Button onClick={() => transmitMut.mutate()} disabled={transmitMut.isPending} className="w-full rounded-md font-bold" data-testid="button-einvoice-transmit">
+        <Button onClick={() => transmitMut.mutate()} disabled={transmitMut.isPending} className="w-full" data-testid="button-einvoice-transmit">
           <Send className="h-4 w-4 mr-1" /> {transmitMut.isPending ? "Transmission…" : "Transmettre via Super PDP"}
         </Button>
       )}
@@ -551,7 +551,7 @@ function InvoiceEditor() {
                   <Button
                     onClick={() => convertMut.mutate()}
                     disabled={convertMut.isPending}
-                    className="rounded-md font-bold"
+
                     data-testid="button-convert-devis"
                   >
                     {convertMut.isPending ? "Conversion…" : "Convertir en facture"}
@@ -559,7 +559,7 @@ function InvoiceEditor() {
                 )
               )}
               {isDraft && !isDevis && (
-                <Button onClick={() => issue(false)} disabled={busy} className="rounded-md font-bold" data-testid="button-issue">
+                <Button onClick={() => issue(false)} disabled={busy} data-testid="button-issue">
                   <Stamp className="h-4 w-4 mr-1" /> Émettre
                 </Button>
               )}
@@ -588,7 +588,7 @@ function InvoiceEditor() {
                   variant="outline"
                   onClick={() => shareMut.mutate()}
                   disabled={shareMut.isPending}
-                  className="rounded-md font-bold"
+
                   title={isDevis ? "Lien où la cliente accepte le devis en ligne" : "Lien où la cliente consulte la facture et la règle en ligne"}
                   data-testid="button-share-link"
                 >
@@ -599,7 +599,7 @@ function InvoiceEditor() {
                 variant="outline"
                 onClick={send}
                 disabled={sendMut.isPending || !clientEmail}
-                className="rounded-md font-bold"
+
                 data-testid="button-send-email"
               >
                 <Mail className="h-4 w-4 mr-1" /> Envoyer
@@ -678,7 +678,7 @@ function InvoiceEditor() {
                 size="sm"
                 onClick={() => avoirMut.mutate()}
                 disabled={avoirMut.isPending}
-                className="rounded-md font-bold shrink-0 border-amber-300 bg-white hover:bg-amber-100"
+                className="shrink-0 border-amber-300 bg-white hover:bg-amber-100"
                 data-testid="button-create-avoir"
               >
                 {avoirMut.isPending ? "Création…" : "Créer un avoir"}
@@ -872,7 +872,7 @@ function InvoiceEditor() {
                   variant="ghost"
                   size="sm"
                   onClick={() => setItems([...items, { description: "", quantity: 1, unitPriceCents: 0, kind: "service" }])}
-                  className="text-primary font-bold"
+                  className="text-primary"
                   disabled={isLocked}
                   data-testid="button-add-item"
                 >
@@ -963,11 +963,11 @@ function InvoiceEditor() {
                       Un brouillon n'a pas de numéro. À l'émission, il reçoit le suivant de votre séquence légale
                       et devient un Factur-X non modifiable.
                     </p>
-                    <Button onClick={() => issue(false)} disabled={busy} className="w-full rounded-md font-bold" data-testid="button-issue-side">
+                    <Button onClick={() => issue(false)} disabled={busy} className="w-full" data-testid="button-issue-side">
                       <Stamp className="h-4 w-4 mr-1" /> Émettre
                     </Button>
                     {!isAvoir && (
-                      <Button variant="outline" onClick={() => issue(true)} disabled={busy} className="w-full rounded-md font-bold" data-testid="button-issue-paid">
+                      <Button variant="outline" onClick={() => issue(true)} disabled={busy} className="w-full" data-testid="button-issue-paid">
                         Émettre et marquer réglée
                       </Button>
                     )}
@@ -1032,7 +1032,7 @@ function InvoiceEditor() {
             )}
 
             <div className="space-y-2">
-              <Button onClick={saveAll} className="w-full rounded-md font-bold" disabled={busy} data-testid="button-save">
+              <Button onClick={saveAll} className="w-full" disabled={busy} data-testid="button-save">
                 <Save className="h-4 w-4 mr-1" /> {isNew ? (docType === "devis" ? "Créer le devis" : "Créer le brouillon") : "Enregistrer"}
               </Button>
               {!isNew && invoice?.status === "draft" && (
@@ -1048,7 +1048,7 @@ function InvoiceEditor() {
                     }))) return;
                     deleteMut.mutate();
                   }}
-                  className="w-full rounded-md font-bold text-destructive border-destructive/30 hover:bg-destructive/10"
+                  className="w-full text-destructive border-destructive/30 hover:bg-destructive/10"
                   data-testid="button-delete"
                 >
                   <Trash2 className="h-4 w-4 mr-1" /> Supprimer
@@ -1067,7 +1067,7 @@ function InvoiceEditor() {
           <Button
             onClick={saveAll}
             disabled={busy}
-            className="rounded-md font-bold min-h-[44px]"
+            className="min-h-[44px]"
             data-testid="button-save-sticky"
           >
             <Save className="h-4 w-4 mr-1" /> {isNew ? "Créer" : "Enregistrer"}

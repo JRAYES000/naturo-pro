@@ -18,6 +18,7 @@ import { sendBookingExpiredEmail } from "./helpers/email-sending";
 import { zonedParts, zonedTimeToUtc } from "../timezone";
 import { sendSmsRemindersForUser } from "./integrations";
 import { refreshBdpmIfStale } from "../bdpm";
+import { errorSummary } from "../errors";
 import {
   sendRemindersForUser, sendDailyRecapForUser, sendReviewRequestsForUser,
   sendFollowupsForUser, getLocalHour, getLocalDayKey, TZ,
@@ -76,6 +77,34 @@ export async function expireQuotes(now = Date.now()): Promise<number> {
   return n;
 }
 
+const timers: NodeJS.Timeout[] = [];
+const passes = new Set<Promise<void>>();
+
+/** Au-delà, un passage est tenu pour bloqué (service externe muet) et le suivant repart. */
+const STUCK_AFTER_MS = 60 * 60 * 1000;
+
+/** Lance `task` toutes les `ms`, sans superposer deux passages. Exporté pour les tests. */
+export function every(ms: number, label: string, task: () => Promise<unknown>, { atStart = false } = {}): void {
+  let startedAt = 0;
+  const run = async () => {
+    if (startedAt && Date.now() - startedAt < STUCK_AFTER_MS) return;
+    startedAt = Date.now();
+    const pass = task().then(() => {}, (e) => console.error(`[${label}]`, errorSummary(e)));
+    passes.add(pass);
+    await pass;
+    passes.delete(pass);
+    startedAt = 0;
+  };
+  timers.push(setInterval(run, ms));
+  if (atStart) void run();
+}
+
+/** Arrête les tâches et attend la fin de celles en cours : un rappel parti est un rappel noté. */
+export async function stopCrons(): Promise<void> {
+  timers.splice(0).forEach(clearInterval);
+  await Promise.all(passes);
+}
+
 export function startCrons(): void {
   const isProd = process.env.NODE_ENV === "production";
 
@@ -85,21 +114,19 @@ export function startCrons(): void {
   const cronEnabled = isProd || process.env.ENABLE_GOOGLE_POLL === "1";
   if (cronEnabled && isGoogleConfigured()) {
     const POLL_MS = 15 * 60 * 1000;
-    setInterval(async () => {
-      try {
-        const usersWithToken = await storage.listUsersWithGoogleToken();
-        for (const u of usersWithToken) {
-          try {
-            const stats = await importFromGoogleForUser(u.id);
-            if (stats.created || stats.updated || stats.deleted) {
-              console.log(`[google-poll] user=${u.id} created=${stats.created} updated=${stats.updated} deleted=${stats.deleted} total=${stats.total}`);
-            }
-          } catch (e: any) {
-            console.error(`[google-poll] user=${u.id} failed:`, e?.message || e);
+    every(POLL_MS, "google-poll", async () => {
+      const usersWithToken = await storage.listUsersWithGoogleToken();
+      for (const u of usersWithToken) {
+        try {
+          const stats = await importFromGoogleForUser(u.id);
+          if (stats.created || stats.updated || stats.deleted) {
+            console.log(`[google-poll] user=${u.id} created=${stats.created} updated=${stats.updated} deleted=${stats.deleted} total=${stats.total}`);
           }
+        } catch (e) {
+          console.error(`[google-poll] user=${u.id} failed:`, errorSummary(e));
         }
-      } catch (e) { console.error("[google-poll]", e); }
-    }, POLL_MS);
+      }
+    });
     console.log(`[google-poll] enabled, every ${POLL_MS / 60000} min`);
   }
 
@@ -108,7 +135,7 @@ export function startCrons(): void {
   // curseur (invoice_events.starting_after_id) pour chaque praticienne connectée.
   const EINVOICING_SYNC_MS = 30 * 60 * 1000;
   if ((isProd || process.env.ENABLE_EINVOICING_SYNC === "1") && superPdpConfig()) {
-    setInterval(() => { void syncAllStatuses(); }, EINVOICING_SYNC_MS);
+    every(EINVOICING_SYNC_MS, "einvoicing", syncAllStatuses);
     console.log(`[einvoicing] synchronisation des statuts toutes les ${EINVOICING_SYNC_MS / 60000} min`);
   }
 
@@ -116,9 +143,9 @@ export function startCrons(): void {
   // (ou dès que l'heure du rendez-vous est passée) ; la cliente est prévenue.
   const PENDING_MS = 30 * 60 * 1000;
   if (isProd || process.env.ENABLE_EMAIL_CRON === "1") {
-    setInterval(() => { void expirePendingBookings(); }, PENDING_MS);
+    every(PENDING_MS, "booking-expire", expirePendingBookings);
     // Devis dont la validité est dépassée (même cadence, idempotent).
-    setInterval(() => { void expireQuotes().catch((e) => console.error("[devis]", e?.message || e)); }, PENDING_MS);
+    every(PENDING_MS, "devis", expireQuotes);
   }
 
   // ─── Purge quotidienne des sessions expirées ───────────────────────────────
@@ -154,8 +181,7 @@ export function startCrons(): void {
       console.error("[purge-inactifs]", e?.message || e);
     }
   };
-  setInterval(purger, PURGE_MS);
-  void purger();
+  every(PURGE_MS, "purge", purger, { atStart: true });
 
   // ─── Rattrapage des acomptes Stripe payés sans rendez-vous créé ────────────
   // Le RDV est normalement créé au retour sur success_url ; si le client ferme son
@@ -163,18 +189,13 @@ export function startCrons(): void {
   // Ce passage repêche ces sessions. Idempotent (stripe_session_id), best-effort.
   const RECONCILE_MS = 30 * 60 * 1000;
   if (isProd || process.env.ENABLE_STRIPE_RECONCILE === "1") {
-    const passe = async () => {
-      try {
-        const bilan = await reconcilierPaiementsStripe();
-        if (bilan.crees || bilan.conflits || bilan.factures) {
-          console.log(`[stripe-reconcile] examinées=${bilan.examines} créées=${bilan.crees} conflits=${bilan.conflits} factures=${bilan.factures}`);
-        }
-      } catch (e: any) {
-        console.error("[stripe-reconcile]", e?.message || e);
+    // Un premier passage au démarrage rattrape ce qui traînait.
+    every(RECONCILE_MS, "stripe-reconcile", async () => {
+      const bilan = await reconcilierPaiementsStripe();
+      if (bilan.crees || bilan.conflits || bilan.factures) {
+        console.log(`[stripe-reconcile] examinées=${bilan.examines} créées=${bilan.crees} conflits=${bilan.conflits} factures=${bilan.factures}`);
       }
-    };
-    setInterval(passe, RECONCILE_MS);
-    void passe(); // un premier passage au démarrage rattrape ce qui traînait
+    }, { atStart: true });
     console.log(`[stripe-reconcile] enabled, every ${RECONCILE_MS / 60000} min`);
   }
 
@@ -183,81 +204,77 @@ export function startCrons(): void {
   const EMAIL_CRON_MS = 15 * 60 * 1000;
   const emailCronEnabled = isProd || process.env.ENABLE_EMAIL_CRON === "1";
   if (emailCronEnabled) {
-    setInterval(async () => {
-      try {
-        const hour = getLocalHour();
-        const dayKey = getLocalDayKey();
-        const users = await storage.listUsersWithEmailConfig();
+    every(EMAIL_CRON_MS, "email-cron", async () => {
+      const hour = getLocalHour();
+      const dayKey = getLocalDayKey();
+      const users = await storage.listUsersWithEmailConfig();
 
-        // Reminders
-        for (const u of users) {
-          const reminderHour = (u as any).reminderHourLocal ?? 10;
-          if (hour === reminderHour && lastReminderRunDay.get(u.id) !== dayKey) {
-            try {
-              const r = await sendRemindersForUser(u);
-              if (r.sent || r.errors) {
-                console.log(`[reminder-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
-              }
-              lastReminderRunDay.set(u.id, dayKey);
-            } catch (e: any) {
-              console.error(`[reminder-cron] user=${u.id}:`, e?.message || e);
-            }
-          }
-          const recapHour = (u as any).recapHourLocal ?? 10;
-          if (hour === recapHour && lastRecapRunDay.get(u.id) !== dayKey && (u as any).dailyRecapEnabled) {
-            try {
-              const r = await sendDailyRecapForUser(u);
-              if (r.ok) console.log(`[recap-cron] user=${u.id} sent (${r.sent} RDV)`);
-              lastRecapRunDay.set(u.id, dayKey);
-            } catch (e: any) {
-              console.error(`[recap-cron] user=${u.id}:`, e?.message || e);
-            }
-          }
-          // Relance post-consultation J+30 (Lot 2, action 17) — même heure que le
-          // récap, 1×/jour. Opt-in vérifié DANS sendFollowupsForUser (template
-          // « relance » enregistré) — pas de colonne de réglage dédiée.
-          if (hour === recapHour && lastRelanceRunDay.get(u.id) !== dayKey) {
-            try {
-              const r = await sendFollowupsForUser(u);
-              if (r.sent || r.errors) {
-                console.log(`[relance-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
-              }
-              lastRelanceRunDay.set(u.id, dayKey);
-            } catch (e: any) {
-              console.error(`[relance-cron] user=${u.id}:`, e?.message || e);
-            }
-          }
-          // Avis Google — tourne à la même heure que le récap, 1×/jour
-          if (hour === recapHour && lastReviewRunDay.get(u.id) !== dayKey && (u as any).reviewRequestEnabled) {
-            try {
-              const r = await sendReviewRequestsForUser(u);
-              if (r.sent || r.errors) {
-                console.log(`[review-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
-              }
-              lastReviewRunDay.set(u.id, dayKey);
-            } catch (e: any) {
-              console.error(`[review-cron] user=${u.id}:`, e?.message || e);
-            }
-          }
-        }
-
-        // Lot 3b — rappels SMS de la veille (compte Brevo de la praticienne), à l'heure
-        // de ses rappels email ; indépendants de la configuration email.
-        for (const u of await storage.listUsersWithSmsReminders()) {
-          const reminderHour = (u as any).reminderHourLocal ?? 10;
-          if (hour !== reminderHour || lastSmsRunDay.get(u.id) === dayKey) continue;
+      // Reminders
+      for (const u of users) {
+        const reminderHour = (u as any).reminderHourLocal ?? 10;
+        if (hour === reminderHour && lastReminderRunDay.get(u.id) !== dayKey) {
           try {
-            const r = await sendSmsRemindersForUser(u);
-            if (r.sent || r.errors) console.log(`[sms-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
-            lastSmsRunDay.set(u.id, dayKey);
-          } catch (e: any) {
-            console.error(`[sms-cron] user=${u.id}:`, e?.message || e);
+            const r = await sendRemindersForUser(u);
+            if (r.sent || r.errors) {
+              console.log(`[reminder-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
+            }
+            lastReminderRunDay.set(u.id, dayKey);
+          } catch (e) {
+            console.error(`[reminder-cron] user=${u.id}:`, errorSummary(e));
           }
         }
-      } catch (e: any) {
-        console.error("[email-cron]", e?.message || e);
+        const recapHour = (u as any).recapHourLocal ?? 10;
+        if (hour === recapHour && lastRecapRunDay.get(u.id) !== dayKey && (u as any).dailyRecapEnabled) {
+          try {
+            const r = await sendDailyRecapForUser(u);
+            if (r.ok) console.log(`[recap-cron] user=${u.id} sent (${r.sent} RDV)`);
+            lastRecapRunDay.set(u.id, dayKey);
+          } catch (e) {
+            console.error(`[recap-cron] user=${u.id}:`, errorSummary(e));
+          }
+        }
+        // Relance post-consultation J+30 (Lot 2, action 17) — même heure que le
+        // récap, 1×/jour. Opt-in vérifié DANS sendFollowupsForUser (template
+        // « relance » enregistré) — pas de colonne de réglage dédiée.
+        if (hour === recapHour && lastRelanceRunDay.get(u.id) !== dayKey) {
+          try {
+            const r = await sendFollowupsForUser(u);
+            if (r.sent || r.errors) {
+              console.log(`[relance-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
+            }
+            lastRelanceRunDay.set(u.id, dayKey);
+          } catch (e) {
+            console.error(`[relance-cron] user=${u.id}:`, errorSummary(e));
+          }
+        }
+        // Avis Google — tourne à la même heure que le récap, 1×/jour
+        if (hour === recapHour && lastReviewRunDay.get(u.id) !== dayKey && (u as any).reviewRequestEnabled) {
+          try {
+            const r = await sendReviewRequestsForUser(u);
+            if (r.sent || r.errors) {
+              console.log(`[review-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
+            }
+            lastReviewRunDay.set(u.id, dayKey);
+          } catch (e) {
+            console.error(`[review-cron] user=${u.id}:`, errorSummary(e));
+          }
+        }
       }
-    }, EMAIL_CRON_MS);
+
+      // Lot 3b — rappels SMS de la veille (compte Brevo de la praticienne), à l'heure
+      // de ses rappels email ; indépendants de la configuration email.
+      for (const u of await storage.listUsersWithSmsReminders()) {
+        const reminderHour = (u as any).reminderHourLocal ?? 10;
+        if (hour !== reminderHour || lastSmsRunDay.get(u.id) === dayKey) continue;
+        try {
+          const r = await sendSmsRemindersForUser(u);
+          if (r.sent || r.errors) console.log(`[sms-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);
+          lastSmsRunDay.set(u.id, dayKey);
+        } catch (e) {
+          console.error(`[sms-cron] user=${u.id}:`, errorSummary(e));
+        }
+      }
+    });
     console.log(`[email-cron] enabled, every ${EMAIL_CRON_MS / 60000} min (TZ=${TZ})`);
   }
 }

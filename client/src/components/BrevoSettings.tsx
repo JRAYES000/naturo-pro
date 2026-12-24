@@ -81,7 +81,7 @@ export function BrevoSettings() {
           {data?.error && <p className="text-sm text-destructive">{data.error}</p>}
           <div className="flex gap-2">
             <Input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="xkeysib-…" autoComplete="off" data-testid="input-brevo-key" />
-            <Button onClick={() => connect.mutate()} disabled={apiKey.trim().length < 20 || connect.isPending} className="rounded-md font-bold shrink-0" data-testid="button-brevo-connect">
+            <Button onClick={() => connect.mutate()} disabled={apiKey.trim().length < 20 || connect.isPending} className="shrink-0" data-testid="button-brevo-connect">
               Connecter
             </Button>
           </div>
@@ -108,7 +108,7 @@ export function BrevoSettings() {
                   {data.lists.map((l) => <SelectItem key={l.id} value={String(l.id)}>{l.name}{l.totalSubscribers != null ? ` (${l.totalSubscribers})` : ""}</SelectItem>)}
                 </SelectContent>
               </Select>
-              <Button variant="outline" onClick={() => sync.mutate()} disabled={!data.listId || sync.isPending} className="rounded-md font-bold" data-testid="button-brevo-sync">
+              <Button variant="outline" onClick={() => sync.mutate()} disabled={!data.listId || sync.isPending} data-testid="button-brevo-sync">
                 <RefreshCw className={`h-4 w-4 mr-1 ${sync.isPending ? "animate-spin" : ""}`} /> Synchroniser mes clientes
               </Button>
             </div>
@@ -125,7 +125,7 @@ export function BrevoSettings() {
                 <Label htmlFor="brevo-sender">Nom d'expéditeur (3 à 11 lettres ou chiffres)</Label>
                 <Input id="brevo-sender" value={sender} maxLength={11} onChange={(e) => setSender(e.target.value.replace(/[^A-Za-z0-9]/g, ""))} className="w-48" data-testid="input-brevo-sender" />
               </div>
-              <Button variant="outline" onClick={() => patch.mutate({ smsSender: sender || null })} disabled={sender === (data.smsSender ?? "") || patch.isPending} className="rounded-md">
+              <Button variant="outline" onClick={() => patch.mutate({ smsSender: sender || null })} disabled={sender === (data.smsSender ?? "") || patch.isPending}>
                 Enregistrer
               </Button>
             </div>
@@ -135,7 +135,7 @@ export function BrevoSettings() {
             </label>
             <div className="flex flex-wrap gap-2 items-center">
               <Input value={testPhone} onChange={(e) => setTestPhone(e.target.value)} placeholder="Votre mobile (06…)" className="w-48" data-testid="input-sms-test-phone" />
-              <Button variant="outline" size="sm" onClick={() => testSms.mutate()} disabled={!data.smsSender || testSms.isPending} className="rounded-md" data-testid="button-sms-test">
+              <Button variant="outline" size="sm" onClick={() => testSms.mutate()} disabled={!data.smsSender || testSms.isPending} data-testid="button-sms-test">
                 M'envoyer un SMS d'essai
               </Button>
             </div>

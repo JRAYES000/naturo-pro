@@ -89,18 +89,16 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
         </p>
         {p.lastError && <p className="text-xs text-destructive">Dernière erreur : {p.lastError}</p>}
         <div className="flex flex-wrap gap-2">
-          <Link href="/app/invoices/received">
-            <Button variant="outline" size="sm" className="rounded-md" data-testid="link-received-invoices">
+          <Button asChild variant="outline" size="sm" data-testid="link-received-invoices"><Link href="/app/invoices/received">
               <Inbox className="h-4 w-4 mr-1" /> Factures reçues
-            </Button>
-          </Link>
-          <Button variant="outline" size="sm" className="rounded-md" onClick={() => syncMut.mutate()} disabled={syncMut.isPending} data-testid="button-einvoicing-sync">
+            </Link></Button>
+          <Button variant="outline" size="sm" onClick={() => syncMut.mutate()} disabled={syncMut.isPending} data-testid="button-einvoicing-sync">
             <RefreshCw className="h-4 w-4 mr-1" /> Synchroniser
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            className="rounded-md text-destructive"
+            className="text-destructive"
             onClick={async () => {
               if (!(await confirm({
                 title: "Déconnecter Super PDP ?",
@@ -133,11 +131,9 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
             Connectez votre compte Super PDP (plateforme immatriculée) : création du compte, vérification d'identité et
             inscription à l'annuaire se font chez eux, puis Naturo Pro transmet vos factures et affiche celles que vous recevez.
           </p>
-          <a href="/api/einvoicing/superpdp/connect" data-testid="button-einvoicing-connect">
-            <Button size="sm" className="rounded-md font-bold">
+          <Button asChild size="sm"><a href="/api/einvoicing/superpdp/connect" data-testid="button-einvoicing-connect">
               <Link2 className="h-4 w-4 mr-1" /> Connecter mon compte Super PDP
-            </Button>
-          </a>
+            </a></Button>
         </>
       ) : (
         <>

@@ -180,12 +180,12 @@ export default function Availability() {
               <Button
                 variant="outline"
                 onClick={applyStandardPreset}
-                className="rounded-lg font-bold"
+
                 data-testid="button-preset-standard"
               >
                 <CalendarCheck className="h-4 w-4 mr-1" /> Appliquer « Lun-Ven 9h-18h »
               </Button>
-              <Button onClick={() => saveMut.mutate()} disabled={saveDisabled} className="rounded-lg font-bold" data-testid="button-save-availability">
+              <Button onClick={() => saveMut.mutate()} disabled={saveDisabled} data-testid="button-save-availability">
                 {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
               </Button>
             </div>
@@ -208,7 +208,7 @@ export default function Availability() {
               size="sm"
               onClick={() => saveMut.mutate()}
               disabled={saveDisabled}
-              className="rounded-lg font-bold"
+
               data-testid="button-save-availability-banner"
             >
               {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
@@ -284,7 +284,7 @@ export default function Availability() {
                         size="sm"
                         onClick={() => applyCopy(d.dow)}
                         disabled={copyTargets.size === 0}
-                        className="rounded-lg font-bold"
+
                         data-testid={`button-copy-apply-${d.dow}`}
                       >
                         Appliquer
@@ -543,7 +543,7 @@ function BlockedDatesSection() {
         <Button
           onClick={() => addMut.mutate()}
           disabled={addMut.isPending || !startDate}
-          className="rounded-md font-bold"
+
           data-testid="button-add-blocked"
         >
           <Plus className="h-4 w-4 mr-1" /> Bloquer
@@ -563,7 +563,7 @@ function BlockedDatesSection() {
               <Button
                 variant="outline"
                 size="icon"
-                className="h-9 w-9 rounded-md text-destructive border-destructive/30 hover:bg-destructive/10"
+                className="h-9 w-9 text-destructive border-destructive/30 hover:bg-destructive/10"
                 onClick={async () => {
                   if (!(await confirm({ title: "Retirer cette indisponibilité ?", description: "Les créneaux redeviendront réservables sur cette période.", confirmLabel: "Retirer", cancelLabel: "Annuler" }))) return;
                   delMut.mutate(b.id);

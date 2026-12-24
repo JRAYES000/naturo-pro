@@ -40,6 +40,7 @@ import type {
 import type { AiDiscussion } from "@shared/schema";
 import { eq, and, gte, lte, desc, like, or, sql, isNull, inArray } from "drizzle-orm";
 import { db, DB_DRIVER } from "./db";
+import { isDuplicateKeyError } from "./errors";
 import type { SeoProfile } from "./seo-pages";
 import { rankThemes } from "./social-content";
 // Fonction pure (formatage du numéro) — pas de cycle : invoices.ts n'importe pas storage.
@@ -146,9 +147,9 @@ export async function backfillLegacyDiscussions(): Promise<void> {
 }
 
 /**
- * Promesse résolue lorsque les migrations MySQL best-effort sont terminées.
+ * Promesse résolue lorsque les migrations MySQL sont appliquées.
  * En SQLite (dev), no-op résolu immédiatement. index.ts l'attend avant de seeder.
- * Ne rejette jamais : chaque DDL est gardé par son propre try/catch.
+ * Rejette si une migration échoue : l'application ne démarre pas sur un schéma incomplet.
  * Chaîne ensuite le backfill des discussions legacy (idempotent, best-effort).
  */
 export const migrationsReady: Promise<void> =
@@ -615,7 +616,7 @@ export class DatabaseStorage implements IStorage {
         const after = await this.getUserById(userId);
         if ((after as any)?.referralCode) return (after as any).referralCode;
       } catch (e: any) {
-        if (!/UNIQUE|ER_DUP_ENTRY|Duplicate entry|SQLITE_CONSTRAINT/i.test(`${e?.code || ""} ${e?.message || e}`)) throw e;
+        if (!isDuplicateKeyError(e)) throw e;
       }
     }
     throw new Error("Code de parrainage impossible à générer");
@@ -845,15 +846,15 @@ export class DatabaseStorage implements IStorage {
       .where(eq(availabilitySlots.userId, userId));
   }
 
+  /**
+   * Les nouvelles plages sont écrites, en une requête, AVANT que les anciennes soient retirées :
+   * une coupure au milieu laisse un planning entier, jamais une semaine vide.
+   */
   async replaceAvailability(userId: number, slots: InsertAvailability[]): Promise<AvailabilitySlot[]> {
-    await db.delete(availabilitySlots).where(eq(availabilitySlots.userId, userId));
-    if (slots.length === 0) return [];
-    const inserted: AvailabilitySlot[] = [];
-    for (const s of slots) {
-      const row = await dbInsertReturning<AvailabilitySlot>(availabilitySlots, { ...s, userId });
-      inserted.push(row);
-    }
-    return inserted;
+    const old = (await this.listAvailability(userId)).map((s) => s.id);
+    if (slots.length) await db.insert(availabilitySlots).values(slots.map((s) => ({ ...s, userId })));
+    if (old.length) await db.delete(availabilitySlots).where(inArray(availabilitySlots.id, old));
+    return this.listAvailability(userId);
   }
 
   // ── Clients ────────────────────────────────────────────────────────────────
@@ -1219,20 +1220,16 @@ export class DatabaseStorage implements IStorage {
     await db.delete(invoices).where(eq(invoices.id, id));
   }
 
+  /** Même principe que replaceAvailability : écrire d'abord, retirer ensuite. */
   async replaceInvoiceItems(invoiceId: number, items: InsertInvoiceItem[]): Promise<InvoiceItem[]> {
-    await db.delete(invoiceItems).where(eq(invoiceItems.invoiceId, invoiceId));
-    if (items.length === 0) return [];
-    const inserted: InvoiceItem[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      const row = await dbInsertReturning<InvoiceItem>(invoiceItems, {
-        ...it,
-        invoiceId,
-        position: typeof it.position === "number" ? it.position : i,
-      });
-      inserted.push(row);
+    const old = (await this.getInvoiceItems(invoiceId)).map((it) => it.id);
+    if (items.length) {
+      await db.insert(invoiceItems).values(items.map((it, i) => ({
+        ...it, invoiceId, position: typeof it.position === "number" ? it.position : i,
+      })));
     }
-    return inserted;
+    if (old.length) await db.delete(invoiceItems).where(inArray(invoiceItems.id, old));
+    return this.getInvoiceItems(invoiceId);
   }
 
   async getInvoiceByAppointment(appointmentId: number): Promise<Invoice | undefined> {
@@ -1300,8 +1297,7 @@ export class DatabaseStorage implements IStorage {
       });
       return true;
     } catch (e: any) {
-      const signature = `${e?.code || ""} ${e?.message || e}`;
-      if (/UNIQUE|ER_DUP_ENTRY|Duplicate entry|SQLITE_CONSTRAINT/i.test(signature)) return false;
+      if (isDuplicateKeyError(e)) return false;
       throw e;
     }
   }
@@ -1365,8 +1361,7 @@ export class DatabaseStorage implements IStorage {
         try {
           return await this.createInvoice({ ...data, number } as any);
         } catch (e: any) {
-          const signature = `${e?.code || ""} ${e?.message || e}`;
-          if (!/UNIQUE|ER_DUP_ENTRY|Duplicate entry|SQLITE_CONSTRAINT/i.test(signature)) throw e;
+          if (!isDuplicateKeyError(e)) throw e;
           derniere = e;
           console.warn(`[facture] numéro ${number} déjà pris, nouvel essai (${tentative}/8)`);
         }
@@ -1388,8 +1383,7 @@ export class DatabaseStorage implements IStorage {
         try {
           return await this.updateInvoice(id, { number, docType: "invoice", issueDate: Date.now() } as any);
         } catch (e: any) {
-          const signature = `${e?.code || ""} ${e?.message || e}`;
-          if (!/UNIQUE|ER_DUP_ENTRY|Duplicate entry|SQLITE_CONSTRAINT/i.test(signature)) throw e;
+          if (!isDuplicateKeyError(e)) throw e;
           derniere = e;
         }
       }
@@ -1423,8 +1417,7 @@ export class DatabaseStorage implements IStorage {
         try {
           return await this.updateInvoice(id, { ...patch, number, issueDate: now, issuedAt: now } as any);
         } catch (e: any) {
-          const signature = `${e?.code || ""} ${e?.message || e}`;
-          if (!/UNIQUE|ER_DUP_ENTRY|Duplicate entry|SQLITE_CONSTRAINT/i.test(signature)) throw e;
+          if (!isDuplicateKeyError(e)) throw e;
           derniere = e;
           console.warn(`[facture] numéro ${number} déjà pris à l'émission, nouvel essai (${tentative}/8)`);
         }
@@ -1989,10 +1982,14 @@ export class DatabaseStorage implements IStorage {
 
   /** Une connexion par praticienne : reconnecter remplace l'ancienne. */
   async saveEInvoicingConnection(userId: number, data: Partial<EInvoicingConnection>): Promise<EInvoicingConnection> {
-    await db.delete(einvoicingConnections).where(eq(einvoicingConnections.userId, userId));
-    return dbInsertReturning<EInvoicingConnection>(einvoicingConnections, {
-      provider: "superpdp", ...data, userId, connectedAt: Date.now(),
-    } as any);
+    const fresh = {
+      provider: "superpdp", env: null, companyId: null, companyName: null, companyNumber: null,
+      accessToken: null, refreshToken: null, expiresAt: null, lastEventId: null, lastSyncAt: null, lastError: null,
+      ...data, userId, connectedAt: Date.now(),
+    };
+    const current = await this.getEInvoicingConnection(userId);
+    if (!current) return dbInsertReturning<EInvoicingConnection>(einvoicingConnections, fresh as any);
+    return (await dbUpdateReturning<EInvoicingConnection>(einvoicingConnections, current.id, fresh as any))!;
   }
 
   async updateEInvoicingConnection(id: number, patch: Partial<EInvoicingConnection>): Promise<EInvoicingConnection | undefined> {

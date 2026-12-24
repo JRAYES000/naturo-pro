@@ -165,7 +165,7 @@ function Packages() {
           actions={
             <Button
               onClick={() => setEditing("new")}
-              className="rounded-lg font-bold"
+
               data-testid="button-new-package"
             >
               <Plus className="h-4 w-4 mr-1" /> Nouveau forfait
@@ -263,7 +263,7 @@ function Packages() {
                     <Button
                       size="sm"
                       variant="outline"
-                      className="flex-1 rounded-md text-xs font-semibold"
+                      className="flex-1 text-xs"
                       disabled={isFull || useMut.isPending}
                       onClick={() => useMut.mutate(pkg)}
                       data-testid={`button-use-package-${pkg.id}`}
@@ -455,13 +455,13 @@ function PackageDialog({ pkg, clients, onClose, onSave, isPending }: PackageDial
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={onClose} className="rounded-md">
+            <Button type="button" variant="outline" onClick={onClose}>
               Annuler
             </Button>
             <Button
               type="submit"
               disabled={isPending}
-              className="rounded-md font-bold"
+
               data-testid="button-save-package"
             >
               {pkg ? "Enregistrer" : "Créer"}

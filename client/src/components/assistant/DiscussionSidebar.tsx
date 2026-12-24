@@ -61,7 +61,7 @@ export function DiscussionSidebar({
 
   return (
     <aside className="hidden md:flex w-60 shrink-0 border-r border-border flex-col gap-4 p-3 overflow-y-auto">
-      <Button onClick={onNew} className="rounded-lg w-full justify-center" data-testid="button-new-discussion">
+      <Button onClick={onNew} className="w-full justify-center" data-testid="button-new-discussion">
         <Plus className="h-4 w-4 mr-1" /> Nouvelle discussion
       </Button>
       <div className="relative">

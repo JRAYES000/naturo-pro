@@ -208,15 +208,13 @@ export default function AdminUsers() {
                   </td>
                   <td>
                     <div className="flex flex-wrap gap-1">
-                      <Link href={`/admin/users/${u.id}`}>
-                        <Button size="sm" variant="outline" className="rounded-md h-7 px-2 text-xs" data-testid={`button-view-${u.id}`}>
+                      <Button asChild size="sm" variant="outline" className="h-7 px-2 text-xs" data-testid={`button-view-${u.id}`}><Link href={`/admin/users/${u.id}`}>
                           Voir
-                        </Button>
-                      </Link>
+                        </Link></Button>
                       <Button
                         size="sm"
                         variant="outline"
-                        className="rounded-md h-7 px-2 text-xs"
+                        className="h-7 px-2 text-xs"
                         disabled={extendTrial.isPending}
                         onClick={() => extendTrial.mutate({ id: u.id, days: 30 })}
                         data-testid={`button-extend-trial-${u.id}`}
@@ -226,7 +224,7 @@ export default function AdminUsers() {
                       {u.plan !== "active" && (
                         <Button
                           size="sm"
-                          className="rounded-md h-7 px-2 text-xs"
+                          className="h-7 px-2 text-xs"
                           style={{ background: "#186749", color: "#fff" }}
                           disabled={setPlan.isPending}
                           onClick={() => setPlan.mutate({ id: u.id, plan: "active" })}
@@ -239,7 +237,7 @@ export default function AdminUsers() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="rounded-md h-7 px-2 text-xs text-destructive border-destructive/40 hover:bg-destructive/10"
+                          className="h-7 px-2 text-xs text-destructive border-destructive/40 hover:bg-destructive/10"
                           disabled={setPlan.isPending}
                           onClick={async () => {
                             if (
@@ -263,7 +261,7 @@ export default function AdminUsers() {
                         <Button
                           size="sm"
                           variant="outline"
-                          className="rounded-md h-7 px-2 text-xs"
+                          className="h-7 px-2 text-xs"
                           disabled={impersonate.isPending}
                           onClick={async () => {
                             if (

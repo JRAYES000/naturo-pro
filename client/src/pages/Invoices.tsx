@@ -224,11 +224,9 @@ function InvoicesPage() {
                   <Inbox className="h-4 w-4" /> Factures reçues
                 </Link>
               )}
-              <Link href="/app/invoices/new">
-                <Button className="rounded-lg font-bold" data-testid="button-new-invoice">
+              <Button asChild data-testid="button-new-invoice"><Link href="/app/invoices/new">
                   <Plus className="h-4 w-4 mr-1" /> Nouvelle facture
-                </Button>
-              </Link>
+                </Link></Button>
             </div>
           }
         />
@@ -328,11 +326,9 @@ function InvoicesPage() {
             }
             action={
               invoices.length === 0 ? (
-                <Link href="/app/invoices/new">
-                  <Button className="rounded-lg font-bold">
+                <Button asChild><Link href="/app/invoices/new">
                     <Plus className="h-4 w-4 mr-1" /> Nouvelle facture
-                  </Button>
-                </Link>
+                  </Link></Button>
               ) : undefined
             }
             testid="empty-invoices"

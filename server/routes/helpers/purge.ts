@@ -9,12 +9,10 @@
  */
 
 import { storage } from "../../storage";
+import { isProtectedEmail } from "../../auth";
 import { hasFullAccess } from "@shared/plan-access";
 
 export const PURGE_INACTIVITY_MS = 365 * 24 * 60 * 60 * 1000; // 12 mois
-
-/** Comptes jamais purgés, quoi qu'il arrive (démo + owner, cf. auth.ts). */
-const PROTECTED_EMAILS = new Set(["marie@demo.fr", "jrayes000@gmail.com"]);
 
 /**
  * Prédicat pur : ce compte est-il purgeable à l'instant `now` ?
@@ -25,7 +23,7 @@ export function isPurgeable(
   u: { plan: string | null; trialEndsAt: number | null; lastLoginAt: number | null; createdAt: number; email: string },
   now = Date.now(),
 ): boolean {
-  if (PROTECTED_EMAILS.has(u.email.toLowerCase())) return false;
+  if (isProtectedEmail(u.email.toLowerCase())) return false;
   if (hasFullAccess(u, now)) return false;
   const lastSeen = u.lastLoginAt ?? u.createdAt;
   return now - lastSeen >= PURGE_INACTIVITY_MS;

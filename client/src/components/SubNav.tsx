@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Link, useLocation } from "wouter";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -31,9 +32,9 @@ export const DOMAIN_TONES: Record<DomainTone, { chip: string; icon: string; acti
     active: "bg-orange-700 text-white",
   },
   factures: {
-    chip: "bg-amber-500/15 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
-    icon: "text-amber-600 dark:text-amber-300",
-    active: "bg-amber-600 text-white",
+    chip: "bg-amber-500/15 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300",
+    icon: "text-amber-700 dark:text-amber-300",
+    active: "bg-amber-700 text-white",
   },
   suivi: {
     chip: "bg-violet-600/10 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300",
@@ -46,7 +47,7 @@ export const DOMAIN_TONES: Record<DomainTone, { chip: string; icon: string; acti
     active: "bg-teal-700 text-white",
   },
   ressources: {
-    chip: "bg-lime-600/10 text-lime-700 dark:bg-lime-400/15 dark:text-lime-300",
+    chip: "bg-lime-600/10 text-lime-800 dark:bg-lime-400/15 dark:text-lime-300",
     icon: "text-lime-700 dark:text-lime-300",
     active: "bg-lime-700 text-white",
   },
@@ -116,8 +117,16 @@ export const PARAMETRES_TABS: SubNavTab[] = [
 export function SubNav({ group, tabs }: { group: string; tabs: SubNavTab[] }) {
   const [location] = useLocation();
   const tone = DOMAIN_TONES[group as DomainTone] ?? DOMAIN_TONES.brand;
+  // Sur téléphone la barre défile : l'onglet de la page ouverte doit rester à l'écran.
+  const current = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    current.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [location]);
   return (
-    <div className="flex gap-2 mb-4 flex-wrap">
+    <nav
+      aria-label="Pages de cette rubrique"
+      className="-mx-4 mb-4 flex gap-1 overflow-x-auto px-4 py-1 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden"
+    >
       {tabs.map((t) => {
         const active = location.startsWith(t.href);
         const Icon = t.icon;
@@ -125,16 +134,18 @@ export function SubNav({ group, tabs }: { group: string; tabs: SubNavTab[] }) {
           <Link
             key={t.href}
             href={t.href}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              active ? tone.active : `${tone.chip} hover:opacity-75`
+            ref={active ? current : undefined}
+            aria-current={active ? "page" : undefined}
+            className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11 ${
+              active ? tone.active : "text-foreground/80 hover:bg-secondary hover:text-primary"
             }`}
             data-testid={`tab-${group}-${t.id}`}
           >
-            <Icon className="h-4 w-4" />
+            <Icon className={`h-4 w-4 ${active ? "" : tone.icon}`} aria-hidden="true" />
             {t.label}
           </Link>
         );
       })}
-    </div>
+    </nav>
   );
 }

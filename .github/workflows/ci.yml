@@ -80,6 +80,62 @@ jobs:
         if: failure()
         run: cat /tmp/serveur.log || true
 
+  # La production tourne sur MariaDB : les mêmes parcours, avec les migrations jouées sur une
+  # base vide, attrapent ce que SQLite laisse passer (longueurs, types, colonnes jamais migrées).
+  mariadb:
+    name: Parcours HTTP sur MariaDB
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
+          MARIADB_DATABASE: naturo_ci
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+
+    env:
+      DB_DRIVER: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_USER: root
+      DB_PASSWORD: ""
+      DB_NAME: naturo_ci
+      NODE_ENV: development
+      PORT: "3000"
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Démarrer le serveur (migrations comprises)
+        run: |
+          npx tsx server/index.ts > /tmp/serveur.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/auth/me | grep -q 401; then
+              echo "serveur prêt après ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::le serveur n'a pas démarré"; cat /tmp/serveur.log; exit 1
+
+      - name: Parcours fonctionnels (HTTP)
+        run: npm run test:e2e
+
+      - name: Journal du serveur en cas d'échec
+        if: failure()
+        run: cat /tmp/serveur.log || true
+
   navigateur:
     name: Parcours dans un vrai navigateur
     runs-on: ubuntu-latest
@@ -108,5 +164,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rapport-playwright
-          path: playwright-report/
+          path: test-results/
           retention-days: 7

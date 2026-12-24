@@ -12,9 +12,8 @@
  * est local au composant et se réinitialise à chaque visite.
  */
 
-import { useState, type ReactNode } from "react";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { HelpCircle, ChevronDown, ChevronUp, Lightbulb, AlertTriangle } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
+import { HelpCircle, ChevronDown, Lightbulb, AlertTriangle } from "lucide-react";
 
 interface HelpNoteProps {
   /** Titre affiché dans l'en-tête cliquable. */
@@ -30,29 +29,32 @@ export function HelpNote({
   children,
 }: HelpNoteProps) {
   const [open, setOpen] = useState(defaultOpen);
+  const contentId = useId();
 
   return (
-    <Card className="card-naturo rounded-lg mb-6 border-primary/20 bg-primary/[0.03]">
-      <CardHeader className="pb-3">
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          className="flex items-center justify-between w-full text-left"
-          data-testid="button-toggle-help"
-        >
-          <span className="flex items-center gap-2 text-base font-semibold text-foreground">
-            <HelpCircle className="h-4 w-4 text-primary" />
-            {title}
-          </span>
-          {open
-            ? <ChevronUp className="h-4 w-4 text-muted-foreground" />
-            : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
-        </button>
-      </CardHeader>
+    <section className="mb-6 rounded-lg border border-card-border bg-primary/[0.03]">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls={contentId}
+        className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-4 py-2.5 text-left text-sm font-semibold text-foreground transition-colors hover:bg-primary/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        data-testid="button-toggle-help"
+      >
+        <span className="flex items-center gap-2">
+          <HelpCircle className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          {title}
+        </span>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+          aria-hidden="true"
+        />
+      </button>
       {open && (
-        <CardContent
+        <div
+          id={contentId}
           className={
-            "space-y-4 text-sm text-muted-foreground pt-0 " +
+            "max-w-[75ch] space-y-4 px-4 pb-4 pt-1 text-sm text-muted-foreground " +
             "[&_strong]:font-semibold [&_strong]:text-foreground " +
             "[&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:text-xs [&_code]:text-foreground " +
             // ponytail: les <li> portaient un emoji faute de marqueur de liste ici.
@@ -61,9 +63,9 @@ export function HelpNote({
           }
         >
           {children}
-        </CardContent>
+        </div>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -75,7 +77,7 @@ export function HelpTip({ children }: { children: ReactNode }) {
   return (
     <p className="flex gap-2 text-xs">
       <Lightbulb className="h-4 w-4 shrink-0 mt-px text-primary" aria-hidden="true" />
-      <span className="italic">{children}</span>
+      <span>{children}</span>
     </p>
   );
 }

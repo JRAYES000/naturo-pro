@@ -562,7 +562,7 @@ function Chat() {
         </select>
         <Button
           onClick={() => setDialogOpen(true)}
-          className="rounded-lg shrink-0 h-11 w-11"
+          className="shrink-0 h-11 w-11"
           size="icon"
           aria-label="Nouvelle discussion"
           data-testid="button-new-discussion-mobile"
@@ -612,7 +612,7 @@ function Chat() {
               <Button
                 size="sm"
                 variant="outline"
-                className="rounded-lg font-bold shrink-0"
+                className="shrink-0"
                 aria-label="Créer un programme depuis cette discussion"
                 title="Créer un programme depuis cette discussion"
                 onClick={async () => {
@@ -673,7 +673,7 @@ function Chat() {
                   title="Prêt à discuter avec Naturobot"
                   description="Naturobot est votre formateur virtuel en naturopathie. Posez vos questions sur les protocoles, plantes, cas cliniques…"
                   card={false}
-                  action={<Button onClick={() => setDialogOpen(true)} className="rounded-lg" data-testid="button-new-discussion-empty"><Plus className="h-4 w-4 mr-1" /> Nouvelle discussion</Button>}
+                  action={<Button onClick={() => setDialogOpen(true)} data-testid="button-new-discussion-empty"><Plus className="h-4 w-4 mr-1" /> Nouvelle discussion</Button>}
                   testid="empty-state-no-discussion"
                 />
               </div>
@@ -785,9 +785,9 @@ function Chat() {
                   </Button>
                 )}
                 {sendMut.isPending ? (
-                  <Button onClick={() => abortRef.current?.abort()} variant="outline" className="rounded-lg shrink-0" aria-label="Arrêter la réponse" title="Arrêter la réponse" data-testid="button-stop-message"><Square className="h-4 w-4 fill-current" /></Button>
+                  <Button onClick={() => abortRef.current?.abort()} variant="outline" className="shrink-0" aria-label="Arrêter la réponse" title="Arrêter la réponse" data-testid="button-stop-message"><Square className="h-4 w-4 fill-current" /></Button>
                 ) : (
-                  <Button onClick={() => submit()} disabled={!input.trim()} className="rounded-lg shrink-0" aria-label="Envoyer" data-testid="button-send-message"><Send className="h-4 w-4" /></Button>
+                  <Button onClick={() => submit()} disabled={!input.trim()} className="shrink-0" aria-label="Envoyer" data-testid="button-send-message"><Send className="h-4 w-4" /></Button>
                 )}
               </div>
               {/* Lot 5 (N9) — coût affiché sur l'action, au moment de décider */}

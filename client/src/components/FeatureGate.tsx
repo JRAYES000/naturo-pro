@@ -57,7 +57,7 @@ function GateCard({ title, description, source }: { title: string; description: 
       <Button
         onClick={subscribe}
         disabled={pending}
-        className="rounded-lg py-6 font-bold px-6"
+        size="lg" className="px-6"
         data-testid="button-subscribe"
       >
         <Sparkles className="h-4 w-4 mr-2" />
@@ -96,7 +96,7 @@ export function FeatureGateInline({ title, description, source }: { title: strin
         <span className="font-bold text-sm">{title}</span>
       </div>
       <p className="text-xs text-muted-foreground mb-3">{description}</p>
-      <Button size="sm" variant="outline" onClick={subscribe} disabled={pending} className="rounded-lg font-bold" data-testid="button-subscribe-inline">
+      <Button size="sm" variant="outline" onClick={subscribe} disabled={pending} data-testid="button-subscribe-inline">
         {pending ? "Redirection…" : "Passer à Naturo Pro — 19 €/mois"}
       </Button>
     </div>

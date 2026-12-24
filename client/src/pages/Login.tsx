@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -8,9 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { Logo } from "@/components/Logo";
-import { useAuth } from "@/lib/auth";
+import { needsOnboarding, takeRequestedRoute, useAuth } from "@/lib/auth";
 
 const schema = z.object({
   email: z.string().email("Email invalide"),
@@ -20,7 +20,7 @@ const schema = z.object({
 export default function Login() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
-  const { refetch } = useAuth();
+  const { user, refetch } = useAuth();
   const [loading, setLoading] = useState(false);
   // Lot 2c — seconde étape : défi signé renvoyé par le serveur pour un compte protégé.
   const [challenge, setChallenge] = useState<string | null>(null);
@@ -32,20 +32,11 @@ export default function Login() {
     defaultValues: { email: "", password: "" },
   });
 
-  async function finishLogin() {
-    // Force a refetch of /api/auth/me BEFORE navigating so ProtectedRoute
-    // sees the freshly-created session instead of the stale `user=null` value.
-    await queryClient.invalidateQueries({ queryKey: ["/api/auth/me"] });
-    const res = await refetch();
-    toast({ title: "Bonjour", description: "Connexion réussie." });
-    const me: any = (res as any)?.data;
-    const u = me?.user;
-    if (u && !u.onboardingCompletedAt) {
-      navigate("/app/onboarding");
-    } else {
-      navigate("/app");
-    }
-  }
+  // Session ouverte, à l'instant ou depuis un passage précédent : on n'a rien à demander.
+  useEffect(() => {
+    if (!user) return;
+    navigate(needsOnboarding(user) ? "/app/onboarding" : takeRequestedRoute(), { replace: true });
+  }, [user, navigate]);
 
   async function onSubmit(values: z.infer<typeof schema>) {
     setLoading(true);
@@ -56,7 +47,7 @@ export default function Login() {
         setCode("");
         return;
       }
-      await finishLogin();
+      await refetch();
     } catch (e: any) {
       toast({ title: "Erreur", description: e.message || "Identifiants incorrects", variant: "destructive" });
     } finally { setLoading(false); }
@@ -70,7 +61,7 @@ export default function Login() {
       if (data?.usedBackupCode) {
         toast({ title: "Code de secours utilisé", description: `Il vous en reste ${data.backupCodesLeft}. Vous pouvez en générer de nouveaux dans Paramètres.` });
       }
-      await finishLogin();
+      await refetch();
     } catch (e: any) {
       setCode("");
       toast({ title: "Code refusé", description: e.message || "Code incorrect", variant: "destructive" });
@@ -106,7 +97,7 @@ export default function Login() {
                   </InputOTP>
                 </div>
               )}
-              <Button type="submit" disabled={loading || code.trim().length < 6} className="w-full rounded-lg py-6 font-bold" data-testid="button-submit-2fa">
+              <Button type="submit" disabled={loading || code.trim().length < 6} size="lg" className="w-full" data-testid="button-submit-2fa">
                 {loading ? "Vérification…" : "Valider"}
               </Button>
               <div className="flex justify-between text-sm">
@@ -136,7 +127,7 @@ export default function Login() {
                   <FormMessage />
                 </FormItem>
               )} />
-              <Button type="submit" disabled={loading} className="w-full rounded-lg py-6 font-bold" data-testid="button-submit-login">
+              <Button type="submit" disabled={loading} size="lg" className="w-full" data-testid="button-submit-login">
                 {loading ? "Connexion…" : "Se connecter"}
               </Button>
             </form>

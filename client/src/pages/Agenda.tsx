@@ -241,14 +241,14 @@ export default function Agenda() {
                   variant="outline"
                   onClick={() => importGoogleMut.mutate()}
                   disabled={importGoogleMut.isPending}
-                  className="rounded-lg font-bold w-full sm:w-auto"
+                  className="w-full sm:w-auto"
                   data-testid="button-sync-google-agenda"
                 >
                   <RefreshCw className={`h-4 w-4 mr-1 ${importGoogleMut.isPending ? "animate-spin" : ""}`} />
                   {importGoogleMut.isPending ? "Synchronisation…" : "Synchroniser Google"}
                 </Button>
               )}
-              <Button onClick={() => setDialogState({ mode: "create", start: new Date(), end: new Date(Date.now() + 60 * 60000) })} className="rounded-lg font-bold w-full sm:w-auto" data-testid="button-new-appointment">
+              <Button onClick={() => setDialogState({ mode: "create", start: new Date(), end: new Date(Date.now() + 60 * 60000) })} className="w-full sm:w-auto" data-testid="button-new-appointment">
                 <Plus className="h-4 w-4 mr-1" /> Nouveau RDV
               </Button>
             </div>
@@ -362,7 +362,7 @@ export default function Agenda() {
                     <Button
                       size="sm"
                       variant="outline"
-                      className="rounded-lg"
+
                       data-testid="button-edit-appointment"
                       onClick={() => {
                         setDialogState({ mode: "edit", appt: selected });
@@ -373,14 +373,12 @@ export default function Agenda() {
                     </Button>
                   )}
                   {selected.clientId && (
-                    <Link href={`/app/notes/${selected.id}`}>
-                      <Button size="sm" className="rounded-lg" data-testid="button-open-note"><FileText className="h-4 w-4 mr-1" /> Note de consultation</Button>
-                    </Link>
+                    <Button asChild size="sm" data-testid="button-open-note"><Link href={`/app/notes/${selected.id}`}><FileText className="h-4 w-4 mr-1" /> Note de consultation</Link></Button>
                   )}
                   <Button
                     size="sm"
                     variant="outline"
-                    className="rounded-lg"
+
                     data-testid="button-create-invoice"
                     onClick={() => {
                       navigate(`/app/invoices/new?fromAppointment=${selected.id}`);
@@ -393,7 +391,7 @@ export default function Agenda() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="rounded-lg"
+
                         data-testid={`button-send-reminder-${selected.id}`}
                         disabled={sendReminderMut.isPending}
                         onClick={() => {
@@ -412,15 +410,11 @@ export default function Agenda() {
                       )}
                     </div>
                   )}
-                  <a
-                    href={`/api/appointments/${selected.id}/ics`}
+                  <Button asChild size="sm" variant="outline"><a href={`/api/appointments/${selected.id}/ics`}
                     download={`rdv-${selected.id}.ics`}
-                    data-testid="button-ics"
-                  >
-                    <Button size="sm" variant="outline" className="rounded-lg">
+                    data-testid="button-ics">
                       <CalendarArrowDown className="h-4 w-4 mr-1" /> Ajouter à mon agenda (.ics)
-                    </Button>
-                  </a>
+                    </a></Button>
                   <Button size="sm" variant="destructive" onClick={async () => {
                     const ok = await confirm({
                       title: "Supprimer ce rendez-vous ?",
@@ -429,7 +423,7 @@ export default function Agenda() {
                       destructive: true,
                     });
                     if (ok) deleteMut.mutate(selected.id);
-                  }} className="rounded-lg" data-testid="button-delete-appointment">
+                  }} data-testid="button-delete-appointment">
                     <Trash2 className="h-4 w-4 mr-1" /> Supprimer
                   </Button>
                 </div>
@@ -740,7 +734,7 @@ function AppointmentDialog({ open, dialogState, cats, clients, onClose }: any) {
               )}
             </div>
           )}
-          <Button onClick={() => saveMut.mutate(false)} disabled={saveMut.isPending} className="w-full rounded-lg py-5 font-bold" data-testid="button-create-appointment">
+          <Button onClick={() => saveMut.mutate(false)} disabled={saveMut.isPending} size="lg" className="w-full" data-testid="button-create-appointment">
             {saveMut.isPending
               ? (editing ? "Enregistrement…" : "Création…")
               : editing

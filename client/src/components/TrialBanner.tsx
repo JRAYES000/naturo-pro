@@ -34,7 +34,7 @@ export function TrialBanner() {
           {isTrial ? "Votre essai est terminé · " : ""}Vous êtes sur le socle gratuit (agenda, réservation, 1 prestation).
           Passez à Naturo Pro pour retrouver toutes les fonctionnalités.
         </p>
-        <Button size="sm" onClick={subscribe} disabled={pending} className="rounded-lg font-bold" data-testid="button-activate-trial">
+        <Button size="sm" onClick={subscribe} disabled={pending} data-testid="button-activate-trial">
           {pending ? "Redirection…" : "Passer à Naturo Pro — 19 €/mois"}
         </Button>
       </div>
@@ -51,11 +51,9 @@ export function TrialBanner() {
           <p className="text-sm font-semibold flex-1 min-w-0" style={{ color: "#7c2d12" }}>
             Plus que {days} jour{days > 1 ? "s" : ""} d'essai · Activez votre abonnement.
           </p>
-          <Link href="/app/settings">
-            <Button size="sm" className="rounded-lg font-bold" data-testid="button-activate-trial">
+          <Button asChild size="sm" data-testid="button-activate-trial"><Link href="/app/settings">
               Activer maintenant
-            </Button>
-          </Link>
+            </Link></Button>
         </div>
       );
     } else {
@@ -69,11 +67,9 @@ export function TrialBanner() {
           <p className="text-sm font-semibold flex-1 min-w-0 text-heading">
             Vous êtes en essai gratuit · {days} jour{days > 1 ? "s" : ""} restant{days > 1 ? "s" : ""}
           </p>
-          <Link href="/app/settings">
-            <Button size="sm" variant="outline" className="rounded-lg font-bold" data-testid="button-activate-trial">
+          <Button asChild size="sm" variant="outline" data-testid="button-activate-trial"><Link href="/app/settings">
               Activer maintenant
-            </Button>
-          </Link>
+            </Link></Button>
         </div>
       );
     }
@@ -110,7 +106,7 @@ export function TrialBanner() {
         variant="outline"
         onClick={resend}
         disabled={resending}
-        className="rounded-lg font-bold"
+
         data-testid="button-resend-verification-banner"
       >
         {resending ? "Envoi…" : "Renvoyer le lien"}

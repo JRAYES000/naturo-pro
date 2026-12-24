@@ -50,8 +50,9 @@ export function registerBillingRoutes(app: Express): void {
       priceId: cfg.priceId,
       userId: user.id,
       customerEmail: user.email,
-      successUrl: `${appUrl}/#/app?billing=success`,
-      cancelUrl: `${appUrl}/#/app?billing=cancel`,
+      // Paramètre avant le hash : après, il ferait partie du nom de la page (« Page introuvable »).
+      successUrl: `${appUrl}/?billing=success#/app`,
+      cancelUrl: `${appUrl}/?billing=cancel#/app`,
     });
     if ("error" in out) {
       console.error("[billing] create-checkout-session:", out.error);

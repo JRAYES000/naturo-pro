@@ -85,7 +85,7 @@ export function NotesImportDialog({ clientId, open, onClose }: { clientId: numbe
               data-testid="input-import-text" />
             <div className="flex flex-wrap items-center gap-2">
               <input ref={fileRef} type="file" accept=".txt,.md,.pdf,text/plain,application/pdf" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-              <Button variant="outline" size="sm" className="rounded-md" onClick={() => fileRef.current?.click()} data-testid="button-import-file">
+              <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} data-testid="button-import-file">
                 <Upload className="h-4 w-4 mr-1" /> Ou choisir un fichier (.txt, PDF)
               </Button>
               {file && <span className="text-sm text-muted-foreground">{file.filename}</span>}
@@ -94,7 +94,7 @@ export function NotesImportDialog({ clientId, open, onClose }: { clientId: numbe
               Le texte est analysé par le service d'IA de Naturo Pro (OpenRouter). Un PDF scanné (photo) n'est pas lisible : copiez-en le texte.
             </p>
             <div className="flex justify-end">
-              <Button onClick={() => analyse.mutate()} disabled={analyse.isPending || (!file && text.trim().length < 20)} className="rounded-md font-bold" data-testid="button-import-analyse">
+              <Button onClick={() => analyse.mutate()} disabled={analyse.isPending || (!file && text.trim().length < 20)} data-testid="button-import-analyse">
                 {analyse.isPending ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Sparkles className="h-4 w-4 mr-1" />}
                 {analyse.isPending ? "Analyse en cours…" : "Analyser"}
               </Button>
@@ -126,7 +126,7 @@ export function NotesImportDialog({ clientId, open, onClose }: { clientId: numbe
             ))}
             <div className="flex justify-between gap-2">
               <Button variant="ghost" onClick={() => setItems(null)}>Recommencer</Button>
-              <Button onClick={() => save.mutate()} disabled={!items.length || save.isPending} className="rounded-md font-bold" data-testid="button-import-save">
+              <Button onClick={() => save.mutate()} disabled={!items.length || save.isPending} data-testid="button-import-save">
                 Enregistrer {items.length} consultation(s)
               </Button>
             </div>

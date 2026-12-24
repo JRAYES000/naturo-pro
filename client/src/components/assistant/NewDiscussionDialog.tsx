@@ -65,7 +65,7 @@ export function NewDiscussionDialog({
           </div>
         )}
         <div className="mt-4 flex justify-end">
-          <Button onClick={submit} disabled={createMut.isPending} className="rounded-lg" data-testid="button-create-discussion">Créer</Button>
+          <Button onClick={submit} disabled={createMut.isPending} data-testid="button-create-discussion">Créer</Button>
         </div>
       </DialogContent>
     </Dialog>

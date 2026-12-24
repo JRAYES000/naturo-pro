@@ -1,0 +1,67 @@
+/**
+ * server/errors.ts — ce qu'une erreur dit au journal, et ce qu'elle dit à l'écran.
+ *
+ * Drizzle recopie la requête SQL et ses paramètres dans le message de l'erreur : renvoyé au
+ * navigateur ou journalisé tel quel, il y publie les données saisies, santé comprise.
+ */
+
+export const GENERIC_ERROR_MESSAGE = "Une erreur est survenue, réessayez dans un instant.";
+
+type AnyError = {
+  message?: unknown; code?: unknown; errno?: unknown; sqlMessage?: unknown; query?: unknown; cause?: unknown;
+  stack?: unknown; type?: unknown; status?: unknown; statusCode?: unknown;
+};
+
+const asError = (e: unknown): AnyError => (e && typeof e === "object" ? (e as AnyError) : { message: e });
+
+function isDatabaseError(e: AnyError): boolean {
+  return (
+    typeof e.query === "string" ||
+    typeof e.sqlMessage === "string" ||
+    String(e.code ?? "").startsWith("SQLITE_") ||
+    String(e.message ?? "").startsWith("Failed query")
+  );
+}
+
+/** Erreur de base telle que le pilote l'a levée : Drizzle l'enveloppe et la range dans `cause`. */
+const driverError = (err: AnyError): AnyError => (err.cause ? asError(err.cause) : err);
+
+/** Ligne refusée parce qu'elle existe déjà (index unique ou clé primaire). */
+export function isDuplicateKeyError(e: unknown): boolean {
+  const { code, errno } = driverError(asError(e));
+  return code === "ER_DUP_ENTRY" || errno === 1062 || /^SQLITE_CONSTRAINT_(UNIQUE|PRIMARYKEY)$/.test(String(code));
+}
+
+/** MariaDB recopie parfois la valeur refusée : seuls les noms de colonne et d'index restent. */
+const maskValues = (message: string) =>
+  message.replace(/entry '.*' for key/i, "entry '…' for key").replace(/value: '.*' for/i, "value: '…' for");
+
+/** Résumé pour le journal. Une erreur de base est réduite à son code et à sa cause. */
+export function errorSummary(e: unknown): string {
+  const err = asError(e);
+  if (!isDatabaseError(err)) return String(err.stack || err.message || e);
+  const cause = driverError(err);
+  const text = String(cause.sqlMessage ?? cause.message ?? "");
+  const detail = text.startsWith("Failed query") ? "" : maskValues(text);
+  return ["Erreur de base de données", cause.code ?? err.code, detail].filter(Boolean).join(" · ");
+}
+
+/** Message métier d'une erreur, ou le repli si elle vient de la base ou n'en porte pas. */
+export function messageForUser(e: unknown, fallback = GENERIC_ERROR_MESSAGE): string {
+  const err = asError(e);
+  return !isDatabaseError(err) && typeof err.message === "string" && err.message ? err.message : fallback;
+}
+
+/** Réponse HTTP d'une erreur que la route n'a pas traitée. */
+export function errorResponse(e: unknown): { status: number; message: string } {
+  const err = asError(e);
+  if (err.type === "entity.too.large") return { status: 413, message: "Fichier trop volumineux." };
+  if (err.type === "entity.parse.failed") return { status: 400, message: "Requête illisible." };
+  if (e instanceof URIError) return { status: 400, message: "Adresse invalide." };
+  if (isDatabaseError(err) && driverError(err).code === "ER_DATA_TOO_LONG") {
+    return { status: 400, message: "Un des textes saisis est trop long. Raccourcissez-le, puis réessayez." };
+  }
+  const declared = Number(err.status ?? err.statusCode);
+  const status = declared >= 400 && declared <= 599 ? declared : 500;
+  return { status, message: status >= 500 ? GENERIC_ERROR_MESSAGE : messageForUser(e) };
+}

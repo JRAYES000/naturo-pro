@@ -24,13 +24,13 @@ export function Loading({ variant = "inline", count = 3, label = "Chargement…"
   if (variant === "cards") {
     return (
       <div className={`grid sm:grid-cols-2 lg:grid-cols-3 gap-4 ${className}`} aria-busy="true" aria-label={label}>
-        {Array.from({ length: count }).map((_, i) => <Skeleton key={i} className="h-32 rounded-xl" />)}
+        {Array.from({ length: count }).map((_, i) => <Skeleton key={i} className="h-32 rounded-lg" />)}
       </div>
     );
   }
   return (
-    <div className={`flex items-center justify-center gap-2 py-10 text-muted-foreground ${className}`} aria-busy="true" aria-label={label}>
-      <Loader2 className="h-5 w-5 animate-spin" /> {label}
+    <div className={`flex items-center justify-center gap-2 py-10 text-muted-foreground ${className}`} role="status" aria-busy="true">
+      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> {label}
     </div>
   );
 }

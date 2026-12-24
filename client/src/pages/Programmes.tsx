@@ -575,7 +575,7 @@ function ProgramEditor({ initial, template, clients, onClose, registerRequestClo
           variant="outline"
           onClick={addSection}
           data-testid="button-add-section"
-          className="w-full rounded-lg border-dashed"
+          className="w-full border-dashed"
         >
           <Plus className="h-4 w-4 mr-1" /> Ajouter une section
         </Button>
@@ -591,14 +591,14 @@ function ProgramEditor({ initial, template, clients, onClose, registerRequestClo
             : dirty ? "Modifications non enregistrées · Ctrl+S pour enregistrer" : "Aucune modification"}
         </span>
         <div className="flex gap-2 ml-auto">
-          <Button type="button" variant="outline" onClick={requestClose} className="rounded-lg">
+          <Button type="button" variant="outline" onClick={requestClose}>
             Annuler
           </Button>
           <Button
             type="button"
             onClick={save}
             disabled={!canSave || saveMut.isPending}
-            className="rounded-lg font-bold"
+
             data-testid="button-save-programme"
           >
             {saveMut.isPending ? "Enregistrement…" : isNew ? "Créer le programme" : "Enregistrer"}
@@ -806,7 +806,7 @@ function ProgrammesPage() {
           actions={
             <Button
               onClick={() => setEditing("pick")}
-              className="rounded-lg font-bold"
+
               data-testid="button-new-programme"
             >
               <Plus className="h-4 w-4 mr-1" /> Nouveau programme
@@ -845,7 +845,7 @@ function ProgrammesPage() {
             action={
               <Button
                 onClick={() => setEditing("pick")}
-                className="rounded-lg font-bold"
+
                 data-testid="button-new-programme-empty"
               >
                 <Plus className="h-4 w-4 mr-1" /> Créer un programme
@@ -923,7 +923,7 @@ function ProgrammesPage() {
                 title="Aucun programme ne correspond"
                 description="Modifiez la recherche ou les filtres."
                 testid="empty-programmes-filtered"
-                action={<Button variant="outline" onClick={resetFilters} className="rounded-lg">Réinitialiser les filtres</Button>}
+                action={<Button variant="outline" onClick={resetFilters}>Réinitialiser les filtres</Button>}
               />
             ) : (
               <div className="space-y-3">
@@ -981,7 +981,7 @@ function ProgrammesPage() {
                               sendMut.mutate(prog);
                             }}
                             disabled={sendMut.isPending}
-                            className="rounded-lg gap-1"
+                            className="gap-1"
                             data-testid={`button-send-${prog.id}`}
                             title="Rendre visible dans l'espace de la cliente"
                           >
@@ -989,7 +989,7 @@ function ProgrammesPage() {
                             <span className="hidden sm:inline">Marquer envoyé</span>
                           </Button>
                         )}
-                        <Button variant="outline" size="sm" asChild className="rounded-lg">
+                        <Button variant="outline" size="sm" asChild>
                           <a
                             href={`/api/programmes/${prog.id}/pdf`}
                             target="_blank"
@@ -1005,7 +1005,7 @@ function ProgrammesPage() {
                           variant="outline"
                           size="sm"
                           onClick={() => downloadPdf(prog)}
-                          className="rounded-lg gap-1"
+                          className="gap-1"
                           data-testid={`button-pdf-${prog.id}`}
                           title="Télécharger le PDF"
                         >
@@ -1017,7 +1017,7 @@ function ProgrammesPage() {
                           size="sm"
                           onClick={() => dupMut.mutate(prog)}
                           disabled={dupMut.isPending}
-                          className="rounded-lg"
+
                           data-testid={`button-duplicate-${prog.id}`}
                           title="Dupliquer ce programme"
                           aria-label="Dupliquer ce programme"
@@ -1028,7 +1028,7 @@ function ProgrammesPage() {
                           variant="outline"
                           size="sm"
                           onClick={() => setEditing({ program: prog, template: null })}
-                          className="rounded-lg"
+
                           data-testid={`button-edit-${prog.id}`}
                           title="Modifier"
                           aria-label="Modifier"
@@ -1048,7 +1048,7 @@ function ProgrammesPage() {
                             }))) return;
                             deleteMut.mutate(prog.id);
                           }}
-                          className="rounded-lg text-destructive hover:text-destructive"
+                          className="text-destructive hover:text-destructive"
                           data-testid={`button-delete-${prog.id}`}
                           title="Supprimer"
                           aria-label="Supprimer"

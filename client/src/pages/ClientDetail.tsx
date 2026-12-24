@@ -146,15 +146,13 @@ function ClientSummaryCard({ client, cid, apptsCount, notesCount, lastApptAt, an
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <Link href="/app/agenda" data-testid="button-summary-new-appt">
-            <Button size="sm" className="rounded-lg font-bold" style={{ minHeight: 44 }}>
+          <Button asChild size="sm" style={{ minHeight: 44 }}><Link href="/app/agenda" data-testid="button-summary-new-appt">
               <CalendarPlus className="h-4 w-4 mr-1" /> Nouveau RDV
-            </Button>
-          </Link>
+            </Link></Button>
           <Button
             size="sm"
             variant="outline"
-            className="rounded-lg font-bold"
+
             style={{ minHeight: 44 }}
             data-testid="button-summary-new-note"
             title="Ouvre l'onglet Rendez-vous : chaque note de consultation est rattachée à un RDV"
@@ -389,17 +387,17 @@ export default function ClientDetail() {
           actions={
             <div className="flex flex-wrap items-center gap-2">
             {client.email && !(client as any).archivedAt && (
-              <Button variant="outline" size="sm" className="rounded-lg" onClick={() => portalMut.mutate()} disabled={portalMut.isPending}
+              <Button variant="outline" size="sm" onClick={() => portalMut.mutate()} disabled={portalMut.isPending}
                 title={(client as any).portalLastSeenAt ? `Dernière visite de son espace : ${new Date((client as any).portalLastSeenAt).toLocaleDateString("fr-FR")}` : "Envoie à la cliente un lien vers son espace personnel"}
                 data-testid="button-portal-invite">
                 <DoorOpen className="h-4 w-4 mr-1" /> Inviter dans son espace
               </Button>
             )}
-            <Button variant="outline" size="sm" className="rounded-lg" onClick={() => archiveMut.mutate(!(client as any).archivedAt)}
+            <Button variant="outline" size="sm" onClick={() => archiveMut.mutate(!(client as any).archivedAt)}
               disabled={archiveMut.isPending} data-testid="button-archive-client">
               {(client as any).archivedAt ? <><ArchiveRestore className="h-4 w-4 mr-1" /> Désarchiver</> : <><Archive className="h-4 w-4 mr-1" /> Archiver</>}
             </Button>
-            <Button variant="outline" size="sm" className="rounded-lg text-destructive border-destructive/30 hover:bg-destructive/10"
+            <Button variant="outline" size="sm" className="text-destructive border-destructive/30 hover:bg-destructive/10"
               onClick={async () => {
                 if (!(await confirm({ title: "Supprimer cette fiche client ?", description: "Notes, documents, anamnèses, programmes et forfaits de ce client seront définitivement supprimés. Ses rendez-vous passés sont conservés anonymisés dans l'agenda ; ses rendez-vous futurs sont annulés.", confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true }))) return;
                 delMut.mutate();
@@ -443,11 +441,9 @@ export default function ClientDetail() {
                 title="Aucun événement pour cette cliente"
                 description="Créez un rendez-vous pour commencer à suivre son parcours."
                 action={
-                  <Link href="/app/agenda">
-                    <Button size="sm" className="rounded-lg font-bold" data-testid="button-timeline-new-appt">
+                  <Button asChild size="sm" data-testid="button-timeline-new-appt"><Link href="/app/agenda">
                       <CalendarPlus className="h-4 w-4 mr-1" /> Nouveau RDV
-                    </Button>
-                  </Link>
+                    </Link></Button>
                 }
               />
             ) : (
@@ -661,7 +657,7 @@ export default function ClientDetail() {
                   source="fiche-client-sante"
                 />
               )}
-              <Button onClick={() => saveMut.mutate()} disabled={saveMut.isPending} className="rounded-lg font-bold" data-testid="button-save-client">
+              <Button onClick={() => saveMut.mutate()} disabled={saveMut.isPending} data-testid="button-save-client">
                 <Save className="h-4 w-4 mr-1" /> {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
               </Button>
             </div>
@@ -669,7 +665,7 @@ export default function ClientDetail() {
             <div className="card-naturo mt-4">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="font-bold text-heading">Discussions avec l'assistant</h2>
-                <Button size="sm" onClick={() => askMut.mutate()} disabled={askMut.isPending} className="rounded-lg" data-testid="button-ask-assistant">
+                <Button size="sm" onClick={() => askMut.mutate()} disabled={askMut.isPending} data-testid="button-ask-assistant">
                   <Sparkles className="h-4 w-4 mr-1" /> Demander à l'assistant
                 </Button>
               </div>
@@ -693,7 +689,7 @@ export default function ClientDetail() {
           <TabsContent value="history">
             {fullAccess && (
               <div className="flex justify-end mb-3">
-                <Button variant="outline" size="sm" className="rounded-md font-bold" onClick={() => setImporting(true)} data-testid="button-import-notes">
+                <Button variant="outline" size="sm" onClick={() => setImporting(true)} data-testid="button-import-notes">
                   <Sparkles className="h-4 w-4 mr-1" /> Importer d'anciennes notes
                 </Button>
               </div>
@@ -751,11 +747,9 @@ export default function ClientDetail() {
                 title="Aucune anamnèse pour ce client"
                 description="Envoyez un questionnaire depuis le module Anamnèses en l'associant à cette fiche."
                 action={
-                  <Link href="/app/anamnese">
-                    <Button size="sm" className="rounded-lg font-bold" data-testid="button-go-anamnese">
+                  <Button asChild size="sm" data-testid="button-go-anamnese"><Link href="/app/anamnese">
                       <ClipboardList className="h-4 w-4 mr-1" /> Ouvrir les anamnèses
-                    </Button>
-                  </Link>
+                    </Link></Button>
                 }
               />
             ) : (
@@ -794,11 +788,9 @@ export default function ClientDetail() {
                 title="Aucun programme pour ce client"
                 description="Créez un programme d'hygiène de vie depuis le module Programmes, ou générez-en un depuis une anamnèse reçue."
                 action={
-                  <Link href="/app/programmes">
-                    <Button size="sm" className="rounded-lg font-bold" data-testid="button-go-programmes">
+                  <Button asChild size="sm" data-testid="button-go-programmes"><Link href="/app/programmes">
                       <FileText className="h-4 w-4 mr-1" /> Ouvrir les programmes
-                    </Button>
-                  </Link>
+                    </Link></Button>
                 }
               />
             ) : (
@@ -828,11 +820,9 @@ export default function ClientDetail() {
                 title="Aucun forfait pour ce client"
                 description="Créez un carnet de séances prépayées depuis le module Forfaits."
                 action={
-                  <Link href="/app/forfaits">
-                    <Button size="sm" className="rounded-lg font-bold" data-testid="button-go-forfaits">
+                  <Button asChild size="sm" data-testid="button-go-forfaits"><Link href="/app/forfaits">
                       Ouvrir les forfaits
-                    </Button>
-                  </Link>
+                    </Link></Button>
                 }
               />
             ) : (
@@ -891,7 +881,7 @@ export default function ClientDetail() {
                     variant="outline"
                     onClick={() => { uploadKindRef.current = "formulaire_externe"; fileInputRef.current?.click(); }}
                     disabled={uploading}
-                    className="rounded-lg font-bold"
+
                     title="Rattacher un questionnaire rempli ailleurs (PDF, export Google Forms…)"
                     data-testid="button-upload-external-form"
                   >
@@ -901,7 +891,7 @@ export default function ClientDetail() {
                     type="button"
                     onClick={() => { uploadKindRef.current = null; fileInputRef.current?.click(); }}
                     disabled={uploading}
-                    className="rounded-lg font-bold"
+
                     data-testid="button-upload-document"
                   >
                     <Upload className="h-4 w-4 mr-2" />
@@ -953,7 +943,7 @@ export default function ClientDetail() {
                     <Button
                       variant="outline"
                       size="icon"
-                      className="h-10 w-10 rounded-md text-destructive border-destructive/30 hover:bg-destructive/10"
+                      className="h-10 w-10 text-destructive border-destructive/30 hover:bg-destructive/10"
                       onClick={async () => {
                         if (!(await confirm({ title: "Supprimer ce document ?", description: `Le fichier « ${doc.filename} » sera supprimé définitivement.`, confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true }))) return;
                         delDocMut.mutate(doc.id);

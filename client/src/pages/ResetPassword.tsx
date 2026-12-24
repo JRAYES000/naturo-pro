@@ -95,7 +95,7 @@ export default function ResetPassword() {
                 <Button
                   type="submit"
                   disabled={loading}
-                  className="w-full rounded-lg py-6 font-bold"
+                  size="lg" className="w-full"
                   data-testid="button-submit-reset"
                 >
                   {loading ? "Mise à jour…" : "Réinitialiser le mot de passe"}

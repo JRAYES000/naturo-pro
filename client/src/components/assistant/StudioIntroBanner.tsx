@@ -39,7 +39,7 @@ export function StudioIntroBanner() {
           </p>
           <Button
             size="sm"
-            className="rounded-lg font-bold mt-3"
+            className="mt-3"
             disabled={seenMut.isPending}
             onClick={() => { setDismissed(true); seenMut.mutate(); }}
             data-testid="button-studio-intro-dismiss"

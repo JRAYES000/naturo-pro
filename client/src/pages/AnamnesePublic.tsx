@@ -270,7 +270,7 @@ export default function AnamnesePublicPage() {
           <Button
             type="submit"
             disabled={submitMut.isPending}
-            className="w-full rounded-lg py-5 font-bold text-base"
+            size="lg" className="w-full"
             style={{ background: "#186749" }}
             data-testid="button-submit-anamnese"
           >

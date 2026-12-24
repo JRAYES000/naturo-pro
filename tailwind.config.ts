@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import plugin from "tailwindcss/plugin";
 
 export default {
   darkMode: ["class"],
@@ -86,6 +87,11 @@ export default {
           offline: "rgb(156 163 175)",
         },
       },
+      /* Nunito n'est servie qu'en 400, 600, 700 et 800 : sans ce réglage, `font-medium` (500)
+         s'affiche en 400 et ne se distingue plus du texte courant. */
+      fontWeight: {
+        medium: "600",
+      },
       fontFamily: {
         sans: ["Nunito", "ui-sans-serif", "system-ui", "sans-serif"],
         serif: ["var(--font-serif)"],
@@ -100,12 +106,22 @@ export default {
           from: { height: "var(--radix-accordion-content-height)" },
           to: { height: "0" },
         },
+        "caret-blink": {
+          "0%, 70%, 100%": { opacity: "1" },
+          "20%, 50%": { opacity: "0" },
+        },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
+        "caret-blink": "caret-blink 1.25s ease-out infinite",
       },
     },
   },
-  plugins: [require("tailwindcss-animate"), require("@tailwindcss/typography")],
+  plugins: [
+    require("tailwindcss-animate"),
+    require("@tailwindcss/typography"),
+    // `tactile:` — téléphone ou écran tactile, où une cible fait 44 px au moins (PRODUCT.md).
+    plugin(({ addVariant }) => addVariant("tactile", "@media (max-width: 767px), (pointer: coarse)")),
+  ],
 } satisfies Config;

@@ -185,7 +185,7 @@ function ManageSlotPicker({
           size="sm"
           onClick={() => { setWeekOffset(w => w - 1); setSelectedDay(null); }}
           disabled={weekOffset === 0}
-          className="rounded-lg"
+
         >
           <ChevronLeft className="h-4 w-4" />
         </Button>
@@ -198,7 +198,7 @@ function ManageSlotPicker({
           variant="outline"
           size="sm"
           onClick={() => { setWeekOffset(w => w + 1); setSelectedDay(null); }}
-          className="rounded-lg"
+
         >
           <ChevronRight className="h-4 w-4" />
         </Button>
@@ -373,7 +373,7 @@ export default function BookingManage() {
   if (isError || (!isLoading && !data)) {
     return (
       <div className="min-h-screen leaf-bg bg-background flex items-center justify-center p-4">
-        <Card className="card-naturo max-w-md w-full">
+        <Card className="max-w-md w-full">
           <CardContent className="pt-8 pb-8 flex flex-col items-center gap-4 text-center">
             <div className="w-14 h-14 rounded-full bg-destructive/10 flex items-center justify-center">
               <XCircle className="h-7 w-7 text-destructive" />
@@ -399,7 +399,7 @@ export default function BookingManage() {
   if (step === "done_cancel" || (isCancelled && step === "main" && !canCancel && !canReschedule)) {
     return (
       <div className="min-h-screen leaf-bg bg-background flex items-center justify-center p-4" style={brandThemeVars(appt?.primaryColor, appt?.accentColor)}>
-        <Card className="card-naturo max-w-md w-full">
+        <Card className="max-w-md w-full">
           <CardContent className="pt-8 pb-8 flex flex-col items-center gap-4 text-center">
             <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center">
               <CheckCircle2 className="h-7 w-7 text-primary" />
@@ -420,7 +420,7 @@ export default function BookingManage() {
             {appt.practitionerSlug && (
               <Button
                 variant="outline"
-                className="rounded-lg py-6 font-bold mt-2"
+                size="lg" className="mt-2"
                 onClick={() => navigate(`/p/${appt.practitionerSlug}`)}
               >
                 <ArrowLeft className="h-4 w-4 mr-2" />
@@ -437,7 +437,7 @@ export default function BookingManage() {
   if (step === "done_reschedule" && newToken) {
     return (
       <div className="min-h-screen leaf-bg bg-background flex items-center justify-center p-4" style={brandThemeVars(appt?.primaryColor, appt?.accentColor)}>
-        <Card className="card-naturo max-w-md w-full">
+        <Card className="max-w-md w-full">
           <CardContent className="pt-8 pb-8 flex flex-col items-center gap-4 text-center">
             <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center">
               <CheckCircle2 className="h-7 w-7 text-primary" />
@@ -453,7 +453,7 @@ export default function BookingManage() {
             </p>
             <div className="flex flex-col gap-2 w-full mt-2">
               <Button
-                className="rounded-lg py-6 font-bold bg-primary hover:bg-primary/90 text-primary-foreground"
+                size="lg" className="bg-primary hover:bg-primary/90 text-primary-foreground"
                 onClick={() => navigate(`/manage/${newToken}`)}
               >
                 Gérer le nouveau RDV
@@ -461,7 +461,7 @@ export default function BookingManage() {
               {appt.practitionerSlug && (
                 <Button
                   variant="outline"
-                  className="rounded-lg py-6 font-bold"
+                  size="lg"
                   onClick={() => navigate(`/p/${appt.practitionerSlug}`)}
                 >
                   Retour à la page du cabinet
@@ -484,7 +484,7 @@ export default function BookingManage() {
               variant="ghost"
               size="sm"
               onClick={() => { setStep("main"); setSelectedSlotMs(null); setShowRescheduleConfirm(false); }}
-              className="rounded-lg"
+
             >
               <ArrowLeft className="h-4 w-4 mr-1" />
               Retour
@@ -495,7 +495,7 @@ export default function BookingManage() {
 
         <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6">
           {/* Current appointment recap */}
-          <Card className="card-naturo">
+          <Card>
             <CardContent className="pt-4 pb-4">
               <p className="text-xs text-muted-foreground mb-1">RDV actuel</p>
               <p className="font-medium text-foreground">
@@ -548,7 +548,7 @@ export default function BookingManage() {
               <Button
                 variant="outline"
                 onClick={() => setShowRescheduleConfirm(false)}
-                className="rounded-lg py-6 font-bold"
+                size="lg"
               >
                 Changer de créneau
               </Button>
@@ -556,7 +556,7 @@ export default function BookingManage() {
                 data-testid="button-confirm-reschedule"
                 onClick={() => selectedSlotMs && rescheduleMutation.mutate(selectedSlotMs)}
                 disabled={rescheduleMutation.isPending}
-                className="rounded-lg py-6 font-bold bg-primary hover:bg-primary/90 text-primary-foreground"
+                size="lg" className="bg-primary hover:bg-primary/90 text-primary-foreground"
               >
                 {rescheduleMutation.isPending ? (
                   <Loader2 className="h-4 w-4 animate-spin mr-2" />
@@ -581,7 +581,7 @@ export default function BookingManage() {
               variant="ghost"
               size="sm"
               onClick={() => navigate(`/p/${appt.practitionerSlug}`)}
-              className="rounded-lg text-muted-foreground"
+              className="text-muted-foreground"
             >
               <ArrowLeft className="h-4 w-4 mr-1" />
               Retour
@@ -600,7 +600,7 @@ export default function BookingManage() {
         </div>
 
         {/* RDV summary card */}
-        <Card className="card-naturo">
+        <Card>
           <CardHeader className="pb-3">
             <CardTitle className="text-lg font-bold text-foreground flex items-center gap-2">
               {appt.categoryName || "Rendez-vous"}
@@ -649,7 +649,7 @@ export default function BookingManage() {
               <Button
                 data-testid="button-reschedule-rdv"
                 variant="outline"
-                className="flex-1 rounded-lg py-6 font-bold border-primary text-primary hover:bg-primary hover:text-primary-foreground"
+                size="lg" className="flex-1 border-primary text-primary hover:bg-primary hover:text-primary-foreground"
                 onClick={() => setStep("reschedule")}
               >
                 <Clock className="h-4 w-4 mr-2" />
@@ -660,7 +660,7 @@ export default function BookingManage() {
               <Button
                 data-testid="button-cancel-rdv"
                 variant="outline"
-                className="flex-1 rounded-lg py-6 font-bold border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground"
+                size="lg" className="flex-1 border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground"
                 onClick={() => setShowCancelDialog(true)}
               >
                 <XCircle className="h-4 w-4 mr-2" />
@@ -704,7 +704,7 @@ export default function BookingManage() {
             <Button
               variant="outline"
               onClick={() => setShowCancelDialog(false)}
-              className="rounded-lg py-6 font-bold"
+              size="lg"
             >
               Conserver le RDV
             </Button>
@@ -713,7 +713,7 @@ export default function BookingManage() {
               variant="destructive"
               onClick={() => cancelMutation.mutate()}
               disabled={cancelMutation.isPending}
-              className="rounded-lg py-6 font-bold"
+              size="lg"
             >
               {cancelMutation.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-2" />

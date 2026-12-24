@@ -34,6 +34,10 @@ test("PAID_PATH_RE — les 6 routes du critère de l'action 6 sont payantes, le 
     "/api/clients/7/documents", "/api/notes/9", "/api/documents/4/download",
     "/api/solutions", "/api/content/generate",
   ]) assert.equal(PAID_PATH_RE.test(p), true, `payant attendu : ${p}`);
+  // Express ignore la casse et la barre finale : une variante d'écriture ne contourne pas le verrou.
+  for (const p of ["/API/Invoices", "/api/invoices/", "/api/Clients/7/Notes", "/api/clients/7/notes/", "/api/STATS/overview"]) {
+    assert.equal(PAID_PATH_RE.test(p), true, `payant attendu : ${p}`);
+  }
   // Socle gratuit (décision 5) — jamais bloqué par le motif.
   for (const p of [
     "/api/clients", "/api/clients/7", "/api/appointments", "/api/appointments/5",

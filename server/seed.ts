@@ -26,7 +26,9 @@ export async function seedIfEmpty() {
     primaryColor: "#186749",
     accentColor: "#17EC9B",
     createdAt: now,
-  });
+    // Compte de démonstration déjà en service : pas de configuration guidée à la connexion.
+    onboardingCompletedAt: now,
+  } as any);
 
   // Categories
   const cat1 = await storage.createCategory({

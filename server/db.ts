@@ -28,6 +28,7 @@ const require = createRequire(import.meta.url || __filename);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let _db: any;
+let close: () => Promise<void>;
 
 if (DB_DRIVER === "mysql") {
   // ── MySQL (production on Hostinger) ──────────────────────────────────────────
@@ -51,6 +52,7 @@ if (DB_DRIVER === "mysql") {
 
   // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
   _db = drizzle(pool, { schema, mode: "default" });
+  close = () => pool.end();
   console.log("[db] MySQL driver active — connecting to", process.env.DB_HOST ?? "localhost");
 } else {
   // ── SQLite (preview / development on pplx.app) ────────────────────────────
@@ -62,8 +64,12 @@ if (DB_DRIVER === "mysql") {
   const sqlite = new BetterSqlite3("data.db");
   sqlite.pragma("journal_mode = WAL");
   _db = drizzle(sqlite, { schema });
+  close = async () => { sqlite.close(); };
   console.log("[db] SQLite driver active — using data.db");
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment
 export const db: any = _db;
+
+/** Ferme les connexions à la base, à l'arrêt du serveur. */
+export const closeDb = () => close();

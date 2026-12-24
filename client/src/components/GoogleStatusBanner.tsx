@@ -44,7 +44,7 @@ export function GoogleStatusBanner({ visioContext = false }: { visioContext?: bo
         <Button
           size="sm"
           variant="outline"
-          className="rounded-lg font-bold shrink-0 border-amber-300 bg-white hover:bg-amber-100"
+          className="shrink-0 border-amber-300 bg-white hover:bg-amber-100"
           onClick={() => { window.location.href = "/api/auth/google"; }}
           data-testid="button-google-reconnect"
         >

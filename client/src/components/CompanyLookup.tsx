@@ -63,7 +63,7 @@ export function CompanyLookup({
         type="button"
         variant="outline"
         size="sm"
-        className="rounded-md shrink-0"
+        className="shrink-0"
         onClick={() => {
           setQ(initialQuery);
           setResults(null);
@@ -97,7 +97,7 @@ export function CompanyLookup({
               autoFocus
               data-testid="input-company-lookup"
             />
-            <Button type="submit" disabled={pending} className="rounded-md" data-testid="button-company-lookup-search">
+            <Button type="submit" disabled={pending} data-testid="button-company-lookup-search">
               {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
             </Button>
           </form>

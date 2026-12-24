@@ -2,6 +2,10 @@
 /**
  * script/migrate-sqlite-to-mysql.ts
  *
+ * DANGER : vide les tables MySQL avant d'y recopier la base locale. La base de production est
+ * MySQL depuis longtemps ; le script ne sert plus qu'à remplir une base neuve, et refuse de
+ * partir sans CONFIRM_ERASE_MYSQL=<nom de la base>.
+ *
  * Migrates all data from the local SQLite database (data.db) to the MySQL
  * database configured via environment variables.
  *
@@ -39,6 +43,14 @@ const mysqlConfig = {
   database: process.env.DB_NAME!,
   multipleStatements: true,
 };
+
+if (!process.env.DB_NAME || process.env.CONFIRM_ERASE_MYSQL !== process.env.DB_NAME) {
+  console.error(
+    `Arrêt : ce script efface les données de la base « ${process.env.DB_NAME ?? "?"} » (${mysqlConfig.host}) avant la copie.\n` +
+    "Pour une base neuve seulement, relancez avec CONFIRM_ERASE_MYSQL=<nom de la base>.",
+  );
+  process.exit(1);
+}
 
 // Migration order respects FK dependencies (parents first)
 const TABLES: string[] = [

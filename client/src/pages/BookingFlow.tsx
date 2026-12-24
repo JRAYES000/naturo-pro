@@ -264,7 +264,7 @@ export default function BookingFlow() {
             </p>
             <Button
               onClick={() => refetchNaturo()}
-              className="w-full rounded-lg py-6 font-bold min-h-[44px] active:motion-safe:scale-[0.98]"
+              size="lg" className="w-full min-h-[44px] active:motion-safe:scale-[0.98]"
               data-testid="button-retry-load"
             >
               Réessayer
@@ -289,11 +289,9 @@ export default function BookingFlow() {
               incorrect, ou la praticienne a désactivé sa prise de rendez-vous en ligne.
             </p>
             <div className="flex flex-col gap-3">
-              <Link href="/">
-                <Button variant="outline" className="w-full rounded-lg py-6 font-bold min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-error">
+              <Button asChild variant="outline" size="lg" className="w-full min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-error"><Link href="/">
                   <ArrowLeft className="h-4 w-4 mr-1" /> Retour à l'accueil
-                </Button>
-              </Link>
+                </Link></Button>
             </div>
           </div>
         </div>
@@ -314,16 +312,14 @@ export default function BookingFlow() {
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Button
               onClick={() => refetchNaturo()}
-              className="w-full sm:w-auto rounded-lg py-6 font-bold min-h-[44px] active:motion-safe:scale-[0.98]"
+              size="lg" className="w-full sm:w-auto min-h-[44px] active:motion-safe:scale-[0.98]"
               data-testid="button-retry-load"
             >
               Réessayer
             </Button>
-            <Link href={onSub ? "/" : `/p/${slug}`}>
-              <Button variant="outline" className="w-full rounded-lg py-6 font-bold min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-error">
+            <Button asChild variant="outline" size="lg" className="w-full min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-error"><Link href={onSub ? "/" : `/p/${slug}`}>
                 <ArrowLeft className="h-4 w-4 mr-1" /> Retour
-              </Button>
-            </Link>
+              </Link></Button>
           </div>
         </div>
       </div>
@@ -376,11 +372,9 @@ export default function BookingFlow() {
                 <p className="text-sm text-muted-foreground mb-4">
                   {data.naturo.name} n'a pas encore configuré ses prestations.
                 </p>
-                <Link href={backHref}>
-                  <Button variant="outline" className="rounded-lg font-bold min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-no-services">
+                <Button asChild variant="outline" className="min-h-[44px] active:motion-safe:scale-[0.98]" data-testid="button-back-no-services"><Link href={backHref}>
                     <ArrowLeft className="h-4 w-4 mr-1" /> Retour à la page
-                  </Button>
-                </Link>
+                  </Link></Button>
               </div>
             ) : (
               <div className="grid sm:grid-cols-2 gap-4">
@@ -445,7 +439,7 @@ export default function BookingFlow() {
                 <Button
                   onClick={() => refetchAvail()}
                   variant="outline"
-                  className="rounded-lg font-bold min-h-[44px] active:motion-safe:scale-[0.98]"
+                  className="min-h-[44px] active:motion-safe:scale-[0.98]"
                   data-testid="button-retry-avail"
                 >
                   Réessayer
@@ -464,7 +458,7 @@ export default function BookingFlow() {
                 <Button
                   onClick={() => setStep(1)}
                   variant="outline"
-                  className="rounded-lg font-bold min-h-[44px] active:motion-safe:scale-[0.98]"
+                  className="min-h-[44px] active:motion-safe:scale-[0.98]"
                   data-testid="button-back-no-slots"
                 >
                   <ArrowLeft className="h-4 w-4 mr-1" /> Changer de prestation
@@ -549,7 +543,7 @@ export default function BookingFlow() {
                 <Button
                   onClick={() => refetchAvail()}
                   variant="outline"
-                  className="rounded-lg font-bold min-h-[44px] active:motion-safe:scale-[0.98]"
+                  className="min-h-[44px] active:motion-safe:scale-[0.98]"
                   data-testid="button-retry-avail-step3"
                 >
                   Réessayer
@@ -563,7 +557,7 @@ export default function BookingFlow() {
                 <Button
                   onClick={() => setStep(2)}
                   variant="outline"
-                  className="rounded-lg font-bold min-h-[44px] active:motion-safe:scale-[0.98]"
+                  className="min-h-[44px] active:motion-safe:scale-[0.98]"
                   data-testid="button-back-no-time-slots"
                 >
                   <ArrowLeft className="h-4 w-4 mr-1" /> Choisir une autre date
@@ -709,7 +703,7 @@ export default function BookingFlow() {
               <Button
                 onClick={() => bookMut.mutate()}
                 disabled={bookMut.isPending || !form.firstName || !form.lastName || !form.email || !form.phone}
-                className="w-full rounded-lg py-6 font-bold min-h-[52px] active:motion-safe:scale-[0.98]"
+                size="lg" className="w-full min-h-[52px] active:motion-safe:scale-[0.98]"
                 data-testid="button-confirm-booking"
               >
                 {bookMut.isPending ? (

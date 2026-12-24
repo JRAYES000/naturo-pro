@@ -66,7 +66,7 @@ export default function CategoriesPage() {
           icon={Tag}
           subtitle="Les types de séances que vous proposez."
           actions={
-            <Button onClick={() => setEditing("new")} className="rounded-lg font-bold" data-testid="button-new-category">
+            <Button onClick={() => setEditing("new")} data-testid="button-new-category">
               <Plus className="h-4 w-4 mr-1" /> Nouvelle
             </Button>
           }
@@ -221,7 +221,7 @@ function CategoryDialog({ open, editing, onClose }: any) {
               </div>
               <Switch checked={!!data.isActive} onCheckedChange={v => setData({ ...data, isActive: v })} data-testid="switch-active" />
             </div>
-            <Button onClick={() => mut.mutate()} disabled={mut.isPending || !data.name} className="w-full rounded-lg py-5 font-bold" data-testid="button-save-category">
+            <Button onClick={() => mut.mutate()} disabled={mut.isPending || !data.name} size="lg" className="w-full" data-testid="button-save-category">
               {mut.isPending ? "Enregistrement…" : "Enregistrer"}
             </Button>
           </div>

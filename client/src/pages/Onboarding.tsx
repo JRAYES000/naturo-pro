@@ -256,7 +256,7 @@ export default function Onboarding() {
                   type="button"
                   variant="outline"
                   onClick={addCustomSpecialty}
-                  className="rounded-lg font-bold"
+
                   data-testid="button-add-specialty"
                 >
                   Ajouter
@@ -333,7 +333,7 @@ export default function Onboarding() {
               variant="outline"
               onClick={() => setStep((s) => Math.max(1, s - 1))}
               disabled={step === 1 || submitting}
-              className="rounded-lg py-6 font-bold"
+              size="lg"
               data-testid="button-prev"
             >
               <ChevronLeft className="h-4 w-4 mr-1" />
@@ -344,7 +344,7 @@ export default function Onboarding() {
                 type="button"
                 onClick={() => setStep((s) => Math.min(totalSteps, s + 1))}
                 disabled={submitting}
-                className="rounded-lg py-6 font-bold"
+                size="lg"
                 data-testid="button-next"
               >
                 Suivant
@@ -355,7 +355,7 @@ export default function Onboarding() {
                 type="button"
                 onClick={() => finish(false)}
                 disabled={submitting}
-                className="rounded-lg py-6 font-bold"
+                size="lg"
                 data-testid="button-finish"
               >
                 {submitting ? "Enregistrement…" : "Terminer"}

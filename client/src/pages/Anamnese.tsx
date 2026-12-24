@@ -280,7 +280,7 @@ function ScoringEditor({ scoring, onChange }: { scoring: Scoring | null; onChang
               </div>
             ))}
             {scoring.bands.length < 6 && (
-              <Button type="button" size="sm" variant="outline" className="rounded-md" onClick={() => onChange({ ...scoring, bands: [...scoring.bands, { upTo: 100, label: "" }] })}>
+              <Button type="button" size="sm" variant="outline" onClick={() => onChange({ ...scoring, bands: [...scoring.bands, { upTo: 100, label: "" }] })}>
                 <Plus className="h-4 w-4 mr-1" /> Ajouter un palier
               </Button>
             )}
@@ -401,7 +401,7 @@ function AnamnesePage() {
           actions={
             <Button
               onClick={() => setEditingTpl("new")}
-              className="rounded-lg font-bold"
+
               data-testid="button-new-template"
             >
               <Plus className="h-4 w-4 mr-1" /> Nouveau modèle
@@ -775,7 +775,7 @@ function TemplateDialog({ open, editing, onClose }: {
                 size="sm"
                 variant="outline"
                 onClick={addQuestion}
-                className="rounded-lg font-semibold"
+
                 data-testid="button-add-question"
               >
                 <Plus className="h-4 w-4 mr-1" /> Ajouter une question
@@ -807,7 +807,7 @@ function TemplateDialog({ open, editing, onClose }: {
           <Button
             onClick={() => mut.mutate()}
             disabled={mut.isPending || !name.trim()}
-            className="w-full rounded-lg py-5 font-bold"
+            size="lg" className="w-full"
             data-testid="button-save-template"
           >
             {mut.isPending ? "Enregistrement…" : "Enregistrer le modèle"}
@@ -1043,7 +1043,7 @@ function ShareDialog({ open, templateId, clients, onClose }: {
               <Button
                 onClick={() => genMut.mutate()}
                 disabled={genMut.isPending}
-                className="w-full rounded-lg py-5 font-bold"
+                size="lg" className="w-full"
                 data-testid="button-generate-link"
               >
                 {genMut.isPending ? "Génération…" : "Générer le lien"}
@@ -1071,7 +1071,7 @@ function ShareDialog({ open, templateId, clients, onClose }: {
                 <Button
                   onClick={() => sendMut.mutate()}
                   disabled={sendMut.isPending}
-                  className="w-full rounded-lg py-5 font-bold"
+                  size="lg" className="w-full"
                   data-testid="button-send-anamnese-email"
                 >
                   <Send className="h-4 w-4 mr-2" />
@@ -1086,7 +1086,7 @@ function ShareDialog({ open, templateId, clients, onClose }: {
               <Button
                 variant="outline"
                 onClick={() => { setLink(null); setGenerated(false); }}
-                className="w-full rounded-lg font-semibold"
+                className="w-full"
               >
                 Générer un autre lien
               </Button>

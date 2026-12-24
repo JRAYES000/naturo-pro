@@ -62,7 +62,7 @@
 /* LIGHT MODE — Naturo Pro green palette */
 :root {
   color-scheme: light;
-  --button-outline: rgba(0, 0, 0, 0.08);
+  --button-outline: rgba(27, 67, 50, 0.24);
   --badge-outline: rgba(0, 0, 0, 0.05);
   --opaque-button-border-intensity: -8;
   --elevate-1: rgba(24, 103, 73, 0.04);
@@ -91,12 +91,13 @@
   --secondary: 138 56% 90%;          /* #d8f3dc */
   --secondary-foreground: 152 62% 25%;
   --muted: 36 38% 95%;
-  --muted-foreground: 142 15% 42%;   /* #5a7a6a */
+  --muted-foreground: 142 15% 38%;   /* #526f5d — 4,5:1 au moins, carte verte comprise */
   --accent: 152 84% 51%;             /* #17EC9B */
   --accent-foreground: 152 95% 13%;
-  --destructive: 0 70% 50%;
+  --destructive: 0 70% 45%;
   --destructive-foreground: 0 0% 100%;
-  --input: 138 56% 85%;
+  --input: 146 16% 53%;              /* contour des champs : 3:1 sur la carte */
+  --scrim: 154 43% 8%;               /* voile derrière les fenêtres */
   --ring: 152 62% 25%;
   --chart-1: 152 62% 25%;
   --chart-2: 152 84% 51%;
@@ -108,8 +109,9 @@
   --font-mono: ui-monospace, Menlo, monospace;
   --radius: 0.75rem;
   /* Élévation : un seul niveau, réservé aux surfaces qui flottent réellement
-     (menus, dialogues, popovers). Les cartes se posent au filet, pas à l'ombre. */
-  --shadow-overlay: 0 12px 28px -8px rgba(27, 67, 50, 0.18);
+     (menus, dialogues, popovers, notifications), via `.surface-overlay`.
+     Les cartes se posent au filet, pas à l'ombre. */
+  --shadow-overlay: 0 2px 6px rgba(27, 67, 50, 0.1), 0 16px 32px -8px rgba(27, 67, 50, 0.22);
   --tracking-normal: 0em;
   --spacing: 0.25rem;
 
@@ -131,7 +133,7 @@
 
 .dark {
   color-scheme: dark; /* scrollbars et inputs natifs sombres */
-  --button-outline: rgba(255, 255, 255, 0.1);
+  --button-outline: rgba(255, 255, 255, 0.24);
   --badge-outline: rgba(255, 255, 255, 0.05);
   --opaque-button-border-intensity: 9;
   --elevate-1: rgba(255, 255, 255, 0.04);
@@ -162,16 +164,18 @@
   --muted-foreground: 138 25% 70%;
   --accent: 152 84% 51%;
   --accent-foreground: 152 95% 13%;
-  --destructive: 0 70% 50%;
-  --destructive-foreground: 0 0% 100%;
-  --input: 152 30% 22%;
+  --destructive: 0 80% 68%;
+  --destructive-foreground: 0 60% 10%;
+  --input: 152 16% 40%;
+  --scrim: 154 43% 3%;
   --ring: 152 84% 51%;
   --chart-1: 152 84% 51%;
   --chart-2: 138 56% 70%;
   --chart-3: 47 95% 76%;
   --chart-4: 152 62% 35%;
   --chart-5: 36 38% 95%;
-  --shadow-overlay: 0 12px 28px -8px rgba(0, 0, 0, 0.5);
+  /* Une ombre ne se voit pas sur fond sombre : le contour prend le relais. */
+  --shadow-overlay: 0 0 0 1px hsl(var(--popover-border));
 
   --sidebar-primary-border: hsl(var(--sidebar-primary));
   --sidebar-primary-border: hsl(from hsl(var(--sidebar-primary)) h s calc(l + var(--opaque-button-border-intensity)) / alpha);
@@ -196,7 +200,10 @@
   html, body {
     @apply font-sans antialiased bg-background text-foreground;
     font-feature-settings: "ss01", "cv11";
+    accent-color: hsl(var(--primary));
+    caret-color: hsl(var(--primary));
   }
+  ::selection { background-color: hsl(var(--primary) / 0.2); }
   /* La hiérarchie se lit à la taille et à l'espace ; le poids ne fait que l'accompagner.
      Un 800 uniforme sur h1..h4 aplatit les quatre niveaux en un seul. */
   h1, h2, h3, h4 { color: hsl(var(--heading)); text-wrap: balance; }
@@ -208,18 +215,34 @@
 
   /* Plus d'air au-dessus d'un titre qu'en dessous : le titre appartient à ce qui suit. */
   h2 + p, h3 + p, h4 + p { margin-top: 0.35rem; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }
 
 @layer components {
   .btn-primary-naturo {
     @apply inline-flex items-center justify-center gap-2 rounded-md bg-primary text-primary-foreground font-semibold px-6 py-3 transition-colors;
   }
-  .btn-primary-naturo:hover { background-color: hsl(152 62% 20%); }
+  .btn-primary-naturo:hover { background-color: hsl(var(--primary) / 0.9); }
+  .btn-primary-naturo:focus-visible { @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background; }
 
   /* Ghost card corrigée : le filet OU l'ombre porte l'élévation, jamais les deux.
      Une carte se pose sur la page, elle ne lévite pas au-dessus. */
   .card-naturo {
     @apply bg-card text-card-foreground rounded-lg border border-card-border p-6;
+  }
+
+  /* Surface qui flotte : menu, fenêtre, notification. L'ombre porte seule l'élévation. */
+  .surface-overlay {
+    @apply bg-popover text-popover-foreground;
+    box-shadow: var(--shadow-overlay);
   }
 
   /* Surface alternée du DESIGN.md (crème plus sombre), pas un halo radial vert. */
@@ -235,7 +258,7 @@
   }
 
   /* Tableau de données unifié (factures, admin…) */
-  .table-naturo { @apply w-full text-sm; }
+  .table-naturo { @apply w-full text-sm tabular-nums; }
   .table-naturo thead th { @apply px-4 py-3 text-left font-bold text-xs uppercase tracking-wide text-muted-foreground bg-secondary/40 border-b border-border; }
   .table-naturo tbody td { @apply px-4 py-3 border-b border-border; }
   .table-naturo tbody tr { @apply transition-colors hover:bg-secondary/20; }

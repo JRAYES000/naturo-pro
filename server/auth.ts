@@ -96,6 +96,9 @@ function adminEmailsList(): string[] {
   return raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 }
 
+/** Comptes que l'application ne supprime jamais : démonstration et administration. */
+export const isProtectedEmail = (email?: string | null): boolean => email === "marie@demo.fr" || isAdminEmail(email);
+
 export function isAdminEmail(email?: string | null): boolean {
   if (!email) return false;
   return adminEmailsList().includes(email.toLowerCase());

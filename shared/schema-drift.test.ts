@@ -1,8 +1,8 @@
 /**
  * shared/schema-drift.test.ts — Test de non-divergence des schémas Drizzle
  *
- * Vérifie que schema.ts (SQLite) et schema-mysql.ts (MySQL) restent en sync
- * sur les noms de colonnes et l'ensemble des tables exportées.
+ * Vérifie que schema.ts (SQLite) et schema-mysql.ts (MySQL) exportent les mêmes
+ * tables, avec les mêmes colonnes, obligatoires aux mêmes endroits.
  *
  * Runner : node:test (intégré Node 24), lancé via `npm run test` (tsx --test).
  * Aucune connexion DB — uniquement les définitions Drizzle statiques.
@@ -14,92 +14,43 @@ import { getTableColumns } from "drizzle-orm";
 import * as sqlite from "./schema";
 import * as mysql from "./schema-mysql";
 
-// ─── Tables à comparer (présentes dans les deux schémas) ──────────────────────
-// Chaque entrée : [nomLisible, tableSQLite, tableMySQL]
-const TABLE_PAIRS: Array<[string, any, any]> = [
-  ["users",                sqlite.users,                mysql.users],
-  ["appointmentCategories",sqlite.appointmentCategories,mysql.appointmentCategories],
-  ["availabilitySlots",    sqlite.availabilitySlots,    mysql.availabilitySlots],
-  ["clients",              sqlite.clients,              mysql.clients],
-  ["appointments",         sqlite.appointments,         mysql.appointments],
-  ["consultationNotes",    sqlite.consultationNotes,    mysql.consultationNotes],
-  ["sessions",             sqlite.sessions,             mysql.sessions],
-  ["invoices",             sqlite.invoices,             mysql.invoices],
-  ["invoiceItems",         sqlite.invoiceItems,         mysql.invoiceItems],
-  ["emailTemplates",       sqlite.emailTemplates,       mysql.emailTemplates],
-  ["aiChatMessages",       sqlite.aiChatMessages,       mysql.aiChatMessages],
-  ["aiDiscussions",        sqlite.aiDiscussions,        mysql.aiDiscussions],
-  ["aiChatUsage",          sqlite.aiChatUsage,          mysql.aiChatUsage],
-  ["assistantSettings",    sqlite.assistantSettings,    mysql.assistantSettings],
-  ["kbDocuments",          sqlite.kbDocuments,          mysql.kbDocuments],
-  ["kbChunks",             sqlite.kbChunks,             mysql.kbChunks],
-  ["contentPosts",         sqlite.contentPosts,         mysql.contentPosts],
-  ["stripeProcessedSessions", sqlite.stripeProcessedSessions, mysql.stripeProcessedSessions],
-  ["blockedDates",         sqlite.blockedDates,         mysql.blockedDates],
-  ["einvoicingConnections",sqlite.einvoicingConnections,mysql.einvoicingConnections],
-  ["clientFollowups",      sqlite.clientFollowups,      mysql.clientFollowups],
-  ["clientBroadcasts",     sqlite.clientBroadcasts,     mysql.clientBroadcasts],
-  ["clientPortalTokens",   sqlite.clientPortalTokens,   mysql.clientPortalTokens],
-  ["programCheckins",      sqlite.programCheckins,      mysql.programCheckins],
-  ["medications",          sqlite.medications,          mysql.medications],
-  ["programs",             sqlite.programs,             mysql.programs],
-  ["anamnesisTemplates",   sqlite.anamnesisTemplates,   mysql.anamnesisTemplates],
-  ["anamnesisResponses",   sqlite.anamnesisResponses,   mysql.anamnesisResponses],
-  ["clientDocuments",      sqlite.clientDocuments,      mysql.clientDocuments],
-];
+// ─── Tables à comparer : toutes celles qu'exporte l'un ou l'autre schéma ─────
+// La liste tenue à la main avait déjà quatre tables de retard.
+const NAME = Symbol.for("drizzle:Name");
+const tablesOf = (schema: Record<string, any>) =>
+  Object.keys(schema).filter((k) => schema[k] && typeof schema[k] === "object" && NAME in schema[k]).sort();
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
+/** Colonnes d'une table, avec leur caractère obligatoire : « email* », « phone ». */
+const columnsOf = (table: any): string[] =>
+  Object.values(getTableColumns(table) as Record<string, { name: string; notNull: boolean }>)
+    .map((c) => `${c.name}${c.notNull ? "*" : ""}`)
+    .sort();
 
-/** Extrait les noms DB (snake_case) des colonnes d'une table Drizzle. */
-function columnNames(table: any): Set<string> {
-  const cols = getTableColumns(table) as Record<string, { name: string }>;
-  return new Set(Object.values(cols).map((c) => c.name));
-}
+// ─── Test 1 : mêmes tables des deux côtés ────────────────────────────────────
+test("drift — mêmes tables exportées SQLite↔MySQL", () => {
+  assert.ok(tablesOf(sqlite as any).length > 30, "aucune table trouvée : le repérage des exports est cassé");
+  assert.deepEqual(tablesOf(sqlite as any), tablesOf(mysql as any));
+});
 
-/** Retourne la différence symétrique de deux ensembles (éléments présents dans
- *  l'un mais pas l'autre). */
-function symmetricDiff(a: Set<string>, b: Set<string>): string[] {
-  const result: string[] = [];
-  for (const v of a) if (!b.has(v)) result.push(`SQLite-only: "${v}"`);
-  for (const v of b) if (!a.has(v)) result.push(`MySQL-only:  "${v}"`);
-  return result;
-}
+// Obligatoires en production, facultatives en local : y écrire `null` passe les tests et échoue
+// chez les praticiennes. La liste ne doit que raccourcir. Elle subsiste parce que drizzle-kit ne
+// sait pas reconstruire une table indexée sur une base locale existante (« index already exists »).
+const STRICTER_IN_PRODUCTION = new Set([
+  "appointmentCategories.is_active", "appointments.reminder_sent",
+  ...["email_reminders_enabled", "public_page_enabled", "is_demo", "theme_preference", "daily_recap_enabled",
+    "reminder_hour_local", "recap_hour_local", "billing_vat_enabled", "billing_vat_rate", "billing_vat_on_debits",
+    "auto_invoice_on_completed", "booking_requires_approval", "booking_new_clients_allowed",
+    "invoice_counter_year", "invoice_counter_value", "review_request_enabled"].map((c) => `users.${c}`),
+]);
 
-// ─── Test 1 : colonnes identiques pour chaque table ──────────────────────────
-for (const [nom, tableSqlite, tableMysql] of TABLE_PAIRS) {
-  test(`drift — colonnes de la table "${nom}" identiques SQLite↔MySQL`, () => {
-    const sqliteCols = columnNames(tableSqlite);
-    const mysqlCols  = columnNames(tableMysql);
-    const ecart      = symmetricDiff(sqliteCols, mysqlCols);
-    assert.equal(
-      ecart.length,
-      0,
-      `Table "${nom}" : divergence de colonnes détectée :\n  ${ecart.join("\n  ")}`,
-    );
+// ─── Test 2 : mêmes colonnes, obligatoires aux mêmes endroits ────────────────
+for (const nom of tablesOf(sqlite as any)) {
+  test(`drift — colonnes de la table "${nom}" identiques SQLite↔MySQL (* = obligatoire)`, () => {
+    const production = columnsOf((mysql as any)[nom])
+      .map((c) => (STRICTER_IN_PRODUCTION.has(`${nom}.${c.slice(0, -1)}`) ? c.slice(0, -1) : c));
+    assert.deepEqual(columnsOf((sqlite as any)[nom]), production);
   });
 }
-
-// ─── Test 2 : ensemble des noms de tables exportés identiques des deux côtés ─
-test("drift — noms de tables exportés identiques SQLite↔MySQL", () => {
-  // On ne conserve que les exports qui sont des tables Drizzle (Symbol(drizzle:IsDrizzleTable)).
-  // En pratique on filtre sur les clés des deux schémas qui correspondent aux TABLE_PAIRS.
-  const tableNames = TABLE_PAIRS.map(([nom]) => nom);
-
-  // Vérifie que chaque nom attendu est bien présent dans les deux modules.
-  const missingInSqlite = tableNames.filter((n) => !(sqlite as any)[n]);
-  const missingInMysql  = tableNames.filter((n) => !(mysql  as any)[n]);
-
-  assert.deepEqual(
-    missingInSqlite,
-    [],
-    `Tables manquantes dans schema.ts (SQLite) : ${missingInSqlite.join(", ")}`,
-  );
-  assert.deepEqual(
-    missingInMysql,
-    [],
-    `Tables manquantes dans schema-mysql.ts (MySQL) : ${missingInMysql.join(", ")}`,
-  );
-});
 
 // ─── Test 3 : exhaustivité du cascade RGPD ───────────────────────────────────
 // Toute table portant un `user_id` DOIT figurer dans USER_SCOPED_TABLES, sinon la
@@ -139,7 +90,6 @@ test("cascade RGPD — toute table avec user_id est couverte par deleteUserCasca
 // échouait. Invisible en production, où les tables existent via les migrations MySQL.
 test("DDL SQLite — aucune table du schéma ne manque à la création", async () => {
   const { db } = await import("../server/db");
-  const NAME = Symbol.for("drizzle:Name");
   const manquantes: string[] = [];
   for (const t of Object.values(sqlite as Record<string, any>)) {
     if (!t || typeof t !== "object" || !(NAME in t)) continue;

@@ -223,7 +223,7 @@ function Reminders() {
       </StatBand>
 
       {/* ── Tableau ── */}
-      <Card className="card-naturo rounded-lg">
+      <Card className="rounded-lg">
         <CardHeader className="border-b border-border pb-4 flex flex-row items-center justify-between space-y-0">
           <CardTitle className="text-base font-bold">
             Derniers rappels (J-7 → J+30)

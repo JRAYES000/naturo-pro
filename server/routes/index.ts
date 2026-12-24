@@ -16,6 +16,7 @@ import cookieParser from "cookie-parser";
 import { apiLimiter, publicLimiter, adminLimiter } from "./limiters";
 import { storage } from "../storage";
 import { attachUser, type AuthedRequest } from "../auth";
+import { readLargeBody } from "../body-limits";
 import { hasFullAccess, PAID_PATH_RE, FREE_CATEGORY_LIMIT, paidFeatureFromPath } from "@shared/plan-access";
 import { recordEvent } from "../analytics";
 import { startCrons } from "./cron";
@@ -57,6 +58,7 @@ import { registerAssistantAdminRoutes } from "./assistant-admin";
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
   app.use(cookieParser());
   app.use(attachUser);
+  app.use(readLargeBody);
 
   // Phase 3 Lot 2 — Détection de sous-domaine personnel ({slug}.app.ecole-naturo.fr)
   // Si la requête arrive sur un sous-domaine, on résout le naturopathe correspondant
@@ -100,7 +102,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.use(async (req: AuthedRequest, res, next) => {
     if (req.method === "OPTIONS") return next();
     if (!req.userId) return next();
-    const p = req.path;
+    // Express sert aussi /API/Invoices/ : le verrou lit l'adresse comme lui.
+    const p = req.path.toLowerCase().replace(/\/+$/, "");
     if (
       p.startsWith("/api/auth/") ||
       p.startsWith("/api/internal/") ||

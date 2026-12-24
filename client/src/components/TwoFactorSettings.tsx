@@ -39,12 +39,12 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
         {codes.map((c) => <li key={c}>{c}</li>)}
       </ul>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" className="rounded-md font-bold" onClick={async () => {
+        <Button variant="outline" size="sm" onClick={async () => {
           try { await navigator.clipboard.writeText(text); toast({ title: "Codes copiés" }); } catch { toast({ title: "Copie impossible", variant: "destructive" }); }
         }}>
           <Copy className="h-4 w-4 mr-1" /> Copier
         </Button>
-        <Button variant="outline" size="sm" className="rounded-md font-bold" onClick={() => {
+        <Button variant="outline" size="sm" onClick={() => {
           const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
           const a = document.createElement("a");
           a.href = url; a.download = "naturo-pro-codes-de-secours.txt"; a.click();
@@ -52,7 +52,7 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
         }}>
           <Download className="h-4 w-4 mr-1" /> Télécharger
         </Button>
-        <Button size="sm" className="rounded-md font-bold" onClick={onDone} data-testid="button-backup-codes-done">J'ai noté mes codes</Button>
+        <Button size="sm" onClick={onDone} data-testid="button-backup-codes-done">J'ai noté mes codes</Button>
       </div>
     </div>
   );
@@ -120,10 +120,10 @@ export function TwoFactorSettings() {
           </p>
           {mode === "idle" ? (
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" className="rounded-md font-bold" onClick={() => setMode("regenerate")} data-testid="button-2fa-regenerate">
+              <Button variant="outline" size="sm" onClick={() => setMode("regenerate")} data-testid="button-2fa-regenerate">
                 <KeyRound className="h-4 w-4 mr-1" /> Nouveaux codes de secours
               </Button>
-              <Button variant="outline" size="sm" className="rounded-md font-bold text-destructive border-destructive/30 hover:bg-destructive/10" onClick={() => setMode("disable")} data-testid="button-2fa-disable">
+              <Button variant="outline" size="sm" className="text-destructive border-destructive/30 hover:bg-destructive/10" onClick={() => setMode("disable")} data-testid="button-2fa-disable">
                 <ShieldOff className="h-4 w-4 mr-1" /> Désactiver
               </Button>
             </div>
@@ -140,7 +140,7 @@ export function TwoFactorSettings() {
                 <Input id="twofa-factor" value={factor} onChange={(e) => setFactor(e.target.value)} autoComplete="one-time-code" placeholder="123456" className="w-48" data-testid="input-2fa-factor" />
               </div>
               <div className="flex gap-2">
-                <Button size="sm" className="rounded-md font-bold"
+                <Button size="sm"
                   variant={mode === "disable" ? "destructive" : "default"}
                   disabled={factor.trim().length < 6 || (mode === "disable" && !password) || disableMut.isPending || regenMut.isPending}
                   onClick={() => (mode === "disable" ? disableMut.mutate() : regenMut.mutate())}
@@ -168,7 +168,7 @@ export function TwoFactorSettings() {
               </div>
               <CodeInput value={code} onChange={setCode} testid="input-2fa-setup-code" />
               <div className="flex gap-2">
-                <Button size="sm" className="rounded-md font-bold" disabled={code.length !== 6 || enableMut.isPending} onClick={() => enableMut.mutate()} data-testid="button-2fa-enable">
+                <Button size="sm" disabled={code.length !== 6 || enableMut.isPending} onClick={() => enableMut.mutate()} data-testid="button-2fa-enable">
                   Activer
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setSetup(null)}>Annuler</Button>
@@ -182,7 +182,7 @@ export function TwoFactorSettings() {
             Protégez l'accès aux dossiers de vos clientes : en plus du mot de passe, un code à 6 chiffres généré par
             une application sur votre téléphone vous sera demandé à chaque connexion.
           </p>
-          <Button size="sm" className="rounded-md font-bold" onClick={() => setupMut.mutate()} disabled={setupMut.isPending || !state} data-testid="button-2fa-setup">
+          <Button size="sm" onClick={() => setupMut.mutate()} disabled={setupMut.isPending || !state} data-testid="button-2fa-setup">
             <ShieldCheck className="h-4 w-4 mr-1" /> Activer la double authentification
           </Button>
         </div>

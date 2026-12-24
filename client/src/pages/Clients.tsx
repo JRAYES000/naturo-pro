@@ -143,13 +143,13 @@ export default function Clients() {
                 data-testid="input-import-csv"
               />
               {user?.hasFullAccess && (
-                <Button variant="outline" onClick={() => setBroadcasting(true)} className="rounded-md font-bold hidden sm:inline-flex" data-testid="button-broadcast">
+                <Button variant="outline" onClick={() => setBroadcasting(true)} className="hidden sm:inline-flex" data-testid="button-broadcast">
                   <Send className="h-4 w-4 mr-1" /> Écrire à toutes
                 </Button>
               )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" className="rounded-md" aria-label="Importer, exporter" data-testid="button-clients-more">
+                  <Button variant="outline" aria-label="Importer, exporter" data-testid="button-clients-more">
                     {importMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
                   </Button>
                 </DropdownMenuTrigger>
@@ -176,7 +176,7 @@ export default function Clients() {
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
-              <Button onClick={() => setCreating(true)} className="rounded-md font-bold" data-testid="button-new-client">
+              <Button onClick={() => setCreating(true)} data-testid="button-new-client">
                 <Plus className="h-4 w-4 mr-1" /> Nouveau client
               </Button>
             </div>
@@ -271,13 +271,13 @@ export default function Clients() {
             description="Créez votre première fiche, ou importez votre carnet depuis Excel ou Google Sheets (colonnes Prénom, Nom, Email, Téléphone)."
             action={
               <div className="flex flex-wrap justify-center gap-2">
-                <Button onClick={() => setCreating(true)} className="rounded-md" data-testid="button-empty-create">
+                <Button onClick={() => setCreating(true)} data-testid="button-empty-create">
                   <Plus className="h-4 w-4 mr-1" /> Nouveau client
                 </Button>
-                <Button variant="outline" onClick={() => fileRef.current?.click()} className="rounded-md" data-testid="button-empty-import">
+                <Button variant="outline" onClick={() => fileRef.current?.click()} data-testid="button-empty-import">
                   <Upload className="h-4 w-4 mr-1" /> Importer un CSV
                 </Button>
-                <Button variant="ghost" onClick={() => downloadText("modele-import-clients.csv", IMPORT_TEMPLATE_CSV)} className="rounded-md">
+                <Button variant="ghost" onClick={() => downloadText("modele-import-clients.csv", IMPORT_TEMPLATE_CSV)}>
                   <FileSpreadsheet className="h-4 w-4 mr-1" /> Modèle CSV
                 </Button>
               </div>
@@ -290,7 +290,7 @@ export default function Clients() {
             title={search ? "Aucun client trouvé" : "Aucune fiche dans ce filtre"}
             description={search ? "Vérifiez l'orthographe ou cherchez par email, téléphone ou ville." : "Changez de filtre pour voir les autres fiches."}
             action={
-              <Button variant="outline" onClick={() => { setSearch(""); setFilter("all"); }} className="rounded-md" data-testid="button-reset-filters">
+              <Button variant="outline" onClick={() => { setSearch(""); setFilter("all"); }} data-testid="button-reset-filters">
                 Tout afficher
               </Button>
             }
@@ -560,7 +560,7 @@ function NewClientDialog({ open, onClose, existing, onCreated }: { open: boolean
           <Button
             type="submit"
             disabled={createMut.isPending || !data.firstName.trim() || !data.lastName.trim()}
-            className="w-full rounded-md py-5 font-bold" data-testid="button-submit-client"
+            size="lg" className="w-full" data-testid="button-submit-client"
           >{createMut.isPending ? "Création…" : "Créer et ouvrir la fiche"}</Button>
         </form>
       </DialogContent>

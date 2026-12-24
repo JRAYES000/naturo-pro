@@ -301,7 +301,7 @@ function StudioContenu() {
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <StepTitle n={1}>Choisis un sujet</StepTitle>
-                  <Button variant="ghost" size="sm" className="rounded-md h-7 px-2 text-xs -mt-2" onClick={surprise}
+                  <Button variant="ghost" size="sm" className="h-7 px-2 text-xs -mt-2" onClick={surprise}
                     disabled={!sources} data-testid="button-surprise-topic">
                     <Shuffle className="h-3.5 w-3.5 mr-1" /> Au hasard
                   </Button>
@@ -324,7 +324,7 @@ function StudioContenu() {
                         </button>
                       ))}
                     </div>
-                    <Button variant="outline" size="sm" className="rounded-md" disabled={suggestMut.isPending}
+                    <Button variant="outline" size="sm" disabled={suggestMut.isPending}
                       onClick={() => suggestMut.mutate(sources.clientThemes.map((t) => t.theme))}
                       data-testid="button-suggest-angles">
                       {suggestMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Lightbulb className="h-4 w-4 mr-1" />}
@@ -412,7 +412,7 @@ function StudioContenu() {
                 ) : (
                   <p className="text-xs text-muted-foreground mb-2">Choisis d'abord un sujet à l'étape 1.</p>
                 )}
-                <Button className="w-full rounded-md py-6 font-bold" disabled={!canGenerate}
+                <Button size="lg" className="w-full" disabled={!canGenerate}
                   onClick={generate} data-testid="button-generate-content">
                   {streaming ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Send className="h-4 w-4 mr-2" />}
                   {genMut.isPending ? "Rédaction en cours…" : "Générer"}
@@ -432,7 +432,7 @@ function StudioContenu() {
                   <p className="text-xs text-muted-foreground">Ton style et ta cible, pris en compte à chaque génération.</p>
                   <Input value={tone} onChange={(e) => setTone(e.target.value)} maxLength={64} placeholder="Ton (ex. chaleureux & complice)" data-testid="input-tone" />
                   <Input value={audience} onChange={(e) => setAudience(e.target.value)} maxLength={255} placeholder="Audience (ex. femmes 30-50, fatigue & stress)" data-testid="input-audience" />
-                  <Button variant="outline" size="sm" className="rounded-md" disabled={voiceMut.isPending || !voiceDirty} onClick={() => voiceMut.mutate()} data-testid="button-save-voice">
+                  <Button variant="outline" size="sm" disabled={voiceMut.isPending || !voiceDirty} onClick={() => voiceMut.mutate()} data-testid="button-save-voice">
                     {voiceMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
                     {voiceDirty ? "Enregistrer ma voix" : "Voix à jour"}
                   </Button>
@@ -452,26 +452,26 @@ function StudioContenu() {
                     </div>
                     <div className="flex gap-2 flex-wrap">
                       {streaming ? (
-                        <Button variant="outline" size="sm" className="rounded-md" onClick={stopGeneration} data-testid="button-stop-generation">
+                        <Button variant="outline" size="sm" onClick={stopGeneration} data-testid="button-stop-generation">
                           <CircleStop className="h-4 w-4 mr-1" /> Arrêter
                         </Button>
                       ) : (
                         <>
-                          <Button variant="outline" size="sm" className="rounded-md" aria-label="Copier le contenu" onClick={copyOut} data-testid="button-copy-content">
+                          <Button variant="outline" size="sm" aria-label="Copier le contenu" onClick={copyOut} data-testid="button-copy-content">
                             {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                           </Button>
-                          <Button variant="outline" size="sm" className="rounded-md" onClick={() => setEditing((v) => !v)} aria-pressed={editing} data-testid="button-edit-result">
+                          <Button variant="outline" size="sm" onClick={() => setEditing((v) => !v)} aria-pressed={editing} data-testid="button-edit-result">
                             <Pencil className="h-4 w-4 mr-1" /> {editing ? "Aperçu" : "Modifier"}
                           </Button>
-                          <Button variant="outline" size="sm" className="rounded-md" disabled={!canGenerate} onClick={generate} data-testid="button-regenerate">
+                          <Button variant="outline" size="sm" disabled={!canGenerate} onClick={generate} data-testid="button-regenerate">
                             <RotateCcw className="h-4 w-4 mr-1" /> Autre version
                           </Button>
                           {savedId ? (
-                            <Button size="sm" className="rounded-md" onClick={() => setTab("bibliotheque")} data-testid="button-goto-library">
+                            <Button size="sm" onClick={() => setTab("bibliotheque")} data-testid="button-goto-library">
                               <Check className="h-4 w-4 mr-1" /> Enregistré · Voir <ArrowRight className="h-4 w-4 ml-1" />
                             </Button>
                           ) : (
-                            <Button size="sm" className="rounded-md" disabled={saveMut.isPending || !streamText.trim()} onClick={() => saveMut.mutate()} data-testid="button-save-content">
+                            <Button size="sm" disabled={saveMut.isPending || !streamText.trim()} onClick={() => saveMut.mutate()} data-testid="button-save-content">
                               {saveMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Save className="h-4 w-4 mr-1" />} Enregistrer
                             </Button>
                           )}
@@ -527,13 +527,13 @@ function StudioContenu() {
                       <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
                         <p className="text-sm font-bold">Visuels du carrousel</p>
                         <div className="flex gap-2">
-                          <Button size="sm" variant="outline" className="rounded-md" disabled={slidesMut.isPending}
+                          <Button size="sm" variant="outline" disabled={slidesMut.isPending}
                             onClick={() => slidesMut.mutate()} data-testid="button-generate-visuals">
                             {slidesMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <ImageIcon className="h-4 w-4 mr-1" />}
                             {slidesMut.isPending ? "Création des images…" : rendered.length ? "Regénérer les visuels" : "Générer les visuels"}
                           </Button>
                           {rendered.length ? (
-                            <Button size="sm" className="rounded-md" onClick={downloadAllZip} data-testid="button-download-zip">
+                            <Button size="sm" onClick={downloadAllZip} data-testid="button-download-zip">
                               <Download className="h-4 w-4 mr-1" /> Tout télécharger (.zip)
                             </Button>
                           ) : null}
@@ -548,7 +548,7 @@ function StudioContenu() {
                           {rendered.map((r) => (
                             <div key={r.index} className="space-y-1">
                               <img src={r.url} alt={`Slide ${r.index + 1}`} loading="lazy" className="rounded-lg border border-border w-full" data-testid={`img-slide-${r.index}`} />
-                              <Button variant="outline" size="sm" className="rounded-md w-full" aria-label={`Télécharger la slide ${r.index + 1}`}
+                              <Button variant="outline" size="sm" className="w-full" aria-label={`Télécharger la slide ${r.index + 1}`}
                                 onClick={() => triggerDownload(r.blob, `slide-${r.index + 1}.png`)} data-testid={`button-download-slide-${r.index}`}>
                                 <Download className="h-4 w-4 mr-1" /> Slide {r.index + 1}
                               </Button>
@@ -574,7 +574,7 @@ function StudioContenu() {
                     <li>3. Clique sur « Générer », ajuste, enregistre</li>
                   </ol>
                   {posts.length ? (
-                    <Button variant="outline" size="sm" className="rounded-md" onClick={() => setTab("bibliotheque")} data-testid="button-open-library">
+                    <Button variant="outline" size="sm" onClick={() => setTab("bibliotheque")} data-testid="button-open-library">
                       Voir mes {posts.length} contenu{posts.length > 1 ? "s" : ""} <ArrowRight className="h-4 w-4 ml-1" />
                     </Button>
                   ) : null}
@@ -662,7 +662,7 @@ function ContentLibrary({ posts, loading, onReuse, onCreate }: { posts: ContentP
         <Sparkles className="h-8 w-8 text-primary mx-auto mb-3" />
         <p className="font-bold mb-1">Aucun contenu enregistré pour l'instant</p>
         <p className="text-sm text-muted-foreground mb-4">Génère un premier post, puis clique sur « Enregistrer » : il arrivera ici, prêt à être planifié.</p>
-        <Button className="rounded-md" onClick={onCreate} data-testid="button-create-first">
+        <Button onClick={onCreate} data-testid="button-create-first">
           <Send className="h-4 w-4 mr-2" /> Créer mon premier contenu
         </Button>
       </div>
@@ -740,14 +740,14 @@ function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; on
     <div className="space-y-4" data-testid="editorial-calendar">
       <div className="card-naturo p-3 sm:p-4">
         <div className="flex items-center justify-between gap-2 mb-3">
-          <Button variant="outline" size="sm" className="rounded-md" aria-label="Mois précédent" onClick={() => move(-1)} data-testid="button-month-prev"><ChevronLeft className="h-4 w-4" /></Button>
+          <Button variant="outline" size="sm" aria-label="Mois précédent" onClick={() => move(-1)} data-testid="button-month-prev"><ChevronLeft className="h-4 w-4" /></Button>
           <div className="text-center">
             <p className="font-bold capitalize" data-testid="text-calendar-month">{monthLabel}</p>
             {cursor.y !== now.getFullYear() || cursor.m !== now.getMonth() ? (
               <button type="button" className="text-xs text-primary underline" onClick={() => setCursor({ y: now.getFullYear(), m: now.getMonth() })}>Aujourd'hui</button>
             ) : null}
           </div>
-          <Button variant="outline" size="sm" className="rounded-md" aria-label="Mois suivant" onClick={() => move(1)} data-testid="button-month-next"><ChevronRight className="h-4 w-4" /></Button>
+          <Button variant="outline" size="sm" aria-label="Mois suivant" onClick={() => move(1)} data-testid="button-month-next"><ChevronRight className="h-4 w-4" /></Button>
         </div>
         <div className="grid grid-cols-7 gap-px rounded-md overflow-hidden border border-border bg-border text-xs">
           {WEEKDAYS.map((d) => <div key={d} className="bg-secondary/50 px-1 py-1 text-center font-semibold text-muted-foreground">{d}</div>)}
@@ -838,20 +838,20 @@ const PostCard = memo(function PostCard({ post: p, practitionerName, editing, sa
               {STATUS_ORDER.map((s) => <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>)}
             </SelectContent>
           </Select>
-          <Button variant="outline" size="sm" className="rounded-md" aria-label="Copier le contenu"
+          <Button variant="outline" size="sm" aria-label="Copier le contenu"
             onClick={() => navigator.clipboard.writeText(p.body)
               .then(() => toast({ title: "Copié" }))
               .catch(() => toast({ title: "Erreur", description: "Copie impossible.", variant: "destructive" }))}
             data-testid={`button-copy-${p.id}`}>
             <Copy className="h-4 w-4" />
           </Button>
-          <Button variant="outline" size="sm" className="rounded-md" aria-label="Décliner ce sujet" title="Décliner ce sujet dans un autre format" onClick={onReuse} data-testid={`button-reuse-${p.id}`}>
+          <Button variant="outline" size="sm" aria-label="Décliner ce sujet" title="Décliner ce sujet dans un autre format" onClick={onReuse} data-testid={`button-reuse-${p.id}`}>
             <Repeat className="h-4 w-4" />
           </Button>
-          <Button variant="outline" size="sm" className="rounded-md" aria-label="Modifier le contenu" onClick={onEdit} data-testid={`button-edit-${p.id}`}>
+          <Button variant="outline" size="sm" aria-label="Modifier le contenu" onClick={onEdit} data-testid={`button-edit-${p.id}`}>
             <Pencil className="h-4 w-4" />
           </Button>
-          <Button variant="destructive" size="sm" className="rounded-md" aria-label="Supprimer le contenu" onClick={onDelete} data-testid={`button-delete-${p.id}`}>
+          <Button variant="destructive" size="sm" aria-label="Supprimer le contenu" onClick={onDelete} data-testid={`button-delete-${p.id}`}>
             <Trash2 className="h-4 w-4" />
           </Button>
         </div>
@@ -868,12 +868,12 @@ const PostCard = memo(function PostCard({ post: p, practitionerName, editing, sa
           <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} maxLength={255} aria-label="Titre" data-testid={`input-edit-title-${p.id}`} />
           <Textarea value={editBody} onChange={(e) => setEditBody(e.target.value)} rows={10} data-testid={`textarea-edit-${p.id}`} />
           <div className="flex gap-2">
-            <Button size="sm" className="rounded-md" disabled={saving || !editBody.trim() || !editTitle.trim() || !changed}
+            <Button size="sm" disabled={saving || !editBody.trim() || !editTitle.trim() || !changed}
               onClick={() => onSaveEdit({ ...(editBody !== p.body ? { body: editBody } : {}), ...(editTitle.trim() !== p.title ? { title: editTitle.trim() } : {}) })}
               data-testid={`button-save-edit-${p.id}`}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null} Enregistrer
             </Button>
-            <Button size="sm" variant="outline" className="rounded-md" onClick={onCancelEdit}>Annuler</Button>
+            <Button size="sm" variant="outline" onClick={onCancelEdit}>Annuler</Button>
           </div>
         </div>
       ) : (
@@ -947,10 +947,10 @@ function PostVisuals({ post, practitionerName }: { post: ContentPost; practition
   return (
     <div className="mt-2">
       <div className="flex gap-2 flex-wrap">
-        <Button variant="outline" size="sm" className="rounded-lg" disabled={busy} onClick={toggle} data-testid={`button-visuals-toggle-${post.id}`}>
+        <Button variant="outline" size="sm" disabled={busy} onClick={toggle} data-testid={`button-visuals-toggle-${post.id}`}>
           <ImageIcon className="h-4 w-4 mr-1" /> {slides ? "Masquer les visuels" : "Aperçu des visuels"}
         </Button>
-        <Button size="sm" className="rounded-lg" disabled={busy} onClick={zip} data-testid={`button-visuals-zip-${post.id}`}>
+        <Button size="sm" disabled={busy} onClick={zip} data-testid={`button-visuals-zip-${post.id}`}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Download className="h-4 w-4 mr-1" />} Télécharger (.zip)
         </Button>
       </div>

@@ -85,7 +85,7 @@ export default function PortalProgramme() {
             </div>
           </div>
           <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} placeholder="Une remarque pour votre praticienne (facultatif)" data-testid="input-checkin-note" />
-          <Button onClick={() => save.mutate()} disabled={adherence === null || save.isPending} className="rounded-md font-bold" data-testid="button-save-checkin">
+          <Button onClick={() => save.mutate()} disabled={adherence === null || save.isPending} data-testid="button-save-checkin">
             <CheckCircle2 className="h-4 w-4 mr-1" /> {todays ? "Mettre à jour" : "Enregistrer"}
           </Button>
           {data.stats.checkinDays > 0 && (

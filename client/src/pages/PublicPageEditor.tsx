@@ -340,7 +340,7 @@ export default function PublicPageEditor() {
                 onClick={(e) => (e.target as HTMLInputElement).select()}
                 data-testid="input-public-url"
               />
-              <Button type="button" variant="outline" onClick={copyPublicUrl} className="font-bold shrink-0" data-testid="button-copy-public-url">
+              <Button type="button" variant="outline" onClick={copyPublicUrl} className="shrink-0" data-testid="button-copy-public-url">
                 {copied ? <Check className="h-4 w-4 sm:mr-1" /> : <Copy className="h-4 w-4 sm:mr-1" />}
                 <span className="hidden sm:inline">{copied ? "Copié" : "Copier"}</span>
               </Button>
@@ -667,7 +667,7 @@ export default function PublicPageEditor() {
             </Section>
 
             <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-border">
-              <Button onClick={save} disabled={!canSave} className="font-bold" data-testid="button-save-public-page">
+              <Button onClick={save} disabled={!canSave} data-testid="button-save-public-page">
                 <Save className="h-4 w-4 mr-1" /> {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
               </Button>
               <span className="text-xs text-muted-foreground">
@@ -712,7 +712,7 @@ export default function PublicPageEditor() {
           <Button variant="ghost" size="sm" onClick={() => saved && setDraft(saved)} disabled={saveMut.isPending} data-testid="button-discard-changes">
             <Undo2 className="h-4 w-4 sm:mr-1" /><span className="hidden sm:inline">Annuler</span>
           </Button>
-          <Button size="sm" onClick={save} disabled={!canSave} className="font-bold" data-testid="button-save-bar">
+          <Button size="sm" onClick={save} disabled={!canSave} data-testid="button-save-bar">
             <Save className="h-4 w-4 mr-1" /> {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
           </Button>
         </div>

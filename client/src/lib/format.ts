@@ -32,10 +32,11 @@ export function formatDateHeureCabinet(d: Date | string | number) {
   });
 }
 
-/** Le navigateur de la visiteuse est-il sur un autre fuseau que le cabinet ? */
-export function fuseauDifferentDuCabinet(): boolean {
+/** La visiteuse lit-elle une autre heure que le cabinet ? Bruxelles non, la Réunion oui. */
+export function fuseauDifferentDuCabinet(at: Date = new Date()): boolean {
+  const horloge = (timeZone?: string) => at.toLocaleString("fr-FR", { timeZone, dateStyle: "short", timeStyle: "short" });
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone !== CABINET_TZ;
+    return horloge() !== horloge(CABINET_TZ);
   } catch {
     return false;
   }

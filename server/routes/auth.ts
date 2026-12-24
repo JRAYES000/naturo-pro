@@ -3,20 +3,20 @@
  *
  * Extrait de server/routes.ts. Handlers verbatim, comportement strictement identique.
  * Sessions Express + bcrypt (pas de Supabase/NextAuth). Routes :
- *   - POST /api/auth/register            (ctx.authLimiter)
- *   - POST /api/auth/verify-email/:token (ctx.authLimiter)
+ *   - POST /api/auth/register            (ctx.signupLimiter)
+ *   - POST /api/auth/verify-email/:token (ctx.signupLimiter)
  *   - POST /api/auth/resend-verification (ctx.authLimiter)
  *   - POST /api/auth/forgot-password     (ctx.authLimiter)
  *   - POST /api/auth/reset-password      (ctx.authLimiter)
  *   - POST /api/auth/onboarding          (requireAuth)
- *   - POST /api/auth/login               (ctx.authLimiter)
+ *   - POST /api/auth/login               (ctx.loginLimiter)
  *   - POST /api/auth/logout
  *   - GET  /api/auth/me
  *   - GET  /api/auth/me/export           (requireAuth, RGPD)
  *   - DELETE /api/auth/me                (requireAuth, RGPD)
  *
  * ⚠️ Les routes OAuth /api/auth/google* vivent dans server/routes/google.ts (étape 10).
- * `ctx` fournit authLimiter (rate-limit anti-brute-force).
+ * `ctx` fournit les limiteurs (anti-brute-force, voir ./limiters).
  */
 
 import type { Express } from "express";
@@ -25,7 +25,7 @@ import { randomBytes } from "node:crypto";
 import { storage } from "../storage";
 import {
   requireAuth, hashPassword, verifyPassword, createSessionFor,
-  setSessionCookie, clearSessionCookie, readSessionToken,
+  setSessionCookie, clearSessionCookie, readSessionToken, isProtectedEmail,
   type AuthedRequest,
 } from "../auth";
 import {
@@ -38,9 +38,7 @@ import { signChallenge } from "../totp";
 import type { RouteContext } from "./_context";
 
 export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
-  // Limiter fourni par le contexte (même instance singleton que ./limiters).
-  // Déstructuré en identifiant nu pour rester verbatim côté inventaire (authLimiter).
-  const { authLimiter } = ctx;
+  const { authLimiter, loginLimiter, signupLimiter } = ctx;
 
   // ---------- AUTH ----------
   const registerSchema = z.object({
@@ -51,7 +49,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     referralCode: z.string().trim().max(32).optional(),
   });
 
-  app.post("/api/auth/register", authLimiter, async (req, res) => {
+  app.post("/api/auth/register", signupLimiter, async (req, res) => {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
     const { email, password, name, referralCode } = parsed.data;
@@ -161,7 +159,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
   });
 
   // ---------- PHASE 3 LOT 1 — EMAIL VERIFICATION & PASSWORD RESET ----------
-  app.post("/api/auth/verify-email/:token", authLimiter, async (req, res) => {
+  app.post("/api/auth/verify-email/:token", signupLimiter, async (req, res) => {
     const tk = String(req.params.token || "");
     if (!tk || tk.length < 16) return res.status(400).json({ message: "Token invalide" });
     const u = await storage.getUserByEmailVerifyToken(tk);
@@ -302,7 +300,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     res.json({ ok: true, user: publicUser(updated) });
   });
 
-  app.post("/api/auth/login", authLimiter, async (req, res) => {
+  app.post("/api/auth/login", loginLimiter, async (req, res) => {
     const { email, password } = req.body || {};
     if (!email || !password) return res.status(400).json({ message: "Email et mot de passe requis" });
     const user = await storage.getUserByEmail(email);
@@ -401,7 +399,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
       return res.status(403).json({ message: "Mot de passe incorrect" });
     }
     // Bloquer la suppression du compte demo et du compte owner pour sécurité.
-    if (user.email === "marie@demo.fr" || user.email === "jrayes000@gmail.com") {
+    if (isProtectedEmail(user.email)) {
       return res.status(403).json({ message: "Ce compte est protégé et ne peut pas être supprimé." });
     }
     console.log(`[gdpr-delete] user=${user.id} email=${user.email} slug=${user.slug}`);

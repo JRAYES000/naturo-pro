@@ -213,7 +213,7 @@ function Solutions() {
           actions={
             <Button
               onClick={() => setEditing({ id: null, title: "Nouvelle solution", init: EMPTY_DRAFT })}
-              className="font-bold"
+
               data-testid="button-new-solution"
             >
               <Plus className="h-4 w-4 mr-1" /> Ajouter une solution
@@ -558,7 +558,7 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="outline" onClick={onClose}>Annuler</Button>
-          <Button onClick={() => mut.mutate()} disabled={!d.name.trim() || mut.isPending} className="font-bold" data-testid="button-save-solution">
+          <Button onClick={() => mut.mutate()} disabled={!d.name.trim() || mut.isPending} data-testid="button-save-solution">
             {mut.isPending ? "Enregistrement…" : "Enregistrer"}
           </Button>
         </div>
