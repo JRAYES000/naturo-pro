@@ -67,6 +67,22 @@ const samples: Array<{ name: string; b2b: boolean; inv: any; items: any[]; snap:
   },
 ];
 
+samples.push(
+  {
+    name: "franchise-b2b-payee", b2b: true, snap: franchise,
+    inv: { ...base, number: "FACT-2026-0005", status: "paid", paidAt: Date.UTC(2026, 9, 15, 11), paymentMethod: "card", subtotalCents: 7000, vatCents: 0, totalCents: 7000 },
+    items: lines([["Bilan de vitalité", 1, 7000]]),
+  },
+  {
+    name: "tva-b2c-acompte", b2b: false, snap: assujettie,
+    inv: {
+      ...base, number: "FACT-2026-0006", vatEnabled: true, prepaidCents: 2000, subtotalCents: 5833, vatCents: 1167, totalCents: 7000,
+      clientType: "particulier", clientCompanyName: null, clientSiren: null, clientVatNumber: null,
+    },
+    items: lines([["Séance de suivi", 1, 5833]]),
+  },
+);
+
 const manifest: Array<{ file: string; b2b: boolean }> = [];
 for (const s of samples) {
   const doc = buildInvoiceDocument(s.inv, s.items, s.snap, s.credited);

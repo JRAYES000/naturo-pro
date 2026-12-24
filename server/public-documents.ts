@@ -135,12 +135,14 @@ function howToPayCard(opts: {
   }
   if (opts.email) rows.push(["E-mail", `<a href="mailto:${esc(opts.email)}?subject=${encodeURIComponent(`Facture ${opts.number}`)}">${esc(opts.email)}</a>`]);
   if (opts.phone) rows.push(["Téléphone", `<a href="tel:${esc(opts.phone.replace(/[^\d+]/g, ""))}">${esc(opts.phone)}</a>`]);
-  const intro = opts.onlinePayment
-    ? (opts.iban ? "Vous préférez le virement ? Voici les coordonnées." : `Une question ? Contactez ${esc(opts.practitionerName)}.`)
+  const question = opts.onlinePayment && !opts.iban;
+  if (question && !rows.length) return "";
+  const intro = question ? `Contactez ${esc(opts.practitionerName)}.` : opts.onlinePayment
+    ? "Vous préférez le virement ? Voici les coordonnées."
     : `Le paiement en ligne n'est pas proposé pour cette facture. ${opts.iban
       ? `Réglez-la par virement, ou directement auprès de ${esc(opts.practitionerName)}.`
       : `Réglez-la directement auprès de ${esc(opts.practitionerName)}.`}`;
-  return `<div class="card"><h2>Comment régler</h2><p class="muted">${intro}</p>${
+  return `<div class="card"><h2>${question ? "Une question ?" : "Comment régler"}</h2><p class="muted">${intro}</p>${
     rows.length ? `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` : ""}</div>${
     opts.iban ? `<script src="/copy.js" defer></script>` : ""}`;
 }

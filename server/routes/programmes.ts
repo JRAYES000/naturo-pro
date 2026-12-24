@@ -197,12 +197,18 @@ export function registerProgrammeRoutes(app: Express): void {
     const c = await storage.getClient(clientId);
     return !c || c.userId !== req.userId;
   }
+  async function rendezVousInvalide(req: AuthedRequest, appointmentId: number | null | undefined): Promise<boolean> {
+    if (appointmentId == null) return false;
+    const a = await storage.getAppointment(appointmentId);
+    return !a || a.userId !== req.userId;
+  }
 
   // POST /api/programmes
   app.post("/api/programmes", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = createProgramSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
     if (await clientInvalide(req, parsed.data.clientId)) return res.status(400).json({ message: "Client invalide" });
+    if (await rendezVousInvalide(req, parsed.data.appointmentId)) return res.status(400).json({ message: "Rendez-vous introuvable." });
     const { content, ...rest } = parsed.data;
     const prog = await storage.createProgram({
       ...rest,
@@ -220,6 +226,7 @@ export function registerProgrammeRoutes(app: Express): void {
     const parsed = patchProgramSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
     if (await clientInvalide(req, parsed.data.clientId)) return res.status(400).json({ message: "Client invalide" });
+    if (await rendezVousInvalide(req, parsed.data.appointmentId)) return res.status(400).json({ message: "Rendez-vous introuvable." });
     const { content, ...rest } = parsed.data;
     const patch: Record<string, unknown> = { ...rest };
     if (content !== undefined) patch.content = JSON.stringify(content);

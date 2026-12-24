@@ -1,5 +1,6 @@
 // Logique pure de la liste Clients : statut d'activité, recherche, filtres, tri, export CSV.
 // Séparée de la page pour être testée sans DOM.
+import { toCsv } from "@shared/csv";
 
 export const ACTIVE_WINDOW_MS = 90 * 86400000;
 
@@ -98,13 +99,6 @@ export function filterAndSort(
   });
 }
 
-function csvCell(v: unknown): string {
-  const s = v == null ? "" : String(v);
-  // Neutralise les formules (=, +, -, @) à l'ouverture dans Excel.
-  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
-  return /[";\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
-
 const fmtDay = (ms: number | null | undefined) => (ms ? new Date(ms).toLocaleDateString("fr-FR") : "");
 
 /** CSV « ; » (Excel FR) : coordonnées et RDV, jamais de donnée de santé. BOM pour les accents. */
@@ -114,7 +108,7 @@ export function clientsToCsv(list: ListClient[], appts: Map<number, ApptInfo>): 
     c.firstName, c.lastName, c.email, c.phone, c.companyName, c.city,
     fmtDay(appts.get(c.id)?.lastApptAt), fmtDay(appts.get(c.id)?.nextApptAt), fmtDay(c.createdAt),
   ]);
-  return "﻿" + [header, ...rows].map((r) => r.map(csvCell).join(";")).join("\r\n");
+  return toCsv([header, ...rows]);
 }
 
 /** Modèle d'import accepté par /api/clients/import. */

@@ -324,7 +324,8 @@ export function registerInvoiceRoutes(app: Express): void {
       if ((inv.prepaidCents || 0) >= totals.totalCents) patch.status = "paid";
     }
     const now = Date.now();
-    if (patch.status === "paid") patch.paidAt = patch.paidAt ?? inv.paidAt ?? now;
+    // Un document émis sans être réglé ne garde pas la date de règlement préparée sur le brouillon.
+    patch.paidAt = patch.status === "paid" ? patch.paidAt ?? inv.paidAt ?? now : null;
     return storage.issueInvoice(inv.id, userId, now, patch as any);
   }
 
@@ -544,6 +545,9 @@ export function registerInvoiceRoutes(app: Express): void {
       if (data.status && inv.docType !== "devis" && data.status !== "cancelled" && isProvisionalNumber(inv.number)) {
         return res.status(409).json({ message: "Ce document n'a jamais été émis : créez-en un nouveau." });
       }
+      if (inv.einvoiceExternalId && data.status === "cancelled") {
+        return res.status(409).json({ message: "Cette facture est transmise à la plateforme agréée : créez un avoir pour l'annuler." });
+      }
       // L'échéance et les notes s'impriment sur le document : la plateforme agréée détient déjà l'original.
       if (inv.einvoiceExternalId
         && ((data.dueDate !== undefined && data.dueDate !== inv.dueDate) || (data.notes !== undefined && (data.notes || null) !== (inv.notes || null)))) {
@@ -595,8 +599,7 @@ export function registerInvoiceRoutes(app: Express): void {
       }
       if (data.status === "paid" && !inv.paidAt && data.paidAt === undefined) tracking.paidAt = Date.now();
       // Règlement annulé : plus de date ni de mode, sinon la facture garderait la trace d'une recette.
-      const unpaid = inv.status === "paid" && (data.status === "issued" || data.status === "sent");
-      if (unpaid) {
+      if (inv.status === "paid" && (data.status === "issued" || data.status === "sent")) {
         Object.assign(tracking, { paidAt: null, paymentMethod: null });
       }
       if (inv.status === "paid" && data.status && data.status !== "paid") await unsettleCreditNotes(inv);
@@ -685,7 +688,7 @@ export function registerInvoiceRoutes(app: Express): void {
     if (wasDraft && inv.docType !== "devis") inv = (await issueDraft(inv, req.userId!, "issued"))!;
     // À partir d'ici une facture porte son numéro légal : un échec d'envoi doit le dire.
     const failed = (reason: string) => wasDraft && inv!.docType !== "devis"
-      ? `Facture émise sous le n° ${inv!.number}, mais l'e-mail n'est pas parti : ${reason} Vous pouvez la renvoyer.`
+      ? `${inv!.docType === "avoir" ? "Avoir émis" : "Facture émise"} sous le n° ${inv!.number}, mais l'e-mail n'est pas parti : ${reason} Vous pouvez la renvoyer.`
       : `L'e-mail n'est pas parti : ${reason}`;
     try {
       const items = await storage.getInvoiceItems(id);
@@ -721,7 +724,7 @@ export function registerInvoiceRoutes(app: Express): void {
       }]);
       if (!r.ok) {
         console.error(`[invoice send] facture=${id} : ${r.error}`);
-        return res.status(502).json({ message: failed("le service d'envoi l'a refusé. Vérifiez l'adresse de la cliente et vos réglages d'e-mail dans Paramètres.") });
+        return res.status(502).json({ message: failed("le service d'envoi l'a refusé. Vérifiez l'adresse de la cliente, puis l'envoi d'e-mails dans Paramètres.") });
       }
       const patch: Record<string, unknown> = { sentAt: Date.now() };
       if (inv.status === "draft" || inv.status === "issued") patch.status = "sent";

@@ -144,5 +144,9 @@ test("renderInvoiceEmail — sujet, montant et échappement HTML", () => {
   assert.ok(out.html.includes("Merci &amp; à bientôt"));
   // Version texte
   assert.ok(out.text.includes("120,00 €"));
+  // Acompte : ce qui reste à payer est dit ; facture réglée : aucun montant réclamé.
+  const partial = renderInvoiceEmail({ invoiceNumber: "F", totalCents: 7000, paidCents: 2000, practitionerName: "Marie" });
+  assert.match(partial.text, /Déjà réglé : 20,00 €\nReste à régler : 50,00 €/);
+  assert.match(renderInvoiceEmail({ invoiceNumber: "F", totalCents: 7000, settled: true, practitionerName: "Marie" }).text, /cette facture est réglée/);
   assert.ok(out.text.includes("FACT-2026-0007"));
 });
