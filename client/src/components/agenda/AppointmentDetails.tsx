@@ -7,6 +7,7 @@ import type { Appointment, AppointmentCategory, Client } from "@shared/schema";
 import { appointmentPlace } from "@shared/appointment-place";
 import { appointmentPayment } from "@shared/appointment-payment";
 import { noticePossible } from "@shared/booking";
+import { samePerson } from "@shared/same-person";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ClientCombobox } from "@/components/ClientCombobox";
@@ -37,7 +38,8 @@ function AttachClient({ appt, clients }: { appt: Appointment; clients: Client[] 
   const { toast } = useToast();
   const [chosen, setChosen] = useState("");
   const email = appt.clientEmail?.trim().toLowerCase();
-  const known = email ? clients.find((c) => c.email?.trim().toLowerCase() === email) : undefined;
+  const known = email ? clients.find((c) => c.email?.trim().toLowerCase() === email
+    && samePerson(c, { firstName: appt.clientFirstName, lastName: appt.clientLastName })) : undefined;
   const google = appt.source === "google";
 
   const attachMut = useMutation({

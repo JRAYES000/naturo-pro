@@ -1,0 +1,1 @@
+ALTER TABLE `appointments` ADD `pending_since` bigint;

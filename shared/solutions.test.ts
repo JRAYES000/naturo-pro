@@ -99,23 +99,33 @@ test("detectClientRisks — la question posée n'est pas une réponse", () => {
 });
 
 test("detectClientRisks — ce qui est nié, arrêté ou familial n'alerte pas ; le doute alerte", () => {
-  for (const texte of ["Pas de pilule", "aucun anticoagulant", "Xanax arrêté en 2020", "sans contraception", "Allergie à l'aspirine"]) {
+  for (const texte of [
+    "Pas de pilule", "aucun anticoagulant", "Xanax arrêté en 2020", "sans contraception", "Allergie à l'aspirine",
+    "Plus de pilule depuis 2020", "ne prend plus de Xarelto", "Ne prend plus le Xarelto", "n'est plus sous Xarelto",
+    "Xarelto 20 mg arrêté", "Xarelto (arrêté)", "Coversyl 5/1,25 arrêté",
+  ]) {
     assert.deepEqual(risques({ currentTreatments: texte }), [], texte);
   }
   for (const texte of ["Mère sous Xarelto", "Pas d'épilepsie", "père épileptique"]) assert.deepEqual(risques({ antecedents: texte }), [], texte);
   for (const texte of [
     "Aucun traitement sauf Xarelto", "Xarelto, ne pas arrêter", "Xarelto jamais arrêté", "Pas d'aspirine, Xarelto le soir",
+    "Levothyrox plus Xarelto", "De plus Xarelto 20", "Levothyrox\nplus Xarelto", "En plus de Xarelto",
+    "Xarelto 20 mg (Kardégic arrêté)", "Xarelto + Zoloft arrêté", "Xarelto puis Zoloft arrêté", "Xarelto / Zoloft arrêté",
     "Xarelto et tabac arrêté", "Comme ma mère je prends du Xarelto", "Pas de changement : Xarelto",
   ]) assert.ok(risques({ currentTreatments: texte }).includes("anticoagulant"), texte);
 });
 
 test("detectClientRisks — grossesse et allaitement en cours, pas le passé ni la famille", () => {
-  for (const texte of ["Enceinte de 5 mois", "Grossesse en cours", "→ enceinte, 2e trimestre"]) {
+  for (const texte of [
+    "Enceinte de 5 mois", "Grossesse en cours", "→ enceinte, 2e trimestre", "Enceinte d'une fille", "Enceinte de sa deuxième fille",
+    "Femme enceinte de 5 mois", "Mère de deux filles, enceinte",
+  ]) {
     assert.deepEqual(detectClientRisks({ antecedents: texte }, NOW), [{ key: "grossesse", reasons: ["antécédents : à vérifier"] }], texte);
   }
-  assert.deepEqual(risques({ antecedents: "Allaite son bébé" }), ["allaitement"]);
+  for (const texte of ["Allaite son bébé", "Allaite sa fille", "Mère allaitante"]) assert.deepEqual(risques({ antecedents: texte }), ["allaitement"], texte);
   for (const texte of [
     "2 grossesses", "désir de grossesse", "mère diabétique", "n'est pas enceinte", "enceinte en 2019", "sœur enceinte",
+    "Sa fille est enceinte", "Fille enceinte de 3 mois", "sa mère était enceinte", "Grossesse en cours de sa sœur", "Sa fille allaite", "sa sœur est allaitante",
     "A allaité 6 mois", "A allaite 6 mois", "n'allaite plus", "Diabète quand elle était enceinte",
   ]) assert.deepEqual(risques({ antecedents: texte }), [], texte);
 });

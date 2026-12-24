@@ -50,6 +50,7 @@ import { DISCUSSION_DEFAULT_TITLE } from "@shared/naturobot";
 import { buildInvoiceNumber, invoiceNumberPrefix, getYearFromMs } from "./invoices";
 import { isProvisionalNumber } from "./einvoicing/document";
 import { creditedByInvoice } from "@shared/invoice-amounts";
+import { maybeSamePerson } from "@shared/same-person";
 import { noteHasContent } from "./routes/helpers/notes";
 import { openUserKeys, sealUserKeys, isSealed, USER_KEY_FIELDS } from "./user-keys";
 import { CLIENT_HEALTH_FIELDS } from "@shared/plan-access";
@@ -1177,7 +1178,7 @@ export class DatabaseStorage implements IStorage {
    * les factures) mais détachés : client_id passe à NULL, et tout ce qui vient de la cliente
    * est vidé (coordonnées, motif de la visite, adresse à domicile, liens de gestion et de visio).
    * Les rendez-vous pris en ligne et jamais reliés à la fiche sont traités de même quand ils
-   * portent son adresse e-mail, sauf si une autre fiche du compte a cette adresse.
+   * portent son adresse e-mail et son prénom, sauf si une autre fiche du compte a cette adresse.
    */
   async deleteClient(id: number): Promise<void> {
     const client = await this.getClient(id);
@@ -1187,9 +1188,12 @@ export class DatabaseStorage implements IStorage {
       const same: { id: number }[] = await db.select({ id: clients.id }).from(clients)
         .where(and(eq(clients.userId, client.userId), sql`lower(${clients.email}) = ${email}`));
       if (!same.some((c) => c.id !== id)) {
-        hers = or(hers, and(
-          eq(appointments.userId, client.userId), isNull(appointments.clientId), sql`lower(${appointments.clientEmail}) = ${email}`,
-        ))!;
+        const orphans: { id: number; firstName: string | null; lastName: string | null }[] = await db
+          .select({ id: appointments.id, firstName: appointments.clientFirstName, lastName: appointments.clientLastName }).from(appointments)
+          .where(and(eq(appointments.userId, client.userId), isNull(appointments.clientId), sql`lower(${appointments.clientEmail}) = ${email}`));
+        // Une adresse partagée : les rendez-vous de sa fille ou de sa mère restent intacts.
+        const ids = orphans.filter((a) => maybeSamePerson(client, a)).map((a) => a.id);
+        if (ids.length) hers = or(hers, inArray(appointments.id, ids))!;
       }
     }
     // Une note écrite avant que le rendez-vous soit relié à la fiche n'a pas de client_id.

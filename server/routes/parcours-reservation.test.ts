@@ -13,6 +13,8 @@ import { registerProfileRoutes } from "./profile";
 import { creerRdvDepuisSessionPayee } from "./helpers/stripe-booking";
 import { retirerDeGoogle } from "./helpers/google-retrait";
 import { rendezVousSurPeriode } from "./availability";
+import { registerAppointmentRoutes } from "./appointments";
+import { expirePendingBookings } from "./cron";
 import { zonedDateKey, zonedParts, zonedTimeToUtc } from "../timezone";
 
 const DAY = 86400000;
@@ -77,10 +79,11 @@ before(async () => {
 
   const app = express();
   app.use(express.json());
-  app.use((req: any, _res, next) => { if (req.path === "/api/profile") req.userId = userId; next(); });
+  app.use((req: any, _res, next) => { if (/^\/api\/(profile|appointments)/.test(req.path)) req.userId = userId; next(); });
   const pass: express.RequestHandler = (_req, _res, next) => next();
   registerPublicRoutes(app, { bookingLimiter: pass, APP_URL: "https://test.invalid" } as any);
   registerProfileRoutes(app);
+  registerAppointmentRoutes(app);
   server = await new Promise<Server>((resolve) => { const s = app.listen(0, () => resolve(s)); });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -314,17 +317,34 @@ test("un report garde la ligne, le lien et l'acompte, et remet les rappels à z�
 test("avec validation manuelle, un report redevient une demande au délai remis à neuf", async () => {
   const r = await book(at(10));
   const token = r.json.manageUrl.split("/").pop();
-  await storage.updateAppointment(r.json.appointment.id, { createdAt: Date.now() - 5 * DAY });
+  const creation = Date.now() - 5 * DAY;
+  await storage.updateAppointment(r.json.appointment.id, { createdAt: creation });
   await storage.updateUser(userId, { bookingRequiresApproval: true } as any);
   await settle(); mails = [];
   const d = await deplacer(token, at(12));
   assert.equal(d.json.pending, true);
   const a = (await storage.getAppointment(r.json.appointment.id))!;
   assert.equal(a.status, "pending");
-  assert.ok(Date.now() - a.createdAt < 60000);
+  assert.ok(Date.now() - a.pendingSince! < 60000);
+  assert.equal(a.createdAt, creation, "la date de l'acompte et la version du fichier agenda en dépendent");
+  await expirePendingBookings();
+  assert.equal((await storage.getAppointment(a.id))!.status, "pending");
   await settle();
   assert.match(mails.map((m) => m.subject).join(" | "), /Report à valider/);
   assert.doesNotMatch(mails.map((m) => m.subject).join(" | "), /Confirmation/);
+});
+
+test("accepter une demande en changeant l'heure n'envoie qu'un e-mail à la cliente, avec le bon horaire", async () => {
+  await storage.updateUser(userId, { bookingRequiresApproval: true } as any);
+  const id = (await book(at(10))).json.appointment.id;
+  await settle(); mails = [];
+  const r = await call("PATCH", `/api/appointments/${id}`, { status: "confirmed", startAt: at(10, 11), endAt: at(10, 12), notifyClient: true });
+  assert.deepEqual([r.status, r.json.status, r.json.clientNotified], [200, "confirmed", true]);
+  await settle();
+  const recus = mails.filter((m) => m.to === "lea@example.invalid");
+  assert.equal(recus.length, 1);
+  assert.match(recus[0].subject, /Confirmation/);
+  assert.match(recus[0].html, /11[:h ]/);
 });
 
 test("un report et une réservation simultanés ne prennent pas le même créneau", async () => {
@@ -467,6 +487,13 @@ test("effacer une cliente efface aussi son message, son adresse et ses réservat
   }
   assert.equal((await storage.getAppointment(libre))!.location, null);
   assert.equal((await storage.getAppointment(libre))!.paymentAmountCents, 6000);
+
+  // La fille réserve avec l'adresse de sa mère : effacer la mère ne touche pas à ses rendez-vous.
+  const mere = await storage.createClient(userId, { firstName: "Anne", lastName: "Roy", email: "roy@example.invalid" } as any);
+  const fille = (await book(at(13), { firstName: "Julie", lastName: "Roy", email: "roy@example.invalid", notes: "Migraines" })).json.appointment.id;
+  await storage.deleteClient(mere.id);
+  const reste = (await storage.getAppointment(fille))!;
+  assert.deepEqual([reste.status, reste.clientFirstName, reste.notesBefore], ["confirmed", "Julie", "Migraines"]);
 
   // Deux fiches à la même adresse : les réservations sans fiche ne sont pas touchées.
   const a = await storage.createClient(userId, { firstName: "Anne", lastName: "D", email: "famille@example.invalid" } as any);

@@ -86,8 +86,8 @@ test("un rendez-vous annulé ne reprend pas un créneau occupé depuis", async (
 
 test("accepter une demande rattache la fiche existante, et n'en crée jamais", async () => {
   const fiche = await storage.createClient(userId, { firstName: "Léa", lastName: "Martin", email: "lea-routes@example.invalid" } as any);
-  const demande = (clientEmail: string) => storage.createAppointment({
-    userId, ...libre(), clientId: null, categoryId: null, status: "pending", clientFirstName: "Léa", clientLastName: "Martin", clientEmail,
+  const demande = (clientEmail: string, clientFirstName = "Léa") => storage.createAppointment({
+    userId, ...libre(), clientId: null, categoryId: null, status: "pending", clientFirstName, clientLastName: "Martin", clientEmail,
     clientPhone: null, notesBefore: null, location: null, source: "public",
   } as any);
   const connue = await demande("lea-routes@example.invalid");
@@ -97,6 +97,9 @@ test("accepter une demande rattache la fiche existante, et n'en crée jamais", a
   assert.equal((await api("PATCH", `/api/appointments/${parStatut.id}`, { status: "confirmed" })).data.clientId, fiche.id);
   const inconnue = await demande("inconnue-routes@example.invalid");
   assert.equal((await api("POST", `/api/appointments/${inconnue.id}/accept`)).data.clientId, null);
+  // Sa fille réserve avec la même adresse : sa demande ne va pas dans la fiche de sa mère.
+  const fille = await demande("lea-routes@example.invalid", "Zoé");
+  assert.equal((await api("POST", `/api/appointments/${fille.id}/accept`)).data.clientId, null);
   assert.equal((await storage.listClients(userId)).length, 1);
 });
 

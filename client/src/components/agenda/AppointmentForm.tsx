@@ -7,6 +7,7 @@ import { useMutation } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import type { Appointment, AppointmentCategory, Client } from "@shared/schema";
 import { noticePossible } from "@shared/booking";
+import { samePerson } from "@shared/same-person";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -91,8 +92,10 @@ export function AppointmentForm({ target, cats, clients, onClose }: { target: Fo
   const cat = cats.find((c) => String(c.id) === form.categoryId);
   const chosen = clients.find((c) => String(c.id) === form.clientId);
   const typedEmail = form.email.trim().toLowerCase();
-  // Même adresse qu'une fiche existante : on s'y rattache au lieu d'en faire une deuxième.
-  const known = !chosen && !editing && typedEmail ? clients.find((c) => c.email?.trim().toLowerCase() === typedEmail) : undefined;
+  // Même adresse et même prénom qu'une fiche existante : on s'y rattache au lieu d'en faire une deuxième.
+  const unnamed = !form.firstName.trim() && !form.lastName.trim();
+  const known = !chosen && !editing && typedEmail
+    ? clients.find((c) => c.email?.trim().toLowerCase() === typedEmail && (unnamed || samePerson(c, form))) : undefined;
   const pending = editing?.status === "pending";
   const blocked = form.status === "blocked";
   const startAt = parseSlot(form.date, form.time);

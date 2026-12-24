@@ -10,6 +10,7 @@ import { renderClientCancellationEmail, formatRdvDate, sendEmail } from "../../e
 import { emailButtons, emailShell, FOOTER_SYSTEM } from "../../email-templates/defaults";
 import { escapeHtml } from "../../html-shell";
 import { formatPrice } from "@shared/format";
+import { samePerson } from "@shared/same-person";
 import type { Appointment, AppointmentCategory, Client } from "@shared/schema-active";
 import { bookingRules, creneauProposable } from "./booking-slots";
 import { syncApptToGoogle } from "./google-sync";
@@ -19,21 +20,15 @@ import {
 } from "./email-sending";
 import { errorSummary } from "../../errors";
 
-const motCle = (s: string | null | undefined) =>
-  (s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-
 /**
  * Fiche de la cliente qui réserve. L'adresse e-mail ne suffit pas : une mère et sa fille partagent
- * parfois la même, et la note de santé partirait dans la mauvaise fiche. Le prénom doit concorder
- * (les deux champs sont essayés, prénom et nom étant souvent inversés). Dans le doute, aucune fiche.
+ * parfois la même, et la note de santé partirait dans la mauvaise fiche. Dans le doute, aucune fiche.
  */
 export async function ficheConcordante(
   userId: number, saisie: { email?: string | null; firstName?: string | null; lastName?: string | null },
 ): Promise<Client | null> {
   const fiche = saisie.email ? await storage.findClientByEmail(userId, saisie.email) : undefined;
-  const prenom = motCle(fiche?.firstName);
-  if (!fiche || !prenom) return null;
-  return [motCle(saisie.firstName), motCle(saisie.lastName)].includes(prenom) ? fiche : null;
+  return fiche && samePerson(fiche, saisie) ? fiche : null;
 }
 
 /** Durée du rendez-vous lui-même ; celle de la prestation n'est qu'un repli. */
@@ -95,7 +90,7 @@ export async function deplacerRdv(user: any, apptId: number, newStartMs: number,
       startAt: newStartMs, endAt: newStartMs + duree * 60000,
       status: aValider ? "pending" : "confirmed",
       // L'expiration d'une demande sans réponse se compte à partir du nouvel horaire demandé.
-      ...(aValider ? { createdAt: Date.now() } : {}),
+      ...(aValider ? { pendingSince: Date.now() } : {}),
       confirmToken: null, clientConfirmedAt: null,
       reminderSent: false, reminderSentAt: null, smsReminderSentAt: null,
     });

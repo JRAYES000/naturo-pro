@@ -16,6 +16,7 @@ import { appointmentInvoiceAmounts } from "@shared/invoice-amounts";
 import { hasFullAccess } from "@shared/plan-access";
 import { occurrenceStarts } from "@shared/recurrence";
 import { syncApptAndSave, syncApptToGoogle, RAPPELS_A_ZERO } from "./helpers/google-sync";
+import { ficheConcordante } from "./helpers/booking";
 import { createInvoiceFromAppointment } from "./helpers/invoices";
 import { notifyClientOfChange } from "./helpers/appointment-notice";
 import { formatRdvDate } from "../email";
@@ -134,19 +135,19 @@ function conflictMessage(c: { clientFirstName: string | null; clientLastName: st
 /**
  * Une demande vient d'être acceptée, par le bouton ou par le statut : même suite dans les deux cas.
  * Une cliente qui a déjà sa fiche y est rattachée ; aucune fiche n'est créée sans que la praticienne le décide.
+ * `confirmation` : l'e-mail est-il parti ? Sans adresse, rien n'est envoyé et elle est absente.
  */
-async function apresAcceptation(user: User | undefined, appt: Appointment): Promise<Appointment> {
+async function apresAcceptation(user: User | undefined, appt: Appointment): Promise<{ appt: Appointment; confirmation?: Promise<boolean> }> {
   let a = appt;
-  if (!a.clientId && a.clientEmail) {
-    const fiche = await storage.findClientByEmail(a.userId, a.clientEmail);
+  if (!a.clientId) {
+    const fiche = await ficheConcordante(a.userId, { email: a.clientEmail, firstName: a.clientFirstName, lastName: a.clientLastName });
     if (fiche) a = (await storage.updateAppointment(a.id, { clientId: fiche.id })) ?? a;
   }
   a = await syncApptAndSave("create", a);
-  if (user && a.clientEmail) {
-    const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
-    void sendBookingConfirmationEmail(user, a, cat).catch((e) => console.error("[booking-accept]", errorSummary(e)));
-  }
-  return a;
+  if (!user || !a.clientEmail) return { appt: a };
+  const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
+  const confirmation = sendBookingConfirmationEmail(user, a, cat).catch((e) => { console.error("[booking-accept]", errorSummary(e)); return false; });
+  return { appt: a, confirmation };
 }
 
 /** Facture automatique à la fin d'une séance. « failed » : le réglage est actif mais rien n'a été créé. */
@@ -260,15 +261,15 @@ export function registerAppointmentRoutes(app: Express): void {
     if (!avant || !apres) return res.status(404).json({ message: "Introuvable" });
     if (saisie.clientId !== undefined && saisie.clientId !== avant.clientId) await storage.setNoteClient(id, saisie.clientId);
     const user = await storage.getUserById(req.userId!);
-    const updated = avant.status === "pending" && apres.status === "confirmed"
-      ? await apresAcceptation(user, apres)
-      : await syncApptAndSave("update", apres);
+    const acceptation = avant.status === "pending" && apres.status === "confirmed" ? await apresAcceptation(user, apres) : undefined;
+    const updated = acceptation?.appt ?? await syncApptAndSave("update", apres);
     const autoInvoice = avant.status !== "completed" && updated.status === "completed"
       ? await factureAutomatique(user, updated)
       : undefined;
 
-    let clientNotified: boolean | undefined;
-    if (notifyClient && user) {
+    // La confirmation d'une demande porte déjà le nouvel horaire : pas de second e-mail « déplacé ».
+    let clientNotified: boolean | undefined = await acceptation?.confirmation;
+    if (notifyClient && user && !acceptation) {
       if (updated.status === "cancelled" && avant.status !== "cancelled") {
         clientNotified = await notifyClientOfChange("cancelled", user, avant, updated);
       } else if (updated.status !== "cancelled" && updated.startAt !== avant.startAt) {
@@ -301,7 +302,7 @@ export function registerAppointmentRoutes(app: Express): void {
     const accepte = await serialiserParUser(req.userId!, async () =>
       (await storage.getAppointment(id))?.status === "pending" ? storage.updateAppointment(id, { status: "confirmed" }) : undefined);
     if (!accepte) return res.status(409).json({ message: "Cette demande n'est plus en attente." });
-    res.json(await apresAcceptation(await storage.getUserById(req.userId!), accepte));
+    res.json((await apresAcceptation(await storage.getUserById(req.userId!), accepte)).appt);
   });
 
   app.post("/api/appointments/:id/refuse", requireAuth, async (req: AuthedRequest, res) => {

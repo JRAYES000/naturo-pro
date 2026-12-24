@@ -468,6 +468,8 @@ export const appointments = sqliteTable("appointments", {
   createdAt: integer("created_at").notNull(),
   // Avis Google — timestamp d'envoi de la demande (idempotence)
   reviewEmailSentAt: integer("review_email_sent_at"),
+  // Dernière demande à valider (report) : le délai de 48 h court d'ici, pas de la création.
+  pendingSince: integer("pending_since"),
 }, (t) => ({
   idx_appt_user_start: index("idx_appt_user_start").on(t.userId, t.startAt),
   idx_appt_user_google_event: index("idx_appt_user_google_event").on(t.userId, t.googleEventId),

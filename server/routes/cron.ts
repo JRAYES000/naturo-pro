@@ -18,7 +18,7 @@ import { zonedParts, zonedTimeToUtc } from "../timezone";
 import { sendSmsRemindersForUser } from "./integrations";
 import { refreshBdpmIfStale } from "../bdpm";
 import { errorSummary } from "../errors";
-import { PENDING_BOOKING_TTL_MS } from "@shared/booking";
+import { pendingExpiresAt } from "@shared/booking";
 import { hasFullAccess } from "@shared/plan-access";
 import {
   sendRemindersForUser, sendDailyRecapForUser, sendReviewRequestsForUser,
@@ -119,7 +119,7 @@ export async function expirePendingBookings(now = Date.now()): Promise<number> {
   let n = 0;
   try {
     for (const a of await storage.listPendingAppointments()) {
-      if (now - a.createdAt < PENDING_BOOKING_TTL_MS && a.startAt > now) continue;
+      if (pendingExpiresAt(a) > now) continue;
       // Acceptée entre la lecture et l'écriture : elle reste acceptée, et la cliente ne reçoit rien.
       if (!(await storage.expirePendingAppointment(a.id))) continue;
       n++;

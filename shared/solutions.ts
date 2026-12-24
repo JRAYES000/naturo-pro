@@ -217,7 +217,11 @@ function clientClauses(raw: string | null | undefined): string[] {
 
 /** « de », « du », « d' »… devant un nom de traitement ou de maladie. */
 const ARTICLE = "(?:de la |de l'|des |du |de |d'|la |le |les |l'|aux |au |a la |a l'|a )?";
-const NEGATED = `(?:aucune?|pas|plus|sans|jamais(?: pris| eu)?|allergi\\w*|intoleran\\w*) (?:sous )?${ARTICLE}(?:(?:traitement|medicament|prise) )?${ARTICLE}`;
+const NEGATED = `(?:aucune?|pas|sans|jamais(?: pris| eu)?|allergi\\w*|intoleran\\w*) (?:sous )?${ARTICLE}(?:(?:traitement|medicament|prise) )?${ARTICLE}`;
+/** « Ne prend plus de… », « Plus de… » en tête. Entre deux médicaments, « plus » veut dire « et ». */
+const NO_LONGER = `(?:(?:^|[^a-z])(?:n'|ne )(?:(?! pas | plus )[^+(]){1,30} plus |^plus (?=sous |de |d'|des |du ))(?:sous )?${ARTICLE}`;
+/** Ce qui sépare un médicament de son « arrêté » : ni un autre produit, ni « jamais arrêté ». */
+const BEFORE_STOPPED = "((?:(?!(?:pas|jamais|non) (?:arrete|stoppe))(?!/(?!\\d))(?:[^,;+(]|,(?=\\d))){0,30})";
 const RELATIVE = "(?:mere|pere|parents?|grands?-\\w+|soeurs?|freres?|tantes?|oncles?|filles?|fils|mari|conjoint)";
 
 /**
@@ -227,23 +231,33 @@ const RELATIVE = "(?:mere|pere|parents?|grands?-\\w+|soeurs?|freres?|tantes?|onc
 function concernsClient(clause: string, word: string, relativeVerb = "(?:sous|prend|traitee? par|traitee? avec) "): boolean {
   if (!containsWord(clause, word)) return false;
   const w = `${escapeRegExp(word)}`;
-  if (new RegExp(`(?:^|[^a-z])${NEGATED}${w}`).test(clause)) return false;
+  if (new RegExp(`(?:^|[^a-z])${NEGATED}${w}`).test(clause) || new RegExp(`${NO_LONGER}${w}`).test(clause)) return false;
   if (new RegExp(`(?:^|[^a-z])${RELATIVE}(?: (?!et |je |j'|moi )\\S+){0,2} ${relativeVerb}${ARTICLE}${w}`).test(clause)) return false;
-  return !new RegExp(`${w}(?:(?!(?:pas|jamais|non) (?:arrete|stoppe))[^,;]){0,30} (?:arretee?s?|stoppee?s?)(?: |\\)|$)(?!(?:le |la |les |de )(?!\\d))`).test(clause);
+  const stopped = new RegExp(`${w}${BEFORE_STOPPED} \\(?(?:arretee?s?|stoppee?s?)(?: |\\)|$)(?!(?:le |la |les |de )(?!\\d))`).exec(clause);
+  // « Xarelto puis Kardégic arrêté » : c'est le second qui est arrêté.
+  return !stopped || Object.values(TREATMENT_KEYWORDS).some((words) => words.some((o) => containsWord(stopped[1].replace(/^\S+/, ""), o)));
 }
 
 const PREGNANT = /(?:^|[^a-z])enceinte|grossesse (?:en cours|actuelle)/;
-const NOT_PREGNANT = /\b(?:pas|non|jamais|plus|aucune|quand|lorsque?|lors|ete|etais?|tomber|desir|souhait\w*|essai\w*|projet|depuis que|mere|soeur|fille|compagne|femme|apres|avant|fin de)\b/;
+const NOT_PREGNANT = /\b(?:pas|non|jamais|plus|aucune|quand|lorsque?|lors|ete|etais?|tomber|desir|souhait\w*|essai\w*|projet|depuis que|apres|avant|fin de)\b/;
 const BREASTFEEDING = /(?:^|[^a-zà-ÿ])allaite(?:$|[^a-zà-ÿ])|(?:^|[^a-zà-ÿ])allaitante|allaitement (?:en cours|actuel)/;
-const NOT_BREASTFEEDING = /(?:^|[^a-zà-ÿ])(?:pas|non|jamais|plus|aucun|ai|a été|été|sœur|soeur|fille|mère|quand)(?:$|[^a-zà-ÿ])|(?:^|[^a-zà-ÿ])a allaite/;
+const NOT_BREASTFEEDING = /(?:^|[^a-zà-ÿ])(?:pas|non|jamais|plus|aucun|ai|a été|été|quand)(?:$|[^a-zà-ÿ])|(?:^|[^a-zà-ÿ])a allaite/;
+
+/**
+ * C'est une proche qui est enceinte ou qui allaite. « Enceinte d'une fille », « allaite sa fille » et
+ * « mère allaitante » parlent bien de la cliente.
+ */
+const RELATIVE_MOTHER = "(?:^|[^a-zà-ÿ])(?:(?:sa|ma) (?:belle-)?(?:mère|mere|femme)|(?:(?:sa|ma) )?(?:belle-)?(?:sœur|soeur|fille|compagne|nièce|niece|cousine))s?(?: (?!et |je |moi |de |d')\\S+){0,2} ";
+const RELATIVE_PREGNANT = new RegExp(`${RELATIVE_MOTHER}enceinte|grossesse \\S+(?: \\S+)? (?:de|chez|pour) (?:sa|ma|la) (?:belle-)?(?:mere|femme|soeur|fille|compagne|niece|cousine)`);
+const RELATIVE_NURSING = new RegExp(`${RELATIVE_MOTHER}allait`);
 
 /** Grossesse ou allaitement en cours : les antécédents parlent surtout du passé, on ne retient que le présent. */
 function currentMaternity(raw: string | null | undefined, now: Date): SafetyKey[] {
   const past = (clause: string) => (clause.match(/\b(?:19|20)\d\d\b/g) ?? []).some((y) => Number(y) < now.getFullYear());
-  const pregnant = clientClauses(raw).some((c) => PREGNANT.test(c) && !NOT_PREGNANT.test(c) && !past(c));
+  const pregnant = clientClauses(raw).some((c) => PREGNANT.test(c) && !NOT_PREGNANT.test(c) && !RELATIVE_PREGNANT.test(c) && !past(c));
   // Accents gardés ici : « allaite » (présent) et « allaité » (passé) ne se distinguent que par eux.
   const nursing = clientClauses(raw).some((c) => /allait/.test(c))
-    && (raw || "").toLowerCase().split(/[.,;\n]/).some((c) => BREASTFEEDING.test(c) && !NOT_BREASTFEEDING.test(c) && !past(c));
+    && (raw || "").toLowerCase().split(/[.,;\n]/).some((c) => BREASTFEEDING.test(c) && !NOT_BREASTFEEDING.test(c) && !RELATIVE_NURSING.test(c) && !past(c));
   return [...(pregnant ? ["grossesse" as const] : []), ...(nursing ? ["allaitement" as const] : [])];
 }
 
