@@ -215,6 +215,9 @@
   /* Plus d'air au-dessus d'un titre qu'en dessous : le titre appartient à ce qui suit. */
   h2 + p, h3 + p, h4 + p { margin-top: 0.35rem; }
 
+  /* Espace de la praticienne au téléphone : un champ atteint au clavier ne passe pas sous l'en-tête collant. */
+  @media (max-width: 767px) { html:has(#contenu) { scroll-padding-top: 5rem; } }
+
   @media (prefers-reduced-motion: reduce) {
     *, ::before, ::after {
       animation-duration: 0.01ms !important;

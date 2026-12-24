@@ -516,7 +516,7 @@ function StudioContenu() {
             </div>
 
             {/* Résultat */}
-            <div ref={resultRef} className="card-naturo min-h-[300px] min-w-0 scroll-mt-20 p-4 sm:p-6 md:scroll-mt-4" aria-busy={streaming}>
+            <div ref={resultRef} className="card-naturo min-h-[300px] min-w-0 scroll-mt-4 p-4 sm:p-6" aria-busy={streaming}>
               <p className="sr-only" role="status">{streaming ? "Rédaction en cours" : text ? "Contenu affiché" : ""}</p>
               {text || streaming ? (
                 <>
