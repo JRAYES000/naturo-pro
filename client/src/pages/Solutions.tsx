@@ -26,6 +26,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useDialogGuard } from "@/hooks/use-dialog-guard";
+import { useLocked } from "@/hooks/use-locked";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -43,7 +44,6 @@ import {
   parseSafety, parseList, safetyAlerts, type Safety, type SafetyKey, type SafetyLevel,
 } from "@shared/solutions";
 import type { NaturalSolution } from "@shared/schema";
-import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";
 
 const LEVEL_STYLES: Record<SafetyLevel, string> = {
@@ -580,8 +580,7 @@ function alertText(alerts: ReturnType<typeof safetyAlerts>): string {
 
 // Écran payant remplacé par un état bloqué explicite pour un compte gratuit, jamais un bouton mort.
 export default function SolutionsGated() {
-  const { user } = useAuth();
-  if (user && !user.hasFullAccess) {
+  if (useLocked()) {
     return <FeatureGate feature="La bibliothèque de référence" description="La bibliothèque complète de solutions naturelles est réservée à l'abonnement Naturo Pro." />;
   }
   return <Solutions />;

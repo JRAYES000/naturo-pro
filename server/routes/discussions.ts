@@ -11,7 +11,7 @@ import {
 import { errorSummary } from "../errors";
 import { aiUsageDay, takeAiCredit } from "./helpers/ai-credit";
 import { zodMessage } from "../zod-message";
-import { CHAT_MAX_CHARS, CHAT_TOO_LONG_MESSAGE, DISCUSSION_DEFAULT_TITLE } from "@shared/naturobot";
+import { CHAT_MAX_CHARS, CHAT_TOO_LONG_MESSAGE, DISCUSSION_DEFAULT_TITLE, REGENERATION_FAILED } from "@shared/naturobot";
 import type { AiDiscussion } from "@shared/schema";
 
 const CONTEXT_LIMIT = 30;
@@ -264,11 +264,14 @@ async function streamReply(req: AuthedRequest, res: Response, d: AiDiscussion, u
   }
 
   // Régénération interrompue : la réponse complète d'avant vaut mieux qu'un morceau de la nouvelle.
-  // Sur une panne, la réponse est rompue : terminée normalement, l'écran la prenait pour une réponse reçue.
-  if (replaceIds.length && failure) return res.destroy();
+  // Sur une panne, l'écran doit le savoir : sans marque, il la prenait pour une réponse reçue.
+  if (replaceIds.length && failure) return res.end(REGENERATION_FAILED);
   if (replaceIds.length && stopped) return res.end();
   // Discussion supprimée pendant la réponse : rien à enregistrer.
   if (!(await storage.getDiscussion(d.id))) return res.end();
+  // L'échange n'est plus le dernier du fil (régénération relancée après une coupure, question envoyée
+  // entre-temps) : le remplacer doublerait la question.
+  if (replaceIds.length && (await storage.listDiscussionMessages(d.id, 2))[0]?.id !== replaceIds[0]) return res.end();
 
   if (failure) {
     full += INTERRUPTED_NOTE;

@@ -33,11 +33,12 @@ import { DiscussionList } from "@/components/assistant/DiscussionSidebar";
 import { NaturobotTabs } from "@/components/assistant/NaturobotTabs";
 import { copyRich, escapeHtml } from "@/components/assistant/rich-copy";
 import { stripMarkdown } from "@shared/markdown";
-import { CHAT_MAX_CHARS, CHAT_TOO_LONG_MESSAGE, clientContextLines } from "@shared/naturobot";
+import { CHAT_MAX_CHARS, CHAT_TOO_LONG_MESSAGE, clientContextLines, REGENERATION_FAILED } from "@shared/naturobot";
 import type { AiChatMessage, AiDiscussion, AiSavedReply, Client } from "@shared/schema";
 import { useDictation } from "@/hooks/use-dictation";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuth } from "@/lib/auth";
+import { useLocked } from "@/hooks/use-locked";
 import { FeatureGate } from "@/components/FeatureGate";
 
 // Portrait de Naturobot — fichier statique servi à la racine (client/public/naturobot.jpg).
@@ -291,7 +292,7 @@ async function waitForSaved(
 
 type Send = { message: string; discussionId: number | null; lastId?: number; regenerate?: boolean };
 /** Question dont la réponse s'est perdue en route, la connexion ayant coupé. */
-type Lost = { id: number; lastId?: number; message: string };
+type Lost = { id: number; lastId?: number; message: string; regenerate?: boolean };
 const CHECKING = "La connexion a coupé. On vérifie si la réponse est arrivée…";
 
 function Chat() {
@@ -458,6 +459,10 @@ function Chat() {
           acc += dec.decode(value, { stream: true });
           if (!frame) frame = requestAnimationFrame(flush);
         }
+        if (acc.endsWith(REGENERATION_FAILED)) {
+          acc = "";
+          throw new Error("Régénération interrompue, la réponse précédente est conservée.");
+        }
         if (!acc.trim()) throw new Error("Naturobot n'a pas pu répondre. Réessayez dans un instant.");
         return { id, saved: true };
       } catch (e) {
@@ -470,9 +475,7 @@ function Chat() {
         // Coupée avant le premier mot (aucun statut) ou pendant la lecture (message du navigateur, en anglais).
         const cut = reading ? e instanceof TypeError : (e as { status?: number }).status === undefined;
         if (!cut) throw e;
-        throw regenerate
-          ? new Error("Régénération interrompue, la réponse précédente est conservée.")
-          : Object.assign(new Error(CHECKING), { cut });
+        throw Object.assign(new Error(CHECKING), { cut });
       } finally {
         if (frame) cancelAnimationFrame(frame);
         flush();
@@ -500,13 +503,10 @@ function Chat() {
       setLiveMsg(check ? CHECKING : "");
       queryClient.invalidateQueries({ queryKey: ["/api/ai-usage"] });
       if (!check) toast({ title: "Pas de réponse de Naturobot", description: e.message, variant: "destructive" });
-      if (regenerate) {
-        if (id != null) queryClient.invalidateQueries({ queryKey: messagesKey(id) });
-        return;
-      }
-      // La question n'est pas perdue : elle revient dans la saisie de sa discussion.
-      setInput((cur) => cur || message, id);
-      if (check) setLost({ id, lastId, message });
+      // La question n'est pas perdue : elle revient dans la saisie de sa discussion. Régénérée, elle est encore dans le fil.
+      if (!regenerate) setInput((cur) => cur || message, id);
+      else if (id != null) queryClient.invalidateQueries({ queryKey: messagesKey(id) });
+      if (check) setLost({ id, lastId, message, regenerate });
     },
     onSettled: () => { busyRef.current = false; },
   });
@@ -531,7 +531,12 @@ function Chat() {
       if (left) return;
       setLost(null);
       setLiveMsg(fresh ? "Réponse de Naturobot reçue." : "");
-      if (!fresh) return void toast({ title: "La réponse n'est pas arrivée", description: "Vous pouvez renvoyer votre question.", variant: "destructive" });
+      if (!fresh) {
+        return void toast({
+          title: "La réponse n'est pas arrivée", variant: "destructive",
+          description: lost.regenerate ? "La réponse précédente est conservée." : "Vous pouvez renvoyer votre question.",
+        });
+      }
       // La question quitte la saisie, sauf si elle a été modifiée entre-temps.
       if (fresh.slice(-2).some((m) => m.role === "user" && m.content === lost.message)) setInput((cur) => (cur === lost.message ? "" : cur), lost.id);
       queryClient.invalidateQueries({ queryKey: DISCUSSIONS_KEY, exact: true });
@@ -697,7 +702,7 @@ function Chat() {
   }
   function regenerate() {
     if (busyRef.current || !canRegenerate) return;
-    start({ message: messages[messages.length - 2].content, discussionId: selectedId, regenerate: true });
+    start({ message: messages[messages.length - 2].content, discussionId: selectedId, lastId: messages[messages.length - 1].id, regenerate: true });
   }
   // Référence fixe : sinon la dernière réponse se redessine à chaque lettre tapée.
   const regenerateRef = useRef(regenerate);
@@ -1006,8 +1011,7 @@ function Chat() {
 // Lot 1 (action 7) — gating interface : écran payant remplacé par un état bloqué
 // explicite (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
 export default function ChatGated() {
-  const { user } = useAuth();
-  if (user && !user.hasFullAccess) {
+  if (useLocked()) {
     return <FeatureGate feature="Naturobot" description="L'assistant IA Naturobot est réservé à l'abonnement Naturo Pro." />;
   }
   return <Chat />;

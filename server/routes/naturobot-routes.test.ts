@@ -16,7 +16,7 @@ import { aiUsageDay, reserveAiCredit } from "./helpers/ai-credit";
 import { AI_DAILY_LIMIT } from "../mistral";
 import { retrieveRelevantChunks, invalidateVectorCache } from "../rag";
 import { ASSISTANT_THEMES } from "@shared/assistant-themes";
-import { DISCUSSION_DEFAULT_TITLE } from "@shared/naturobot";
+import { DISCUSSION_DEFAULT_TITLE, REGENERATION_FAILED } from "@shared/naturobot";
 
 const realFetch = globalThis.fetch;
 const realKey = process.env.OPENROUTER_API_KEY;
@@ -112,18 +112,34 @@ test("flux coupé : la réponse partielle est gardée, et le dit", async (t) => 
   assert.match(saved.content, /interrompue/);
 });
 
-test("régénération coupée : la connexion est rompue, l'ancienne réponse reste", async (t) => {
+test("régénération coupée par l'IA : l'écran l'apprend, l'ancienne réponse reste", async (t) => {
   t.mock.method(console, "error", () => {});
   const d = await newDiscussion();
   await call("POST", `/api/discussions/${d.id}/messages`, { message: "Une question assez longue" }).then((r) => r.text());
   chat = () => sse(delta("Moitié"), { error: { message: "surcharge" } });
-  await assert.rejects(async () => { await (await call("POST", `/api/discussions/${d.id}/regenerate`)).text(); });
+  assert.ok((await (await call("POST", `/api/discussions/${d.id}/regenerate`)).text()).endsWith(REGENERATION_FAILED));
   const rows = await storage.listDiscussionMessages(d.id);
   assert.deepEqual(rows.map((m) => m.content), ["Une question assez longue", "Réponse complète."]);
 
   chat = answer("Nouvelle réponse.");
   await call("POST", `/api/discussions/${d.id}/regenerate`).then((r) => r.text());
   assert.deepEqual((await storage.listDiscussionMessages(d.id)).map((m) => m.content), ["Une question assez longue", "Nouvelle réponse."]);
+});
+
+test("régénération relancée avant la fin de la première : un seul échange reste", async () => {
+  const d = await newDiscussion();
+  await call("POST", `/api/discussions/${d.id}/messages`, { message: "Une question assez longue" }).then((r) => r.text());
+  let release = () => {};
+  const slow = new Promise<void>((r) => { release = r; });
+  chat = async () => { await slow; return answer("Première.")(); };
+  const already = sent.filter((b) => b.stream).length;
+  const first = call("POST", `/api/discussions/${d.id}/regenerate`).then((r) => r.text());
+  await until(async () => sent.filter((b) => b.stream).length > already);
+  chat = answer("Seconde.");
+  await call("POST", `/api/discussions/${d.id}/regenerate`).then((r) => r.text());
+  release();
+  await first;
+  assert.deepEqual((await storage.listDiscussionMessages(d.id)).map((m) => m.content), ["Une question assez longue", "Seconde."]);
 });
 
 test("rien produit : message lisible, crédit rendu, rien d'enregistré", async (t) => {

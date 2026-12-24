@@ -86,6 +86,12 @@ const refreshUsage = () => queryClient.invalidateQueries({ queryKey: ["/api/ai-u
 
 const CHANNEL_LABELS: Record<string, string> = { instagram: "Instagram", facebook: "Facebook" };
 const isFormat = (f: string): f is ContentFormat => f in FORMAT_LABELS;
+const channelLabel = (p: ContentPost) => CHANNEL_LABELS[p.channel] ?? p.channel;
+const formatLabel = (p: ContentPost) => (isFormat(p.format) ? FORMAT_LABELS[p.format] : p.format);
+function ChannelIcon({ post, className }: { post: ContentPost; className: string }) {
+  const Icon = post.channel === "facebook" ? Facebook : Instagram;
+  return <Icon className={`shrink-0 ${className}`} aria-hidden="true" />;
+}
 const isChannel = (c: string): c is Channel => c === "instagram" || c === "facebook";
 const NOT_AUTOMATIC = "Rien n'est publié automatiquement : c'est vous qui publiez.";
 const CHIP = "rounded-md px-3 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 tactile:min-h-11";
@@ -500,7 +506,7 @@ function StudioContenu() {
                 ) : (
                   <p className="mb-2 text-xs text-muted-foreground">Choisissez d'abord un sujet à l'étape 1.</p>
                 )}
-                <Button size="lg" className="w-full" disabled={!canGenerate}
+                <Button size="lg" variant={unsaved && !streaming ? "outline" : "default"} className="w-full" disabled={!canGenerate}
                   onClick={() => void generate()} data-testid="button-generate-content">
                   {streaming ? <Loader2 className="animate-spin" /> : <Send />}
                   {streaming ? "Rédaction en cours…" : "Générer"}
@@ -907,10 +913,11 @@ function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; on
 
   /** `row` : une ligne entière (liste du jour) ; sinon une étiquette dans une case du mois. */
   const postButton = (p: ContentPost, row: boolean) => (
-    <button key={p.id} type="button" onClick={() => onOpen(p.id)} title={`${p.title} · ${STATUS_LABELS[p.status] || p.status}`}
+    <button key={p.id} type="button" onClick={() => onOpen(p.id)} title={`${p.title} · ${channelLabel(p)} · ${STATUS_LABELS[p.status] || p.status}`}
       className={`flex w-full gap-1.5 rounded-sm bg-secondary/60 text-left leading-tight hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${row ? "min-h-9 items-center px-3 text-sm tactile:min-h-11" : "items-start px-1.5 py-0.5 text-xs"}`}
       data-testid={row && !phone ? `day-post-${p.id}` : `calendar-post-${p.id}`}>
       <StatusDot status={p.status} className={row ? "" : "mt-1"} />
+      <ChannelIcon post={p} className={row ? "h-4 w-4" : "mt-px h-3 w-3"} /><span className="sr-only">{channelLabel(p)}</span>
       <span className={row ? "min-w-0 flex-1 break-words py-1" : "line-clamp-2 min-w-0 break-words"}>{p.title || p.theme}</span>
       {row ? <span className="shrink-0 text-xs text-muted-foreground">{STATUS_LABELS[p.status]}</span> : null}
     </button>
@@ -987,7 +994,10 @@ function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; on
             <ul className="max-w-3xl divide-y divide-border">
               {undated.map((p) => (
                 <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
-                  <button type="button" className="min-w-[140px] flex-1 rounded-sm text-left text-sm hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11" onClick={() => onOpen(p.id)}><span className="line-clamp-2 break-words">{p.title}</span></button>
+                  <button type="button" className="min-w-[140px] flex-1 rounded-sm text-left text-sm hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11" onClick={() => onOpen(p.id)}>
+                    <span className="line-clamp-2 break-words">{p.title}</span>
+                    <span className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground"><ChannelIcon post={p} className="h-3.5 w-3.5" /> {channelLabel(p)} · {formatLabel(p)}</span>
+                  </button>
                   <PlanDate value={null} onCommit={(ms) => { if (ms) onPlan(p.id, ms); }} max={p.status === "publie" ? todayKey : undefined}
                     aria-label={`Date de publication de ${p.title}`} data-testid={`input-plan-${p.id}`} />
                 </li>
@@ -1017,7 +1027,6 @@ const PostCard = memo(function PostCard({ post: p, dateReset, practitionerName, 
   // Repliée : les trois premières lignes utiles, sans les lignes vides. « Copier » prend toujours le texte entier.
   const preview = plain.replace(/\n\s*\n/g, "\n");
   const long = plain.length > 200 || preview.split("\n").length > 3;
-  const ChannelIcon = p.channel === "facebook" ? Facebook : Instagram;
   const changed = editBody !== p.body || editTitle.trim() !== p.title;
   useUnsavedGuard(editing && changed);
   const published = p.status === "publie";
@@ -1030,8 +1039,8 @@ const PostCard = memo(function PostCard({ post: p, dateReset, practitionerName, 
         <div className="min-w-0 max-w-full lg:flex-1">
           <h2 className="break-words text-base">{p.title}</h2>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            <Badge variant="secondary" className="gap-1"><ChannelIcon className="h-3 w-3" aria-hidden="true" /> {CHANNEL_LABELS[p.channel] ?? p.channel}</Badge>
-            <Badge variant="secondary">{isFormat(p.format) ? FORMAT_LABELS[p.format] : p.format}</Badge>
+            <Badge variant="secondary" className="gap-1"><ChannelIcon post={p} className="h-3 w-3" /> {channelLabel(p)}</Badge>
+            <Badge variant="secondary">{formatLabel(p)}</Badge>
             {p.slidesJson ? <Badge variant="secondary" className="gap-1" data-testid={`badge-visuals-${p.id}`}><ImageIcon className="h-3 w-3" aria-hidden="true" /> Visuels</Badge> : null}
             <span data-testid={`text-post-date-${p.id}`}>Créé le {formatDateCourteCabinet(p.createdAt)}</span>
           </div>

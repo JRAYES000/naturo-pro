@@ -28,8 +28,8 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { ToastAction } from "@/components/ui/toast";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useDialogGuard } from "@/hooks/use-dialog-guard";
+import { useLocked } from "@/hooks/use-locked";
 import { useToast } from "@/hooks/use-toast";
-import { useAuth } from "@/lib/auth";
 import { formatTarif } from "@/lib/format";
 import { isUsedUp, packageFormSchema, packageUpdateBody, remainingLabel, type PackageForm } from "@/lib/package-form";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -279,8 +279,7 @@ function PackageDialog({ pkg, initialClientId, clients, saving, onClose, onSave 
 
 // Écran payant remplacé par un état bloqué explicite pour un compte gratuit, jamais un bouton mort.
 export default function PackagesGated() {
-  const { user } = useAuth();
-  if (user && !user.hasFullAccess) {
+  if (useLocked()) {
     return <FeatureGate feature="Les forfaits" description="La vente de forfaits de séances est réservée à l'abonnement Naturo Pro." />;
   }
   return <Packages />;

@@ -3,6 +3,8 @@ import { ageFromBirthDate } from "./solutions";
 
 /** Longueur maximale d'une question. */
 export const CHAT_MAX_CHARS = 4000;
+/** Fin d'une régénération que l'IA n'a pas menée au bout : l'ancienne réponse reste. */
+export const REGENERATION_FAILED = "\n@@INTERROMPUE@@";
 export const CHAT_TOO_LONG_MESSAGE = "Trop long : 4 000 caractères au maximum. Coupez votre question en deux messages.";
 
 /** Titre d'une discussion tant que l'IA n'en a pas proposé un. */

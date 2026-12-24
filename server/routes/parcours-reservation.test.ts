@@ -320,11 +320,14 @@ test("adresse jamais confirmée : aucun e-mail à la praticienne ne dit quoi que
   const facture = await storage.createInvoice({
     userId, number: `FACT-NC-${now}`, docType: "invoice", status: "sent", issueDate: now, clientFirstName: "Léa", clientLastName: "Bernard",
     subtotalCents: 6000, vatCents: 0, totalCents: 6000, vatRate: 0, vatEnabled: false, createdAt: now, updatedAt: now,
+    publicToken: `${now}`.padStart(32, "a"),
   } as any);
-  await reglerFactureDepuisSession(await user(), { id: `cs_nc_${now}`, payment_status: "paid", amount_total: 6000, metadata: { kind: "invoice", invoiceId: String(facture.id) } });
+  // Sans abonnement, le lien d'ordinaire est public.
+  await reglerFactureDepuisSession({ ...(await user())!, plan: "free" }, { id: `cs_nc_${now}`, payment_status: "paid", amount_total: 6000, metadata: { kind: "invoice", invoiceId: String(facture.id) } });
   const [reglee] = await recus();
   assert.match(reglee.subject, /FACT-NC-\d+ réglée en ligne/);
   assert.doesNotMatch(reglee.subject + reglee.html, secret);
+  assert.doesNotMatch(reglee.html, /api\/public\/doc/, "ce lien ouvre la facture sans connexion");
 
   await sendToPractitioner(await user(), { subject: "Un mois offert", html: "", text: "" }, "essai", undefined, { anonymous: true });
   assert.equal((await recus())[0].subject, "Un mois offert");
