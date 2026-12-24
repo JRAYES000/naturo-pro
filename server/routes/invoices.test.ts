@@ -13,6 +13,7 @@ import { registerInvoiceRoutes } from "./invoices";
 import { registerPackageRoutes } from "./packages";
 import { registerStatsRoutes } from "./stats";
 import { getClientEmailConfig } from "./helpers/email-sending";
+import { syncDraftPayment } from "./helpers/invoices";
 
 let user: any;
 let other: any;
@@ -189,6 +190,104 @@ test("devis : partagé il est envoyé, corrigible tant qu'il n'est pas accepté,
   assert.equal(a.data.id, b.data.id);
   assert.match(a.data.notes, /^Selon devis DEVIS-.*\.\nPrévoir une tenue souple\.$/);
   assert.equal((await call("PATCH", `/api/invoices/${q.id}`, { status: "draft" })).status, 409, "un devis accepté est une pièce à garder");
+});
+
+test("un devis sort du brouillon à l'identité du jour, par le statut comme par la conversion", async () => {
+  const identity = async (id: number) => JSON.parse((await storage.getInvoice(id))!.practitionerSnapshot!).companyName;
+  const quotes = [];
+  for (let i = 0; i < 4; i++) quotes.push(await draft({ docType: "devis" }));
+  await storage.updateUser(user.id, { billingCompanyName: "Cabinet du Tilleul" } as any);
+  const [sent, accepted, converted, untouched] = quotes;
+  assert.equal((await call("PATCH", `/api/invoices/${sent.id}`, { status: "sent" })).status, 200);
+  assert.equal((await call("PATCH", `/api/invoices/${accepted.id}`, { status: "accepted" })).status, 200);
+  assert.equal((await call("POST", `/api/invoices/${converted.id}/convert`)).status, 201);
+  for (const q of [sent, accepted, converted]) assert.equal(await identity(q.id), "Cabinet du Tilleul");
+
+  // Une fois sorti du brouillon, il ne bouge plus.
+  await storage.updateUser(user.id, { billingCompanyName: "Autre nom" } as any);
+  await call("PATCH", `/api/invoices/${sent.id}`, { status: "accepted" });
+  await call("POST", `/api/invoices/${accepted.id}/convert`);
+  assert.equal(await identity(sent.id), "Cabinet du Tilleul");
+  assert.equal(await identity(accepted.id), "Cabinet du Tilleul");
+  await call("PATCH", `/api/invoices/${untouched.id}`, { notes: "x" });
+  assert.notEqual(await identity(untouched.id), "Autre nom");
+  await storage.updateUser(user.id, { billingCompanyName: null } as any);
+});
+
+test("facture et lignes : tout ou rien", async () => {
+  const count = async () => (await storage.listInvoices(user.id, {} as any)).length;
+  const { items: _items, id: _id, ...header } = await draft();
+  const before = await count();
+  await assert.rejects(storage.createInvoiceWithItems({ ...header, number: `T-${Date.now()}` }, [
+    { position: 0, description: "Bilan", quantity: 1, unitPriceCents: 7000, totalCents: 7000 },
+    { position: 1, description: null as any, quantity: 1, unitPriceCents: 1, totalCents: 1 },
+  ]));
+  assert.equal(await count(), before, "un brouillon chiffré et sans ligne restait en base");
+});
+
+test("devis : un numéro pris entre-temps fait essayer le suivant, lignes comprises", async (t) => {
+  const first = await draft({ docType: "devis" });
+  // Liste lue avant que l'autre création n'aboutisse.
+  t.mock.method(storage, "listInvoiceNumbers", async () => []);
+  const second = await draft({ docType: "devis", items: [line(100), line(200)] });
+  assert.notEqual(second.number, first.number);
+  assert.equal(second.items.length, 2);
+});
+
+test("deux onglets enregistrent le même brouillon : un seul jeu de lignes, celui du total ; émis entre-temps, il ne se réécrit pas", async (t) => {
+  const d = await draft();
+  // La base de production répond après un aller-retour : les requêtes s'y entremêlent, pas avec SQLite.
+  const read = storage.getInvoiceItems.bind(storage);
+  t.mock.method(storage, "getInvoiceItems", async (id: number) => { const r = await read(id); await new Promise((done) => setTimeout(done, 5)); return r; });
+  await Promise.all([1000, 2000, 3000].map((p) => call("PATCH", `/api/invoices/${d.id}`, { items: [line(p), line(p)] })));
+  const { data } = await call("GET", `/api/invoices/${d.id}`);
+  assert.equal(data.items.length, 2);
+  assert.equal(data.totalCents, data.items[0].unitPriceCents * 2);
+
+  const [issue] = await Promise.all([
+    call("POST", `/api/invoices/${d.id}/issue`), call("PATCH", `/api/invoices/${d.id}`, { items: [line(9900)] }),
+  ]);
+  const after = (await call("GET", `/api/invoices/${d.id}`)).data;
+  assert.equal(after.totalCents, after.items.reduce((s: number, i: any) => s + i.totalCents, 0));
+  assert.equal(issue.status, 200, JSON.stringify(issue.data));
+});
+
+test("règlement de la séance changé après coup : le brouillon le suit, sans toucher aux lignes ni à une facture émise", async () => {
+  const appt = await appointment();
+  const { data: d } = await call("POST", `/api/invoices/from-appointment/${appt.id}`);
+  assert.equal(d.prepaidCents, null);
+  const settle = async (patch: object) => {
+    await syncDraftPayment((await storage.updateAppointment(appt.id, patch as any))!);
+    return (await storage.getInvoice(d.id))!;
+  };
+  let inv = await settle({ paymentStatus: "partial", paymentAmountCents: 2000 });
+  assert.deepEqual([inv.prepaidCents, inv.paidAt], [2000, null]);
+  inv = await settle({ paymentStatus: "paid", paymentAmountCents: 7000 });
+  assert.deepEqual([inv.totalCents, inv.prepaidCents, inv.paidAt, inv.paymentMethod], [7000, 7000, appt.startAt, null]);
+  // Le mode choisi à la main reste, le règlement n'ayant pas changé.
+  await storage.updateInvoice(inv.id, { paymentMethod: "check", paidAt: 5 });
+  inv = await settle({ paymentStatus: "paid", paymentAmountCents: 7000 });
+  assert.deepEqual([inv.paymentMethod, inv.paidAt], ["check", 5]);
+  inv = await settle({ paymentStatus: "unpaid", paymentAmountCents: 0 });
+  assert.deepEqual([inv.prepaidCents, inv.paidAt, inv.paymentMethod], [null, null, null]);
+  // Un produit ajouté au brouillon n'est pas couvert par le prix de la séance.
+  await call("PATCH", `/api/invoices/${d.id}`, { items: [line(7000), line(1500, "Tisane")] });
+  inv = await settle({ paymentStatus: "paid", paymentAmountCents: 7000 });
+  assert.deepEqual([inv.totalCents, inv.prepaidCents, inv.paidAt], [8500, 7000, null]);
+  assert.equal((await call("POST", `/api/invoices/${d.id}/issue`)).data.status, "issued");
+  inv = await settle({ paymentStatus: "unpaid", paymentAmountCents: 0 });
+  assert.equal(inv.prepaidCents, 7000, "une facture émise ne bouge plus");
+});
+
+test("acompte en ligne complété au cabinet : réglé le jour de la séance, pas par carte à la réservation", async () => {
+  const appt = await appointment({ paymentStatus: "partial", paymentAmountCents: 2000, depositAmountCents: 2000, stripeSessionId: `cs_b_${Date.now()}` });
+  const { data: d } = await call("POST", `/api/invoices/from-appointment/${appt.id}`);
+  await storage.updateAppointment(appt.id, { paymentStatus: "paid", paymentAmountCents: 7000 } as any);
+  // Rouvrir la facture depuis l'agenda rattrape aussi un brouillon resté en arrière.
+  const again = await call("POST", `/api/invoices/from-appointment/${appt.id}`);
+  assert.equal(again.data.id, d.id);
+  assert.deepEqual([again.data.prepaidCents, again.data.paidAt, again.data.paymentMethod], [7000, appt.startAt, null]);
+  assert.equal((await call("POST", `/api/invoices/${d.id}/issue`)).data.status, "paid");
 });
 
 test("envoi refusé : la facture est émise, le message le dit, et le renvoi réussit", async () => {
