@@ -678,7 +678,7 @@ function InvoiceEditor() {
                 size="sm"
                 onClick={() => avoirMut.mutate()}
                 disabled={avoirMut.isPending}
-                className="shrink-0 border-amber-300 bg-white hover:bg-amber-100"
+                className="shrink-0 border-amber-300 bg-white hover:bg-amber-100 dark:text-amber-900"
                 data-testid="button-create-avoir"
               >
                 {avoirMut.isPending ? "Création…" : "Créer un avoir"}

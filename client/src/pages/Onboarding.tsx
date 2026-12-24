@@ -210,7 +210,7 @@ export default function Onboarding() {
                       className={`px-4 py-2 rounded-full text-sm font-semibold border transition ${
                         active
                           ? "text-white"
-                          : "bg-white text-foreground border-border hover:bg-secondary"
+                          : "bg-card text-foreground border-border hover:bg-secondary"
                       }`}
                       style={
                         active
