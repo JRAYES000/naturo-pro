@@ -131,19 +131,22 @@ function Solutions() {
   const [catFilter, setCatFilter] = useState<string>("all");
   const [profile, setProfile] = useState<SafetyKey[]>([]);
   const [profileOpen, setProfileOpen] = useState(false);
+  // « Afficher quand même » : la fiche contre-indiquée se montre, profil toujours coché, donc avec son alerte.
+  const [showHidden, setShowHidden] = useState(false);
+  const hidingProfile = showHidden ? NO_PROFILE : profile;
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [editing, setEditing] = useState<Editing | null>(null);
 
   // La recherche couvre aussi précautions, usage et forme, sans accents ; catégorie
   // et profil se cumulent avec le texte tapé sans l'écraser.
   const filtered = useMemo(
-    () => filterSolutions(solutions, { search, category: catFilter, profile }),
-    [solutions, search, catFilter, profile],
+    () => filterSolutions(solutions, { search, category: catFilter, profile: hidingProfile }),
+    [solutions, search, catFilter, hidingProfile],
   );
   // Compteurs des onglets : recherche et profil appliqués, catégorie non.
   const counts = useMemo(
-    () => countByCategory(filterSolutions(solutions, { search, profile })),
-    [solutions, search, profile],
+    () => countByCategory(filterSolutions(solutions, { search, profile: hidingProfile })),
+    [solutions, search, hidingProfile],
   );
   const hiddenByProfile = useMemo(
     () => (profile.length ? filterSolutions(solutions, { search, category: catFilter }).length - filtered.length : 0),
@@ -184,6 +187,7 @@ function Solutions() {
   }
 
   function toggleProfile(k: SafetyKey) {
+    setShowHidden(false);
     setProfile((p) => (p.includes(k) ? p.filter((x) => x !== k) : [...p, k]));
   }
 
@@ -199,6 +203,7 @@ function Solutions() {
     setSearch("");
     setCatFilter("all");
     setProfile([]);
+    setShowHidden(false);
   }
 
   // Rien à montrer parce que le profil masque tout : le dire, avec la raison, plutôt que « aucune solution ».
@@ -295,7 +300,9 @@ function Solutions() {
       </div>
       {profile.length > 0 && !hiddenOnly && (
         <p className="mb-3 text-sm text-muted-foreground" role="status" data-testid="text-profile-note">
-          {hiddenByProfile > 0
+          {showHidden
+            ? "Fiches contre-indiquées affichées, avec leur alerte. "
+            : hiddenByProfile > 0
             ? `${hiddenByProfile} fiche${hiddenByProfile > 1 ? "s" : ""} contre-indiquée${hiddenByProfile > 1 ? "s" : ""} masquée${hiddenByProfile > 1 ? "s" : ""}. `
             : "Aucune fiche contre-indiquée dans cette sélection. "}
           Les fiches à prudence restent visibles et sont signalées.
@@ -311,7 +318,7 @@ function Solutions() {
           icon={AlertTriangle}
           title={hiddenByProfile > 1 ? `${hiddenByProfile} fiches masquées` : "Fiche masquée"}
           description={`Contre-indiquée${hiddenByProfile > 1 ? "s" : ""} pour : ${hiddenLabels.join(", ")}.`}
-          action={<Button variant="outline" onClick={() => setProfile([])} data-testid="button-show-hidden">Afficher quand même</Button>}
+          action={<Button variant="outline" onClick={() => setShowHidden(true)} data-testid="button-show-hidden">Afficher quand même</Button>}
           testid="empty-solutions"
         />
       ) : filtered.length === 0 ? (
@@ -356,9 +363,9 @@ function Solutions() {
                         </span>
                       </div>
                       {alerts.length > 0 && (
-                        <p className="mt-1 flex items-start gap-1.5 text-sm font-semibold text-amber-800 dark:text-amber-300" data-testid={`badge-prudence-${s.id}`}>
+                        <p className={`mt-1 flex items-start gap-1.5 text-sm font-semibold ${alerts[0].level === "ci" ? "text-destructive" : "text-amber-800 dark:text-amber-300"}`} data-testid={`badge-prudence-${s.id}`}>
                           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>Prudence : {alerts.map((a) => SAFETY_LABELS[a.key].toLowerCase()).join(", ")}</span>
+                          <span>{alertText(alerts)}</span>
                         </p>
                       )}
                       {!open && s.properties && <p className="text-sm text-muted-foreground mt-0.5 line-clamp-1">{s.properties}</p>}
@@ -481,7 +488,9 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
     <Dialog open onOpenChange={(o) => { if (!o) void requestClose(); }}>
       <DialogContent className="flex max-w-3xl flex-col gap-0 p-0 sm:p-0" aria-describedby={undefined} {...dialogProps}>
         <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-14 sm:px-6"><DialogTitle>{editing.title}</DialogTitle></DialogHeader>
-        <fieldset disabled={aiMut.isPending} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+        {/* Le défilement est sur le div : un fieldset ne se laisse pas rétrécir dans une colonne flex. */}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
+        <fieldset disabled={aiMut.isPending} className="min-w-0 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_14rem]">
             <Field label="Nom"><Input value={d.name} maxLength={255} onChange={(e) => set("name", e.target.value)} data-testid="input-solution-name" /></Field>
             <div className="space-y-1.5">
@@ -538,6 +547,7 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
           <Field label="Synergies" help="Noms de fiches, séparés par des virgules."><Input value={d.synergies} onChange={(e) => set("synergies", e.target.value)} /></Field>
           <Field label="Sources"><Textarea maxLength={2000} value={d.sources} onChange={(e) => set("sources", e.target.value)} placeholder="Ouvrage, monographie, formation…" /></Field>
         </fieldset>
+        </div>
         <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-3 sm:px-6">
           <Button variant="outline" onClick={() => void requestClose()} data-testid="button-cancel-solution">Annuler</Button>
           <Button onClick={() => mut.mutate()} disabled={!d.name.trim() || mut.isPending || aiMut.isPending} data-testid="button-save-solution">
@@ -551,6 +561,17 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
 
 // Lot 1 (action 7) — gating interface : écran payant remplacé par un état bloqué
 // explicite (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
+const NO_PROFILE: SafetyKey[] = [];
+
+/** « Contre-indiquée : grossesse. Prudence : diabète » */
+function alertText(alerts: ReturnType<typeof safetyAlerts>): string {
+  const part = (level: "ci" | "prudence", title: string) => {
+    const labels = alerts.filter((a) => a.level === level).map((a) => SAFETY_LABELS[a.key].toLowerCase());
+    return labels.length ? `${title} : ${labels.join(", ")}` : "";
+  };
+  return [part("ci", "Contre-indiquée"), part("prudence", "Prudence")].filter(Boolean).join(". ");
+}
+
 export default function SolutionsGated() {
   const { user } = useAuth();
   if (user && !user.hasFullAccess) {

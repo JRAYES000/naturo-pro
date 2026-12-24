@@ -136,6 +136,8 @@ function QuestionnaireForm({ url, data }: { url: string; data: PublicQuestionnai
   useEffect(() => { document.title = data.name; }, [data.name]);
 
   const submitMut = useMutation<unknown, ApiError>({
+    // Hors réseau, la requête part et échoue tout de suite : par défaut elle attendrait, bouton bloqué, sans un mot.
+    networkMode: "always",
     mutationFn: () => apiRequest("POST", url, { answers, ...(personal ? {} : { respondentName: respondentName.trim() }) }),
     onError: (e) => {
       const missing: string[] = e.body?.missingQuestionIds ?? [];
@@ -227,8 +229,8 @@ function QuestionnaireForm({ url, data }: { url: string; data: PublicQuestionnai
 
   return (
     <Page practitioner={practitioner}>
-      <div className="sticky top-16 z-20 border-b border-border bg-background px-4 py-2 sm:px-6" data-testid="anamnese-progress">
-        <div className="mx-auto max-w-2xl">
+      <div className="sticky top-16 z-20 border-b border-border bg-background py-2" data-testid="anamnese-progress">
+        <div className="mx-auto max-w-2xl px-4 sm:px-6">
           <div className="mb-1.5 flex min-h-5 items-center justify-between gap-3 text-xs text-muted-foreground">
             <span className="font-semibold tabular-nums">{answered} / {total} question{total > 1 ? "s" : ""}</span>
             <span role="status" data-testid="text-draft-state">
