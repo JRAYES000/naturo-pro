@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { storage } from "../storage";
 import { registerAuthRoutes } from "./auth";
 import { registerTwoFactorRoutes } from "./two-factor";
+import { createContext } from "./_context";
 import { createTestUser, deleteTestUsers, fakeStripe, startTestApp, TEST_PASSWORD } from "../test-support";
 import { EXAMPLE_SERVICES, isExampleCatalog, isExampleHours } from "@shared/account";
 
@@ -16,7 +17,7 @@ const registered: number[] = [];
 
 before(async () => {
   app = await startTestApp((a) => {
-    registerAuthRoutes(a, { authLimiter: pass, loginLimiter: pass, signupLimiter: pass } as any);
+    registerAuthRoutes(a, { authLimiter: pass, loginLimiter: pass, loginIpLimiter: pass, signupLimiter: pass, verifyEmailLimiter: pass } as any);
     registerTwoFactorRoutes(a);
   });
 });
@@ -69,6 +70,25 @@ test("connexion : un ancien mot de passe court marche encore, une demande mal fo
   assert.equal((await login({ email: "inconnue@example.invalid", password: "faux" })).status, 401);
   for (const body of [{}, { email: ["a"], password: "x" }, { email: u.email, password: { $gt: "" } }]) {
     assert.equal((await login(body)).status, 400);
+  }
+});
+
+test("salle de formation : un compte bloqué ne bloque pas les autres, et les confirmations ne ferment pas l'inscription", async () => {
+  const room = await startTestApp((a) => registerAuthRoutes(a, createContext()));
+  try {
+    const [clumsy, neighbour] = [await createTestUser(), await createTestUser()];
+    const login = (email: string, password: string) => room.anonymous("POST", "/api/auth/login", { email, password });
+    for (let i = 0; i < 10; i++) assert.equal((await login(i % 2 ? ` ${clumsy.email.toUpperCase()} ` : clumsy.email, "faux")).status, 401);
+    assert.equal((await login(clumsy.email, TEST_PASSWORD)).status, 429, "le compte visé est protégé");
+    for (let i = 0; i < 12; i++) assert.equal((await login(neighbour.email, TEST_PASSWORD)).status, 200, "sa voisine entre, et ses succès ne comptent pas");
+    for (let i = 0; i < 50; i++) assert.equal((await login(`inconnue-${i}@example.invalid`, "faux")).status, 401);
+    assert.equal((await login(neighbour.email, TEST_PASSWORD)).status, 429, "soixante échecs ferment l'adresse IP");
+
+    for (let i = 0; i < 100; i++) assert.equal((await room.anonymous("POST", "/api/auth/verify-email/jeton-inconnu-0000")).status, 404);
+    assert.equal((await room.anonymous("POST", "/api/auth/verify-email/jeton-inconnu-0000")).status, 429);
+    assert.equal((await room.anonymous("POST", "/api/auth/register", {})).status, 400, "l'inscription a son propre compteur");
+  } finally {
+    await room.close();
   }
 });
 
@@ -150,6 +170,44 @@ test("mise en route : la prestation saisie remplace un exemple au lieu de s'ajou
   const call = await app.as(u);
   await call("POST", "/api/auth/onboarding", { firstCategory: { name: "Consultation découverte", durationMinutes: 45, priceCents: 6000 } });
   assert.deepEqual((await storage.listCategories(u.id)).map((c) => c.name).sort(), ["Bilan vitalité", "Consultation découverte", "Séance de suivi"]);
+});
+
+test("supprimer un compte à deux abonnements arrête les deux, ou ne supprime rien", async () => {
+  process.env.STRIPE_SUBSCRIPTION_SECRET_KEY = "sk_test_suppression";
+  const u = await createTestUser({ plan: "active", stripeSubscriptionId: "sub_b", stripeCustomerId: "cus_b" });
+  const open: Record<string, string> = { sub_a: "cus_a", sub_b: "cus_b" };
+  let stuck = "sub_a";
+  const stripe = fakeStripe(({ method, path, params }) => {
+    if (path === "/customers") return { data: params.get("email") === u.email ? [{ id: "cus_a" }, { id: "cus_b" }] : [] };
+    if (path === "/subscriptions") {
+      return { data: Object.keys(open).filter((id) => open[id] === params.get("customer"))
+        .map((id) => ({ id, status: "active", customer: open[id], metadata: { userId: String(u.id) } })) };
+    }
+    const id = path.split("/")[2];
+    if (id === stuck) return { status: 500, body: { error: { message: "panne" } } };
+    if (!open[id]) return { status: 404, body: { error: { code: "resource_missing", message: "No such subscription" } } };
+    if (method === "DELETE") delete open[id];
+    return { id, status: "canceled" };
+  });
+  try {
+    const remove = async () => (await app.as(u))("DELETE", "/api/auth/me", { password: TEST_PASSWORD, confirm: true });
+    assert.equal((await remove()).status, 502);
+    assert.ok(await storage.getUserById(u.id));
+    stuck = "";
+    assert.equal((await remove()).status, 200);
+    assert.deepEqual(open, {}, "plus rien ne sera prélevé");
+
+    // Ancienne abonnée, sans abonnement connu : une panne de Stripe ne retient pas son compte.
+    stripe.restore();
+    const down = fakeStripe(() => ({ status: 500, body: { error: { message: "panne" } } }));
+    try {
+      const old = await createTestUser({ plan: "free", stripeCustomerId: "cus_ancienne" });
+      assert.equal((await (await app.as(old))("DELETE", "/api/auth/me", { password: TEST_PASSWORD, confirm: true })).status, 200);
+    } finally { down.restore(); }
+  } finally {
+    stripe.restore();
+    delete process.env.STRIPE_SUBSCRIPTION_SECRET_KEY;
+  }
 });
 
 test("supprimer son compte arrête l'abonnement ; Stripe en panne, rien n'est supprimé", async () => {
