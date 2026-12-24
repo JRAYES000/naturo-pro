@@ -100,7 +100,8 @@ export function registerClientRoutes(app: Express): void {
   // Import CSV de coordonnées (Lot 3) — la vraie barrière d'entrée depuis
   // Excel/carnet. Coordonnées uniquement, jamais de champ santé.
   app.post("/api/clients/import", requireAuth, async (req: AuthedRequest, res) => {
-    const schema = z.object({ csv: z.string().min(1).max(500_000) });
+    // `apercu` : même lecture, même tri, rien d'écrit. La praticienne voit ce qui va entrer.
+    const schema = z.object({ csv: z.string().min(1).max(500_000), apercu: z.boolean().default(false) });
     const parsed = schema.safeParse(req.body ?? {});
     if (!parsed.success) return res.status(400).json({ message: "Fichier CSV manquant ou trop volumineux" });
 
@@ -126,7 +127,7 @@ export function registerClientRoutes(app: Express): void {
         continue;
       }
       try {
-        await storage.createClient(req.userId!, { firstName: row.firstName, lastName: row.lastName, email: row.email, phone: row.phone } as any);
+        if (!parsed.data.apercu) await storage.createClient(req.userId!, { firstName: row.firstName, lastName: row.lastName, email: row.email, phone: row.phone } as any);
       } catch (e) {
         echecsDeSuite++;
         console.error(`[import-clients] user=${req.userId} ligne=${row.ligne} :`, errorSummary(e));
@@ -142,6 +143,8 @@ export function registerClientRoutes(app: Express): void {
     avertissements.sort((a, b) => a.ligne - b.ligne);
     res.json({
       ok: true,
+      apercu: parsed.data.apercu,
+      exemples: parsed.data.apercu ? result.rows.slice(0, 5) : undefined,
       crees,
       doublons,
       ignorees,

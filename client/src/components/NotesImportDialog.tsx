@@ -6,131 +6,187 @@
  */
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Sparkles, Upload, Trash2, Loader2 } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FileText, Loader2, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { AutoTextarea } from "@/components/AutoTextarea";
+import { Field } from "@/components/Field";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useBackGuard } from "@/hooks/use-back-guard";
+import { useConfirm } from "@/hooks/use-confirm";
 import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { readAsBase64 } from "@/lib/read-file";
 
-const FIELDS: Array<[keyof Consultation, string]> = [
+const FIELDS = [
   ["motif", "Motif"], ["anamnese", "Anamnèse"], ["bilan", "Bilan"], ["conseilsAlimentaires", "Conseils alimentaires"],
   ["hygieneDeVie", "Hygiène de vie"], ["suivi", "Suivi"], ["notesLibres", "Notes libres"],
-];
+] as const;
+type FieldKey = (typeof FIELDS)[number][0];
+type Consultation = { date: string | null } & Record<FieldKey, string>;
+/** `shown` : rubriques ouvertes à l'arrivée. Vider l'une d'elles ne la fait pas disparaître. */
+type Item = Consultation & { key: number; shown: FieldKey[] };
 
-interface Consultation {
-  date: string | null;
-  motif: string; anamnese: string; bilan: string; conseilsAlimentaires: string; hygieneDeVie: string; suivi: string; notesLibres: string;
-}
+const MAX_BYTES = 5 * 1024 * 1024;
+const localToday = () => new Date().toLocaleDateString("en-CA");
+const isFilled = (c: Consultation) => FIELDS.some(([k]) => c[k].trim());
+const count = (n: number) => `${n} consultation${n > 1 ? "s" : ""}`;
 
 export function NotesImportDialog({ clientId, open, onClose }: { clientId: number; open: boolean; onClose: () => void }) {
   const { toast } = useToast();
+  const confirm = useConfirm();
   const [text, setText] = useState("");
   const [file, setFile] = useState<{ filename: string; mimeType: string; dataBase64: string } | null>(null);
-  const [items, setItems] = useState<Consultation[] | null>(null);
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [partial, setPartial] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const today = localToday();
 
-  const reset = () => { setText(""); setFile(null); setItems(null); };
-  const close = () => { reset(); onClose(); };
+  const reset = () => { setText(""); setFile(null); setItems(null); setTruncated(false); setPartial(""); };
+  const discard = () => confirm({
+    title: "Abandonner cet import ?", description: "Les consultations relues et non enregistrées seront perdues.",
+    confirmLabel: "Abandonner", cancelLabel: "Continuer", destructive: true,
+  });
 
   const analyse = useMutation({
     mutationFn: async () => (await apiRequest("POST", `/api/clients/${clientId}/import-notes`, file ? { file } : { text })).json(),
     onSuccess: (r: { consultations: Consultation[]; truncated: boolean }) => {
-      setItems(r.consultations);
-      if (r.truncated) toast({ title: "Texte long", description: "Seul le début (40 000 caractères) a été analysé : importez le reste dans un second temps." });
+      setItems(r.consultations.map((c, key) => ({ ...c, key, shown: FIELDS.filter(([k]) => k === "motif" || c[k]).map(([k]) => k) })));
+      setTruncated(r.truncated);
     },
-    onError: (e: any) => toast({ title: "Analyse impossible", description: e.message, variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Analyse impossible", description: e.message, variant: "destructive" }),
   });
   const save = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/clients/${clientId}/import-notes/save`, { consultations: items })).json(),
-    onSuccess: (r: { created: number }) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/clients", clientId, "notes"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/clients", clientId, "appointments"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/clients", clientId, "followups"] });
-      toast({ title: "Notes importées", description: `${r.created} consultation(s) ajoutée(s) à l'historique.`, variant: "success" });
-      close();
+    mutationFn: async (filled: Item[]) => {
+      const consultations = filled.map(({ key: _key, shown: _shown, ...c }) => c);
+      return { filled, ...(await (await apiRequest("POST", `/api/clients/${clientId}/import-notes/save`, { consultations })).json()) };
     },
-    onError: (e: any) => toast({ title: "Enregistrement impossible", description: e.message, variant: "destructive" }),
+    onSuccess: ({ filled, created, total }: { filled: Item[]; created: number; total: number }) => {
+      for (const part of ["notes", "appointments", "followups"]) void queryClient.invalidateQueries({ queryKey: ["/api/clients", clientId, part] });
+      if (created < total) {
+        // Les enregistrées sortent de la liste : recommencer ne les écrira pas deux fois.
+        setItems(filled.slice(created));
+        return setPartial(`${created} sur ${total} enregistrées. Celles qui restent sont ci-dessous : réessayez dans un instant.`);
+      }
+      toast({ title: "Notes importées", description: `${count(created)} dans l'historique.`, variant: "success" });
+      reset();
+      onClose();
+    },
+    onError: (e: Error) => toast({ title: "Rien n'a été enregistré", description: e.message, variant: "destructive" }),
   });
 
-  function onFile(f: File | undefined) {
+  async function onFile(f: File | undefined) {
+    if (fileRef.current) fileRef.current.value = "";
     if (!f) return;
-    if (f.size > 1.5 * 1024 * 1024) {
-      toast({ title: "Fichier trop volumineux", description: "1,5 Mo au maximum : copiez-collez plutôt le texte.", variant: "destructive" });
-      return;
+    if (f.size > MAX_BYTES) return toast({ title: "Fichier trop volumineux", description: "5 Mo au maximum : copiez-collez plutôt le texte.", variant: "destructive" });
+    try {
+      setFile({ filename: f.name, mimeType: f.type || "application/octet-stream", dataBase64: await readAsBase64(f) });
+    } catch (e) {
+      toast({ title: "Fichier illisible", description: (e as Error).message, variant: "destructive" });
     }
-    const reader = new FileReader();
-    reader.onload = () => setFile({ filename: f.name, mimeType: f.type || "application/octet-stream", dataBase64: String(reader.result).split(",")[1] || "" });
-    reader.readAsDataURL(f);
   }
-  const update = (i: number, patch: Partial<Consultation>) => setItems((list) => list && list.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+  const update = (key: number, patch: Partial<Item>) => setItems((list) => list && list.map((c) => (c.key === key ? { ...c, ...patch } : c)));
+
+  async function close() {
+    if (save.isPending) return false;
+    if ((items?.length || text.trim()) && !(await discard())) return false;
+    reset();
+    onClose();
+    return true;
+  }
+  useBackGuard(open, close);
+
+  const filled = items?.filter(isFilled) ?? [];
+  const future = filled.some((c) => c.date && c.date > today);
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+    <Dialog open={open} onOpenChange={(o) => { if (!o) void close(); }}>
+      <DialogContent className="max-h-[90dvh] max-w-3xl overflow-y-auto" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
           <DialogTitle>Importer d'anciennes notes</DialogTitle>
           <DialogDescription>
-            Cahier retranscrit, document Word, export d'un ancien logiciel : l'IA découpe vos notes en consultations
-            datées et les range dans les rubriques du compte-rendu, sans rien ajouter. Vous relisez avant d'enregistrer.
+            L'IA découpe vos notes en consultations datées et les range dans les rubriques du compte-rendu, sans rien ajouter.
+            Vous relisez avant d'enregistrer.
           </DialogDescription>
         </DialogHeader>
 
         {!items ? (
-          <div className="space-y-3">
-            <Textarea value={text} onChange={(e) => { setText(e.target.value); setFile(null); }} rows={10}
-              placeholder={"Ex. :\n12/03/2024 — fatigue chronique, dort mal. Conseils : moins de café, magnésium.\n02/05/2024 — mieux, sommeil amélioré…"}
-              data-testid="input-import-text" />
-            <div className="flex flex-wrap items-center gap-2">
-              <input ref={fileRef} type="file" accept=".txt,.md,.pdf,text/plain,application/pdf" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-              <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} data-testid="button-import-file">
-                <Upload /> Ou choisir un fichier (.txt, PDF)
-              </Button>
-              {file && <span className="text-sm text-muted-foreground">{file.filename}</span>}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Le texte est analysé par le service d'IA de Naturo Pro (OpenRouter). Un PDF scanné (photo) n'est pas lisible : copiez-en le texte.
-            </p>
-            <div className="flex justify-end">
-              <Button onClick={() => analyse.mutate()} disabled={analyse.isPending || (!file && text.trim().length < 20)} data-testid="button-import-analyse">
-                {analyse.isPending ? <Loader2 className="animate-spin" /> : <Sparkles />}
-                {analyse.isPending ? "Analyse en cours…" : "Analyser"}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <p className="text-sm">{items.length} consultation(s) reconnue(s). Vérifiez dates et rubriques avant d'enregistrer.</p>
-            {items.map((c, i) => (
-              <div key={i} className="rounded-lg border p-3 space-y-2" data-testid={`import-item-${i}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Label htmlFor={`import-date-${i}`}>Date</Label>
-                    <Input id={`import-date-${i}`} type="date" value={c.date ?? ""} onChange={(e) => update(i, { date: e.target.value || null })} className="w-44" />
-                    {!c.date && <span className="text-xs text-amber-700">Date inconnue : aujourd'hui par défaut</span>}
-                  </div>
-                  <button type="button" onClick={() => setItems((l) => l && l.filter((_, j) => j !== i))}
-                    className="h-9 w-9 inline-flex items-center justify-center rounded-md text-destructive hover:bg-destructive/10" aria-label="Retirer cette consultation">
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+          <>
+            <div className="space-y-4">
+              {file ? (
+                <div className="flex items-center gap-3 rounded-md border px-3 py-2">
+                  <FileText className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 text-sm font-semibold [overflow-wrap:anywhere]">{file.filename}</span>
+                  <Button variant="ghost" size="icon" className="tactile:h-11 tactile:w-11" onClick={() => setFile(null)} aria-label="Retirer ce fichier"><X /></Button>
                 </div>
-                {FIELDS.filter(([k]) => (c[k] as string) || k === "motif").map(([k, label]) => (
-                  <div key={k}>
-                    <Label className="text-xs">{label}</Label>
-                    <Textarea value={c[k] as string} onChange={(e) => update(i, { [k]: e.target.value } as Partial<Consultation>)} rows={2} />
-                  </div>
-                ))}
-              </div>
-            ))}
-            <div className="flex justify-between gap-2">
-              <Button variant="ghost" onClick={() => setItems(null)}>Recommencer</Button>
-              <Button onClick={() => save.mutate()} disabled={!items.length || save.isPending} data-testid="button-import-save">
-                Enregistrer {items.length} consultation(s)
+              ) : (
+                <Field label="Vos notes" help="Copiez-collez votre document Word ou votre ancien logiciel, dates comprises.">
+                  <AutoTextarea value={text} onChange={(e) => setText(e.target.value)} className="min-h-48"
+                    placeholder={"Ex. :\n12/03/2024 : fatigue chronique, dort mal. Conseils : moins de café, magnésium.\n02/05/2024 : mieux, sommeil amélioré…"}
+                    data-testid="input-import-text" />
+                </Field>
+              )}
+              <input ref={fileRef} type="file" accept=".txt,.md,.pdf,text/plain,application/pdf" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
+              <Button variant="outline" className="w-full sm:w-auto tactile:h-11" onClick={() => fileRef.current?.click()} data-testid="button-import-file">
+                <Upload /> {file ? "Choisir un autre fichier" : "Ou choisir un fichier .txt ou PDF"}
               </Button>
+              <p className="text-sm text-muted-foreground">
+                5 Mo au maximum. Un PDF scanné (photo) n'est pas lisible : copiez-en le texte. Le texte est analysé par le service d'IA de Naturo Pro (OpenRouter).
+              </p>
             </div>
-          </div>
+            <DialogFooter>
+              <Button className="tactile:h-11" onClick={() => analyse.mutate()} disabled={analyse.isPending || (!file && text.trim().length < 20)} data-testid="button-import-analyse">
+                {analyse.isPending ? <Loader2 className="animate-spin" /> : <Sparkles />} {analyse.isPending ? "Analyse en cours…" : "Analyser"}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <div className="space-y-4">
+              {partial
+                ? <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive" data-testid="text-import-partial">{partial}</p>
+                : <p className="text-sm">{count(items.length)} à relire. Vérifiez les dates et les rubriques avant d'enregistrer.</p>}
+              {truncated && <p className="rounded-md bg-secondary px-3 py-2 text-sm">Texte long : seuls les 40 000 premiers caractères ont été analysés. Importez la suite ensuite.</p>}
+              {items.map((c, i) => {
+                const hidden = FIELDS.filter(([k]) => !c.shown.includes(k));
+                return (
+                  <section key={c.key} className="space-y-3 rounded-lg border p-3 sm:p-4" aria-label={`Consultation ${i + 1}`} data-testid={`import-item-${i}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <Field label="Date de la consultation"
+                        error={c.date && c.date > today ? "Date future : à corriger." : undefined}
+                        help={!c.date ? "Sans date : rangée à aujourd'hui." : undefined}>
+                        <Input type="date" max={today} value={c.date ?? ""} onChange={(e) => update(c.key, { date: e.target.value || null })} className="w-44" />
+                      </Field>
+                      <Button variant="ghost" size="icon" className="text-destructive hover:bg-destructive/10 hover:text-destructive tactile:h-11 tactile:w-11"
+                        onClick={() => setItems((l) => l && l.filter((x) => x.key !== c.key))} aria-label={`Retirer la consultation ${i + 1}`}>
+                        <Trash2 />
+                      </Button>
+                    </div>
+                    {FIELDS.filter(([k]) => c.shown.includes(k)).map(([k, label]) => (
+                      <Field key={k} label={label}>
+                        <AutoTextarea value={c[k]} maxLength={10_000} rows={2} onChange={(e) => update(c.key, { [k]: e.target.value })} />
+                      </Field>
+                    ))}
+                    {hidden.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Ajouter une rubrique">
+                        <span className="text-sm text-muted-foreground">Ajouter une rubrique :</span>
+                        {hidden.map(([k, label]) => (
+                          <Button key={k} variant="outline" size="sm" className="tactile:h-11" onClick={() => update(c.key, { shown: [...c.shown, k] })}><Plus /> {label}</Button>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+            <DialogFooter className="sm:justify-between">
+              <Button variant="ghost" className="tactile:h-11" disabled={save.isPending} onClick={async () => { if (await discard()) { setItems(null); setPartial(""); } }}>Recommencer</Button>
+              <Button className="tactile:h-11" onClick={() => save.mutate(filled)} disabled={!filled.length || future || save.isPending} data-testid="button-import-save">
+                {save.isPending ? "Enregistrement…" : `Enregistrer ${count(filled.length)}`}
+              </Button>
+            </DialogFooter>
+          </>
         )}
       </DialogContent>
     </Dialog>

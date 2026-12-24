@@ -122,6 +122,16 @@ test("import : un fichier rejoué ne recrée rien, chaque ligne écartée est no
   assert.equal(deux.ignorees[0].nom, `Marie Import${userId}`);
 });
 
+test("import : l'aperçu annonce le même résultat sans rien créer", async () => {
+  const csv = `Prénom;Nom;Email\nHélène;Apercu${userId};h${userId}@ex.fr\nLuc;;\n`;
+  const apercu = (await api("POST", "/api/clients/import", { csv, apercu: true })).body;
+  assert.equal(apercu.crees, 1);
+  assert.equal(apercu.exemples[0].firstName, "Hélène");
+  assert.equal(apercu.ignorees.length, 1);
+  assert.equal((await storage.listClients(userId)).some((c) => c.lastName === `Apercu${userId}`), false);
+  assert.equal((await api("POST", "/api/clients/import", { csv })).body.crees, 1, "l'aperçu n'a pas fait de doublon");
+});
+
 test("import : une ligne refusée n'arrête pas les suivantes, une panne oui", async () => {
   const vrai = storage.createClient.bind(storage);
   const espion = mock.method(storage, "createClient", async (id: number, d: any) => {

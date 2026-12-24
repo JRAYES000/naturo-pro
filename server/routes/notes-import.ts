@@ -78,33 +78,38 @@ export function registerNotesImportRoutes(app: Express): void {
     if (future >= 0) return res.status(400).json({ message: `Consultation ${future + 1} : la date est dans le futur, corrigez-la.` });
     const filled = parsed.data.consultations.filter((c) => NOTE_FIELDS.some((f) => c[f].trim()));
     let created = 0;
-    for (const c of filled) try {
-      // Rendez-vous « terminé » daté (10 h, heure de Paris) qui porte le compte-rendu :
-      // la note apparaît dans l'historique et la chronologie comme les autres.
-      const d = c.date ?? today;
-      const [y, m, dd] = d.split("-").map(Number);
-      const startAt = zonedTimeToUtc(y, m, dd, 10, 0);
-      const appt = await storage.createAppointment({
-        userId: req.userId!, clientId: client.id, categoryId: null, startAt, endAt: startAt + 3600_000,
-        status: "completed", source: "import",
-        clientFirstName: client.firstName, clientLastName: client.lastName, clientEmail: client.email, clientPhone: client.phone,
-        // Déjà « demandé » : une vieille séance ne déclenche pas de demande d'avis à la cliente.
-        location: null, googleEventId: null, reminderSent: true, reviewEmailSentAt: Date.now(),
-      } as any);
-      const now = Date.now();
-      await storage.createNote({
-        appointmentId: appt.id, clientId: client.id, userId: req.userId!,
-        motif: c.motif || null, anamnese: c.anamnese || null, bilan: c.bilan || null,
-        conseilsAlimentaires: c.conseilsAlimentaires || null, hygieneDeVie: c.hygieneDeVie || null,
-        suivi: c.suivi || null, notesLibres: c.notesLibres || null,
-        // Datée de la consultation d'origine : l'historique et la chronologie la rangent à sa place.
-        createdAt: startAt, updatedAt: now,
-      } as any);
-      created++;
-    } catch (e) {
-      // L'écran garde ce qui reste : tout refaire créerait des doublons.
-      console.error("[import-notes] enregistrement interrompu :", errorSummary(e));
-      break;
+    for (const c of filled) {
+      let apptId: number | null = null;
+      try {
+        // Rendez-vous « terminé » daté (10 h, heure de Paris) qui porte le compte-rendu :
+        // la note apparaît dans l'historique et la chronologie comme les autres.
+        const d = c.date ?? today;
+        const [y, m, dd] = d.split("-").map(Number);
+        const startAt = zonedTimeToUtc(y, m, dd, 10, 0);
+        const appt = await storage.createAppointment({
+          userId: req.userId!, clientId: client.id, categoryId: null, startAt, endAt: startAt + 3600_000,
+          status: "completed", source: "import",
+          clientFirstName: client.firstName, clientLastName: client.lastName, clientEmail: client.email, clientPhone: client.phone,
+          // Déjà « demandé » : une vieille séance ne déclenche pas de demande d'avis à la cliente.
+          location: null, googleEventId: null, reminderSent: true, reviewEmailSentAt: Date.now(),
+        } as any);
+        apptId = appt.id;
+        const now = Date.now();
+        await storage.createNote({
+          appointmentId: appt.id, clientId: client.id, userId: req.userId!,
+          motif: c.motif || null, anamnese: c.anamnese || null, bilan: c.bilan || null,
+          conseilsAlimentaires: c.conseilsAlimentaires || null, hygieneDeVie: c.hygieneDeVie || null,
+          suivi: c.suivi || null, notesLibres: c.notesLibres || null,
+          // Datée de la consultation d'origine : l'historique et la chronologie la rangent à sa place.
+          createdAt: startAt, updatedAt: now,
+        } as any);
+        created++;
+      } catch (e) {
+        // L'écran garde ce qui reste : tout refaire créerait des doublons.
+        console.error("[import-notes] enregistrement interrompu :", errorSummary(e));
+        if (apptId) await storage.deleteAppointment(apptId).catch(() => undefined);
+        break;
+      }
     }
     if (created) {
       await storage.createClientFollowup({
