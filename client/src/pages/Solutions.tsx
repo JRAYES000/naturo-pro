@@ -11,7 +11,7 @@
  * concernée » masque les fiches contre-indiquées et signale celles à prudence.
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Plus, Search, Pencil, Trash2, Leaf, AlertTriangle, Copy, ChevronDown, X, Sparkles, Loader2, SlidersHorizontal } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
@@ -19,6 +19,8 @@ import { SubNav, RESSOURCES_TABS } from "@/components/SubNav";
 import { Loading } from "@/components/Loading";
 import { LoadError } from "@/components/LoadError";
 import { Field } from "@/components/Field";
+import { FilterChip } from "@/components/FilterChip";
+import { Notice } from "@/components/Notice";
 import { HelpNote } from "@/components/HelpNote";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -28,13 +30,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { filterSolutions, countByCategory } from "@/lib/solutions-filter";
 import { mergeAiDraft, NOTHING_FILLED, type AiProposal } from "@/lib/solution-draft";
-import { cn } from "@/lib/utils";
+import { plural } from "@/lib/format";
+import { AMBER, RED } from "@/lib/status";
 import {
   SOLUTION_CATEGORIES, SOLUTION_CATEGORY_PLURALS, SAFETY_CRITERIA, SAFETY_KEYS, SAFETY_LABELS, SAFETY_LEVEL_LABELS,
   parseSafety, parseList, safetyAlerts, type Safety, type SafetyKey, type SafetyLevel,
@@ -44,8 +47,8 @@ import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";
 
 const LEVEL_STYLES: Record<SafetyLevel, string> = {
-  ci: "bg-red-100 text-red-800",
-  prudence: "bg-amber-100 text-amber-900",
+  ci: RED,
+  prudence: AMBER,
 };
 
 type Draft = {
@@ -81,23 +84,6 @@ function draftOf(s: NaturalSolution): Draft {
     sources: s.sources ?? "",
     safety: parseSafety(s.safety),
   };
-}
-
-/** Filtre à bascule : choisi, il se lit au fond et au filet, pas à la seule couleur du texte. */
-function FilterChip({ active, onClick, testid, className, children }: { active: boolean; onClick: () => void; testid: string; className?: string; children: ReactNode }) {
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn("shrink-0 whitespace-nowrap", active && "border-primary bg-secondary text-primary", className)}
-      data-testid={testid}
-    >
-      {children}
-    </Button>
-  );
 }
 
 function SafetyList({ safety }: { safety: Safety }) {
@@ -158,6 +144,14 @@ function Solutions() {
   const hasFilters = !!search.trim() || catFilter !== "all" || profile.length > 0;
   const byName = useMemo(() => new Map(solutions.map((s) => [s.name, s])), [solutions]);
 
+  // Filtre changé au milieu de la liste : le début des résultats revient sous la barre de recherche.
+  const bar = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const above = results.current!.getBoundingClientRect().top - bar.current!.getBoundingClientRect().bottom;
+    if (above < 0) window.scrollBy({ top: above, behavior: "instant" });
+  }, [search, catFilter]);
+
   const delMut = useMutation({
     mutationFn: (id: number) => apiRequest("DELETE", `/api/solutions/${id}`),
     onMutate: async (id: number) => {
@@ -166,7 +160,7 @@ function Solutions() {
       queryClient.setQueryData(["/api/solutions"], (old: any) => (old ?? []).filter((it: any) => it.id !== id));
       return { prev };
     },
-    onSuccess: () => { toast({ title: "Solution supprimée", variant: "success" }); },
+    onSuccess: () => { toast({ title: "Fiche supprimée", variant: "success" }); },
     onError: (e: Error, _id, ctx: any) => {
       if (ctx?.prev) queryClient.setQueryData(["/api/solutions"], ctx.prev);
       toast({ title: "Suppression impossible", description: e.message, variant: "destructive" });
@@ -224,10 +218,10 @@ function Solutions() {
         icon={Leaf}
         actions={
           <Button
-            onClick={() => setEditing({ id: null, title: "Nouvelle solution", init: EMPTY_DRAFT })}
+            onClick={() => setEditing({ id: null, title: "Nouvelle fiche", init: EMPTY_DRAFT })}
             data-testid="button-new-solution"
           >
-            <Plus /> Ajouter une fiche
+            <Plus /> Nouvelle fiche
           </Button>
         }
       />
@@ -257,26 +251,29 @@ function Solutions() {
         et les traitements avant tout conseil.
       </p>
 
-      {/* Recherche */}
-      <div className="relative mb-3">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-        <Input
-          aria-label="Rechercher une solution"
-          placeholder="Nom, propriété, précaution…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="pl-9"
-          data-testid="input-search-solution"
-        />
-      </div>
+      {/* Recherche et catégories restent sous la main : la liste fait plus de dix écrans. Au téléphone, sous l'en-tête. */}
+      <div ref={bar} className="sticky top-[3.75rem] z-10 -mx-4 mb-1 bg-background px-4 py-2 md:top-0 lg:mx-0 lg:px-0">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input
+            type="search"
+            aria-label="Rechercher une solution"
+            placeholder="Nom, propriété, précaution…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-9"
+            data-testid="input-search-solution"
+          />
+        </div>
 
-      {/* Au téléphone, les catégories tiennent sur une ligne qui défile. */}
-      <div className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" role="group" aria-label="Catégories">
-        {[["all", "Toutes", totalInTabs] as const, ...categories.map((c) => [c, SOLUTION_CATEGORY_PLURALS[c] || c, counts[c] || 0] as const)].map(([value, label, n]) => (
-          <FilterChip key={value} active={catFilter === value} onClick={() => setCatFilter(value)} testid={`tab-category-${value === "all" ? "all" : value.toLowerCase().replace(/\s+/g, "-")}`}>
-            {label} <span className="font-normal tabular-nums">{n}</span>
-          </FilterChip>
-        ))}
+        {/* Écran étroit : les catégories tiennent sur une ligne qui défile. */}
+        <div className="-mx-4 mt-2 flex gap-2 overflow-x-auto px-4 py-1 lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0" role="group" aria-label="Catégories">
+          {[["all", "Toutes", totalInTabs] as const, ...categories.map((c) => [c, SOLUTION_CATEGORY_PLURALS[c] || c, counts[c] || 0] as const)].map(([value, label, n]) => (
+            <FilterChip key={value} active={catFilter === value} onClick={() => setCatFilter(value)} count={n} testid={`tab-category-${value === "all" ? "all" : value.toLowerCase().replace(/\s+/g, "-")}`}>
+              {label}
+            </FilterChip>
+          ))}
+        </div>
       </div>
 
       {/* Profil : replié au téléphone, mais un critère coché reste toujours visible. */}
@@ -304,133 +301,135 @@ function Solutions() {
           {showHidden
             ? "Fiches contre-indiquées affichées, avec leur alerte. "
             : hiddenByProfile > 0
-            ? `${hiddenByProfile} fiche${hiddenByProfile > 1 ? "s" : ""} contre-indiquée${hiddenByProfile > 1 ? "s" : ""} masquée${hiddenByProfile > 1 ? "s" : ""}. `
+            ? `${plural(hiddenByProfile, "fiche contre-indiquée masquée", "fiches contre-indiquées masquées")}. `
             : "Aucune fiche contre-indiquée dans cette sélection. "}
           Les fiches à prudence restent visibles et sont signalées.
         </p>
       )}
 
-      {isPending ? (
-        <Loading variant="list" count={6} label="Chargement des solutions…" />
-      ) : isError ? (
-        <LoadError what="la bibliothèque" error={error} onRetry={refetch} />
-      ) : hiddenOnly ? (
-        <EmptyState
-          icon={AlertTriangle}
-          title={hiddenByProfile > 1 ? `${hiddenByProfile} fiches masquées` : "Fiche masquée"}
-          description={`Contre-indiquée${hiddenByProfile > 1 ? "s" : ""} pour : ${hiddenLabels.join(", ")}.`}
-          action={<Button variant="outline" onClick={() => setShowHidden(true)} data-testid="button-show-hidden">Afficher quand même</Button>}
-          testid="empty-solutions"
-        />
-      ) : filtered.length === 0 ? (
-        <EmptyState
-          icon={Leaf}
-          title={hasFilters ? "Aucune solution trouvée" : "Bibliothèque vide"}
-          description={hasFilters ? "Essayez un autre mot, ou ajoutez votre propre fiche." : "Ajoutez votre première fiche."}
-          action={(
-            <div className="flex flex-wrap justify-center gap-2">
-              {hasFilters && <Button variant="outline" onClick={resetFilters} data-testid="button-empty-reset">Effacer les filtres</Button>}
-              <Button onClick={() => setEditing({ id: null, title: "Nouvelle solution", init: { ...EMPTY_DRAFT, name: search.trim() } })} data-testid="button-empty-new-solution"><Plus /> Ajouter une fiche</Button>
-            </div>
-          )}
-          testid="empty-solutions"
-        />
-      ) : (
-        <>
-          <p className="mb-2 text-sm text-muted-foreground" data-testid="text-solutions-count">
-            {filtered.length} fiche{filtered.length > 1 ? "s" : ""}
-          </p>
-          <ul className="card-naturo p-0 divide-y divide-border overflow-hidden">
-            {filtered.map((s) => {
-              const open = expanded.has(s.id);
-              const safety = parseSafety(s.safety);
-              const alerts = safetyAlerts(safety, profile);
-              const synergies = parseList(s.synergies);
-              const hasPrecautions = !!s.contraindications || Object.keys(safety).length > 0;
-              return (
-                <li key={s.id} data-testid={`solution-${s.id}`}>
-                  <button
-                    type="button"
-                    onClick={() => toggle(s.id)}
-                    aria-expanded={open}
-                    className={`w-full text-left flex items-center gap-3 px-4 py-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${open ? "bg-secondary/60" : "hover:bg-secondary/60"}`}
-                    data-testid={`button-open-solution-${s.id}`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                        <span className="font-semibold [overflow-wrap:anywhere]">{s.name}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {[s.category, s.userId !== null && "ma fiche", hasPrecautions && !alerts.length && "précautions"].filter(Boolean).join(" · ")}
-                        </span>
-                      </div>
-                      {alerts.length > 0 && (
-                        <p className={`mt-1 flex items-start gap-1.5 text-sm font-semibold ${alerts[0].level === "ci" ? "text-destructive" : "text-amber-800 dark:text-amber-300"}`} data-testid={`badge-prudence-${s.id}`}>
-                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>{alertText(alerts)}</span>
-                        </p>
-                      )}
-                      {!open && s.properties && <p className="text-sm text-muted-foreground mt-0.5 line-clamp-1">{s.properties}</p>}
-                    </div>
-                    <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
-                  </button>
-
-                  {open && (
-                    <div className="space-y-4 bg-secondary/30 px-4 pb-4 pt-2 text-sm [&_p]:max-w-[75ch]" data-testid={`detail-solution-${s.id}`}>
-                      {s.properties && <div><h4 className="mb-0.5">Propriétés</h4><p>{s.properties}</p></div>}
-                      {s.usageNotes && <div><h4 className="mb-0.5">Conseils d'usage</h4><p>{s.usageNotes}</p></div>}
-                      {(s.form || s.cureDuration) && (
-                        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
-                          {s.form && <div><dt className="font-semibold text-heading">Forme</dt><dd>{s.form}</dd></div>}
-                          {s.cureDuration && <div><dt className="font-semibold text-heading">Durée de cure</dt><dd>{s.cureDuration}</dd></div>}
-                        </dl>
-                      )}
-                      {synergies.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-semibold text-heading">Synergies :</span>
-                          {synergies.map((n) => byName.has(n) ? (
-                            <Button key={n} type="button" variant="outline" size="sm" onClick={() => showSolution(n)}>{n}</Button>
-                          ) : (
-                            <span key={n}>{n}</span>
-                          ))}
+      <div ref={results}>
+        {isPending ? (
+          <Loading variant="list" count={6} label="Chargement des solutions…" />
+        ) : isError ? (
+          <LoadError what="la bibliothèque" error={error} onRetry={refetch} />
+        ) : hiddenOnly ? (
+          <EmptyState
+            icon={AlertTriangle}
+            title={hiddenByProfile > 1 ? `${hiddenByProfile} fiches masquées` : "Fiche masquée"}
+            description={`Contre-indiquée${hiddenByProfile > 1 ? "s" : ""} pour : ${hiddenLabels.join(", ")}.`}
+            action={<Button variant="outline" onClick={() => setShowHidden(true)} data-testid="button-show-hidden">Afficher quand même</Button>}
+            testid="empty-solutions"
+          />
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            icon={Leaf}
+            title={hasFilters ? "Aucune solution trouvée" : "Bibliothèque vide"}
+            description={hasFilters ? "Essayez un autre mot, ou ajoutez votre propre fiche." : "Ajoutez votre première fiche."}
+            action={(
+              <div className="flex flex-wrap justify-center gap-2">
+                {hasFilters && <Button variant="outline" onClick={resetFilters} data-testid="button-empty-reset">Effacer les filtres</Button>}
+                <Button onClick={() => setEditing({ id: null, title: "Nouvelle fiche", init: { ...EMPTY_DRAFT, name: search.trim() } })} data-testid="button-empty-new-solution"><Plus /> Nouvelle fiche</Button>
+              </div>
+            )}
+            testid="empty-solutions"
+          />
+        ) : (
+          <>
+            <p className="mb-2 text-sm text-muted-foreground" data-testid="text-solutions-count">
+              {plural(filtered.length, "fiche")}
+            </p>
+            <ul className="card-naturo p-0 divide-y divide-border overflow-hidden">
+              {filtered.map((s) => {
+                const open = expanded.has(s.id);
+                const safety = parseSafety(s.safety);
+                const alerts = safetyAlerts(safety, profile);
+                const synergies = parseList(s.synergies);
+                const hasPrecautions = !!s.contraindications || Object.keys(safety).length > 0;
+                return (
+                  <li key={s.id} data-testid={`solution-${s.id}`}>
+                    <button
+                      type="button"
+                      onClick={() => toggle(s.id)}
+                      aria-expanded={open}
+                      className={`w-full text-left flex items-center gap-3 px-4 py-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${open ? "bg-secondary/60" : "hover:bg-secondary/60"}`}
+                      data-testid={`button-open-solution-${s.id}`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+                          <span className="font-semibold [overflow-wrap:anywhere]">{s.name}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {[s.category, s.userId !== null && "ma fiche", hasPrecautions && !alerts.length && "précautions"].filter(Boolean).join(" · ")}
+                          </span>
                         </div>
-                      )}
-                      {hasPrecautions && (
-                        <div className="space-y-1.5">
-                          <h4>Précautions</h4>
-                          <SafetyList safety={safety} />
-                          {s.contraindications && <p>{s.contraindications}</p>}
-                        </div>
-                      )}
-                      {s.sources && <p className="text-xs text-muted-foreground"><span className="font-semibold">Sources :</span> {s.sources}</p>}
-                      <div className="flex flex-wrap justify-end gap-2 pt-1">
-                        {s.userId !== null ? (
-                          <>
-                            <Button variant="ghost" size="sm" className="text-destructive" onClick={() => remove(s)} data-testid={`button-delete-solution-${s.id}`}>
-                              <Trash2 /> Supprimer
-                            </Button>
-                            <Button size="sm" variant="outline" onClick={() => setEditing({ id: s.id, title: "Modifier la solution", init: draftOf(s) })} data-testid={`button-edit-solution-${s.id}`}>
-                              <Pencil /> Modifier
-                            </Button>
-                          </>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setEditing({ id: null, title: "Dupliquer la fiche", init: { ...draftOf(s), name: `${s.name} (ma version)` } })}
-                            data-testid={`button-duplicate-solution-${s.id}`}
-                          >
-                            <Copy /> Dupliquer pour l'adapter
-                          </Button>
+                        {alerts.length > 0 && (
+                          <p className={`mt-1 flex items-start gap-1.5 text-sm font-semibold ${alerts[0].level === "ci" ? "text-destructive" : "text-amber-800 dark:text-amber-300"}`} data-testid={`badge-prudence-${s.id}`}>
+                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>{alertText(alerts)}</span>
+                          </p>
                         )}
+                        {!open && s.properties && <p className="text-sm text-muted-foreground mt-0.5 line-clamp-1">{s.properties}</p>}
                       </div>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
+                      <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+                    </button>
+
+                    {open && (
+                      <div className="space-y-4 bg-secondary/30 px-4 pb-4 pt-2 text-sm [&_p]:max-w-[75ch]" data-testid={`detail-solution-${s.id}`}>
+                        {s.properties && <div><h4 className="mb-0.5">Propriétés</h4><p>{s.properties}</p></div>}
+                        {s.usageNotes && <div><h4 className="mb-0.5">Conseils d'usage</h4><p>{s.usageNotes}</p></div>}
+                        {(s.form || s.cureDuration) && (
+                          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
+                            {s.form && <div><dt className="font-semibold text-heading">Forme</dt><dd>{s.form}</dd></div>}
+                            {s.cureDuration && <div><dt className="font-semibold text-heading">Durée de cure</dt><dd>{s.cureDuration}</dd></div>}
+                          </dl>
+                        )}
+                        {synergies.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-heading">Synergies :</span>
+                            {synergies.map((n) => byName.has(n) ? (
+                              <Button key={n} type="button" variant="outline" size="sm" onClick={() => showSolution(n)}>{n}</Button>
+                            ) : (
+                              <span key={n}>{n}</span>
+                            ))}
+                          </div>
+                        )}
+                        {hasPrecautions && (
+                          <div className="space-y-1.5">
+                            <h4>Précautions</h4>
+                            <SafetyList safety={safety} />
+                            {s.contraindications && <p>{s.contraindications}</p>}
+                          </div>
+                        )}
+                        {s.sources && <p className="text-xs text-muted-foreground"><span className="font-semibold">Sources :</span> {s.sources}</p>}
+                        <div className="flex flex-wrap justify-end gap-2 pt-1">
+                          {s.userId !== null ? (
+                            <>
+                              <Button variant="ghost" size="sm" className="text-destructive" onClick={() => remove(s)} data-testid={`button-delete-solution-${s.id}`}>
+                                <Trash2 /> Supprimer
+                              </Button>
+                              <Button size="sm" variant="outline" onClick={() => setEditing({ id: s.id, title: "Modifier la fiche", init: draftOf(s) })} data-testid={`button-edit-solution-${s.id}`}>
+                                <Pencil /> Modifier
+                              </Button>
+                            </>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setEditing({ id: null, title: "Dupliquer la fiche", init: { ...draftOf(s), name: `${s.name} (ma version)` } })}
+                              data-testid={`button-duplicate-solution-${s.id}`}
+                            >
+                              <Copy /> Dupliquer pour l'adapter
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+      </div>
 
       {editing !== null && (
         <SolutionEditor editing={editing} onClose={() => setEditing(null)} />
@@ -441,7 +440,10 @@ function Solutions() {
 
 function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () => void }) {
   const { toast } = useToast();
+  const isNew = editing.id === null;
   const [d, setD] = useState<Draft>(editing.init);
+  const nameField = useRef<HTMLInputElement>(null);
+  const [nameError, setNameError] = useState<string>();
   const [aiFilled, setAiFilled] = useState(NOTHING_FILLED);
   const [aiDone, setAiDone] = useState(false);
   const { requestClose, dialogProps } = useDialogGuard(JSON.stringify(d) !== JSON.stringify(editing.init), "cette fiche", onClose);
@@ -478,12 +480,18 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
         synergies: d.synergies.split(",").map((x) => x.trim()).filter(Boolean),
         safety: d.safety,
       };
-      if (editing.id === null) await apiRequest("POST", "/api/solutions", body);
+      if (isNew) await apiRequest("POST", "/api/solutions", body);
       else await apiRequest("PATCH", `/api/solutions/${editing.id}`, body);
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/solutions"] }); toast({ title: "Solution enregistrée", variant: "success" }); onClose(); },
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/solutions"] }); toast({ title: isNew ? "Fiche créée" : "Fiche enregistrée", variant: "success" }); onClose(); },
     onError: (e: any) => toast({ title: "Enregistrement impossible", description: e.message, variant: "destructive" }),
   });
+
+  function save() {
+    if (d.name.trim()) return mut.mutate();
+    setNameError("Donnez un nom à la fiche.");
+    nameField.current?.focus();
+  }
 
   return (
     <Dialog open onOpenChange={(o) => { if (!o) void requestClose(); }}>
@@ -493,7 +501,9 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
         <fieldset disabled={aiMut.isPending} className="min-w-0 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_14rem]">
-            <Field label="Nom"><Input value={d.name} maxLength={255} onChange={(e) => set("name", e.target.value)} data-testid="input-solution-name" /></Field>
+            <Field label="Nom" error={nameError}>
+              <Input ref={nameField} value={d.name} maxLength={255} onChange={(e) => { set("name", e.target.value); setNameError(undefined); }} data-testid="input-solution-name" />
+            </Field>
             <div className="space-y-1.5">
               <Label htmlFor="solution-categorie">Catégorie</Label>
               <Select value={d.category} onValueChange={(v) => set("category", v)}>
@@ -511,10 +521,9 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
             <p className="text-xs text-muted-foreground">À partir du nom et de la catégorie. Ce que vous avez écrit est conservé.</p>
           </div>
           {aiDone && (
-            <p className="flex gap-2 rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-900" role="status" data-testid="text-ai-warning">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Champs vides complétés, vos textes sont conservés. Relisez et corrigez chaque champ, précautions comprises, avant d'enregistrer.</span>
-            </p>
+            <Notice tone="warning" role="status" testid="text-ai-warning">
+              Champs vides complétés, vos textes sont conservés. Relisez et corrigez chaque champ, précautions comprises, avant d'enregistrer.
+            </Notice>
           )}
 
           <Field label="Propriétés / indications"><Textarea maxLength={2000} value={d.properties} onChange={(e) => set("properties", e.target.value)} data-testid="input-solution-properties" /></Field>
@@ -549,12 +558,12 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
           <Field label="Sources"><Textarea maxLength={2000} value={d.sources} onChange={(e) => set("sources", e.target.value)} placeholder="Ouvrage, monographie, formation…" /></Field>
         </fieldset>
         </div>
-        <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-3 sm:px-6">
+        <DialogFooter className="shrink-0 flex-row justify-end border-t border-border px-5 py-3 sm:px-6">
           <Button variant="outline" onClick={() => void requestClose()} data-testid="button-cancel-solution">Annuler</Button>
-          <Button onClick={() => mut.mutate()} disabled={!d.name.trim() || mut.isPending || aiMut.isPending} data-testid="button-save-solution">
-            {mut.isPending ? "Enregistrement…" : "Enregistrer"}
+          <Button onClick={save} disabled={mut.isPending || aiMut.isPending} data-testid="button-save-solution">
+            {mut.isPending ? "Enregistrement…" : isNew ? "Créer" : "Enregistrer"}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

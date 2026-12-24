@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   filterPrograms, countByStatus, cleanSections, untitledSectionsWithContent,
-  stageSchedule, programEndDate, normalizeText, PROGRAM_TEMPLATES,
+  stageSchedule, programEndDate, formatDayFR, normalizeText, PROGRAM_TEMPLATES,
   type ProgramListItem,
 } from "./programmes";
 import { moveItem } from "./utils";
@@ -67,6 +67,12 @@ test("stageSchedule — étapes enchaînées, sections sans durée ignorées", (
   assert.equal(programEndDate(secs, "2026-10-30"), "2026-11-26");
   assert.deepEqual(stageSchedule(secs, ""), [null, null, null]);
   assert.equal(programEndDate(secs, null), null);
+});
+
+test("formatDayFR — jour court, « 1er » compris", () => {
+  assert.equal(formatDayFR("2026-12-24"), "24 déc.");
+  assert.equal(formatDayFR("2027-01-01"), "1er janv.");
+  assert.equal(formatDayFR("2027-01-01", "short"), "ven. 1er janv.");
 });
 
 test("moveItem et normalizeText", () => {
