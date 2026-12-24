@@ -44,6 +44,17 @@ export function hashPassword(plain: string) {
 export function verifyPassword(plain: string, hash: string) {
   try { return bcrypt.compareSync(plain, hash); } catch { return false; }
 }
+
+let decoyHash: string | undefined;
+/**
+ * Mot de passe d'un compte, inconnu compris : sans compte, la comparaison se fait contre une
+ * empreinte factice. Le temps de réponse ne dit donc pas si l'adresse existe.
+ */
+export function checkPassword(plain: string, user: { passwordHash: string | null } | undefined): boolean {
+  if (user?.passwordHash) return verifyPassword(plain, user.passwordHash);
+  verifyPassword(plain, (decoyHash ??= hashPassword(newToken())));
+  return false;
+}
 export function newToken() {
   return crypto.randomBytes(32).toString("hex");
 }
@@ -79,8 +90,8 @@ export async function attachUser(req: AuthedRequest, _res: Response, next: NextF
   }
   req.userId = session.userId;
   // Chargé une fois ici : le trial-guard et requireAdmin le relisaient chacun en base,
-  // soit deux requêtes supplémentaires sur chaque mutation.
-  req.user = await storage.getUserById(session.userId);
+  // soit deux requêtes supplémentaires sur chaque mutation. Sans photo ni logo.
+  req.user = await storage.getSessionUser(session.userId);
   next();
 }
 
@@ -104,10 +115,14 @@ export function isAdminEmail(email?: string | null): boolean {
   return adminEmailsList().includes(email.toLowerCase());
 }
 
+/** Droits d'administration : l'adresse de la liste, et la preuve qu'elle appartient à la personne. */
+export const isAdminUser = (u?: { email?: string | null; emailVerifiedAt?: number | null } | null): boolean =>
+  !!u?.emailVerifiedAt && isAdminEmail(u.email);
+
 export async function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!req.userId) return res.status(401).json({ message: "Non authentifié" });
   const user = req.user ?? (await storage.getUserById(req.userId));
-  if (!user || !isAdminEmail(user.email)) {
+  if (!isAdminUser(user)) {
     return res.status(403).json({ message: "Accès refusé" });
   }
   next();

@@ -36,10 +36,25 @@ export const FREE_CATEGORY_LIMIT = 1;
  *
  * Jamais dans cette liste : auth, public, profile, billing, internal, admin,
  * clients (coordonnées), appointments (agenda), categories (cap à part),
- * availability — le socle gratuit de la décision 5.
+ * availability — le socle gratuit de la décision 5. Restent aussi ouverts medications (base
+ * publique des médicaments) et company-lookup (annuaire public des entreprises) : ils ne
+ * portent aucune donnée de la praticienne.
  */
 export const PAID_PATH_RE =
-  /^\/api\/(invoices|einvoicing|broadcasts|integrations|programmes|anamnesis-templates|anamnesis-responses|reminders|email-templates|packages|google|solutions|discussions|content|stats|documents|notes|saved-replies)([/?]|$)|^\/api\/appointments\/\d+\/(note|send-reminder)([/?]|$)|^\/api\/clients\/\d+\/(notes|documents|portal-invite|import-notes)([/?]|$)/i;
+  /^\/api\/(invoices|einvoicing|broadcasts|integrations|programmes|anamnesis-templates|anamnesis-responses|reminders|email-templates|packages|google|solutions|discussions|content|stats|documents|notes|saved-replies|naturobot)([/?]|$)|^\/api\/appointments\/[^/]+\/(note|send-reminder)([/?]|$)|^\/api\/clients\/[^/]+\/(notes|documents|portal-invite|import-notes|followups)([/?]|$)/i;
+
+/** Retirer un accès donné pendant l'essai reste possible en gratuit. */
+const ALWAYS_OPEN = new Set([
+  "GET /api/google/status",
+  "POST /api/google/disconnect",
+  "DELETE /api/integrations/brevo",
+  "GET /api/einvoicing/status",
+  "POST /api/einvoicing/superpdp/disconnect",
+]);
+
+/** Cette requête demande-t-elle l'abonnement ? */
+export const isPaidRequest = (method: string, path: string): boolean =>
+  PAID_PATH_RE.test(path) && !ALWAYS_OPEN.has(`${method} ${path.toLowerCase().replace(/\/+$/, "")}`);
 
 /** Libellé de fonctionnalité déduit du chemin — alimente le corps du 402 et les analytics. */
 export function paidFeatureFromPath(path: string): string {

@@ -21,6 +21,7 @@
 
 import type { Express } from "express";
 import { storage } from "../storage";
+import { hasFullAccess } from "@shared/plan-access";
 import { importFromGoogleForUser } from "./helpers/google-sync";
 import {
   sendRemindersForUser, sendDailyRecapForUser, sendReviewRequestsForUser, getLocalHour,
@@ -38,7 +39,7 @@ export function registerInternalRoutes(app: Express): void {
     const provided = req.header("X-Internal-Token") || req.query.token;
     if (provided !== expected) return res.status(403).json({ message: "Forbidden" });
 
-    const usersWithToken = await storage.listUsersWithGoogleToken();
+    const usersWithToken = (await storage.listUsersWithGoogleToken()).filter((u) => hasFullAccess(u));
     const results: any[] = [];
     for (const u of usersWithToken) {
       try {
@@ -107,7 +108,7 @@ export function registerInternalRoutes(app: Express): void {
 
     // Import Google Calendar (idempotent : rapproché par google_event_id).
     try {
-      const avecGoogle = await storage.listUsersWithGoogleToken();
+      const avecGoogle = (await storage.listUsersWithGoogleToken()).filter((u) => hasFullAccess(u));
       let importes = 0;
       for (const u of avecGoogle) {
         try {

@@ -103,6 +103,11 @@ export const users = sqliteTable("users", {
   lastLoginAt: integer("last_login_at"),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
+  // Dernier état connu chez Stripe (active, trialing, past_due, unpaid…) : sert au bandeau
+  // « paiement refusé ». L'accès, lui, ne dépend que de `plan`.
+  subscriptionStatus: text("subscription_status"),
+  // Nouvelle adresse de connexion, en attente du clic sur le lien qu'elle a reçu.
+  pendingEmail: text("pending_email"),
   // Lot 4 — Reply-To des emails clients + note libre du tableau de bord +
   // masquage de la checklist de démarrage.
   emailReplyTo: text("email_reply_to"),
@@ -246,6 +251,17 @@ export const invoiceItems = sqliteTable("invoice_items", {
   kind: text("kind").notNull().default("service"), // service | goods
 }, (t) => ({
   idx_invoice_items_invoice: index("idx_invoice_items_invoice").on(t.invoiceId),
+}));
+
+// Anciennes adresses de page : un lien imprimé ou partagé continue de mener à sa praticienne,
+// et personne d'autre ne peut reprendre l'adresse.
+export const slugHistory = sqliteTable("slug_history", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  slug: text("slug").notNull().unique(),
+  createdAt: integer("created_at").notNull(),
+}, (t) => ({
+  idx_slug_history_user: index("idx_slug_history_user").on(t.userId),
 }));
 
 // Appointment categories

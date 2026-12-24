@@ -2,7 +2,7 @@
  * server/routes/two-factor.ts — double authentification (lot 2c, parité naturooo).
  *
  * GET  /api/auth/2fa               état (activée, codes de secours restants)
- * POST /api/auth/2fa/setup         nouveau secret en attente → URI otpauth (QR côté client)
+ * POST /api/auth/2fa/setup         { password } nouveau secret en attente → URI otpauth (QR côté client)
  * POST /api/auth/2fa/enable        { code } confirme le secret, renvoie les codes de secours
  * POST /api/auth/2fa/backup-codes  { code } régénère les codes de secours
  * POST /api/auth/2fa/disable       { password, code } désactive
@@ -11,10 +11,10 @@
  * La connexion par mot de passe (routes/auth.ts) ne crée pas de session pour un
  * compte protégé : elle renvoie un défi signé, échangé ici contre la session.
  */
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
-import { requireAuth, verifyPassword, createSessionFor, setSessionCookie, type AuthedRequest } from "../auth";
+import { requireAuth, checkPassword, createSessionFor, setSessionCookie, type AuthedRequest } from "../auth";
 import { sealToken, openToken } from "../einvoicing/token-crypto";
 import {
   generateTotpSecret, verifyTotp, otpauthUri, formatSecret, generateBackupCodes, hashBackupCode,
@@ -42,6 +42,39 @@ export function recordFailure(userId: number, now = Date.now()): void {
 }
 export function clearFailures(userId: number): void {
   failures.delete(userId);
+}
+
+const TOO_MANY = "Trop d'essais. Réessayez dans quelques minutes.";
+
+/**
+ * Mot de passe redemandé avant un geste sensible (adresse, mot de passe, double authentification,
+ * suppression). Refuse elle-même la requête, et compte les échecs par compte : une session volée ne
+ * suffit pas à le deviner. Un succès n'efface pas les échecs : la suite peut demander un code.
+ */
+export function passwordConfirmed(res: Response, u: { id: number; passwordHash: string | null }, password: string): boolean {
+  if (tooManyFailures(u.id)) {
+    res.status(429).json({ message: TOO_MANY });
+    return false;
+  }
+  if (checkPassword(password, u)) return true;
+  recordFailure(u.id);
+  res.status(403).json({ message: "Mot de passe incorrect", field: "password" });
+  return false;
+}
+
+/** Même garde pour un code : cinq essais par compte et par quart d'heure. */
+async function codeConfirmed(res: Response, u: any, code: string): Promise<boolean> {
+  if (tooManyFailures(u.id)) {
+    res.status(429).json({ message: TOO_MANY });
+    return false;
+  }
+  if ((await checkSecondFactor(u, code)).ok) {
+    clearFailures(u.id);
+    return true;
+  }
+  recordFailure(u.id);
+  res.status(400).json({ message: "Code incorrect." });
+  return false;
 }
 
 function backupHashes(u: any): string[] {
@@ -84,10 +117,13 @@ export function registerTwoFactorRoutes(app: Express): void {
     });
   });
 
-  app.post("/api/auth/2fa/setup", requireAuth, async (req: AuthedRequest, res) => {
+  app.post("/api/auth/2fa/setup", requireAuth, twoFactorLimiter, async (req: AuthedRequest, res) => {
+    const parsed = z.object({ password: z.string().min(1).max(1000) }).safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ message: "Mot de passe requis", field: "password" });
     const u = await storage.getUserById(req.userId!);
     if (!u) return res.status(401).json({ message: "Non authentifié" });
     if ((u as any).totpEnabledAt) return res.status(409).json({ message: "La double authentification est déjà activée." });
+    if (!passwordConfirmed(res, u, parsed.data.password)) return;
     const secret = generateTotpSecret();
     await storage.updateUser(u.id, { totpSecret: sealToken(secret, PURPOSE), totpLastCounter: null } as any);
     res.json({ secret: formatSecret(secret), otpauthUri: otpauthUri({ secret, account: u.email }) });
@@ -107,6 +143,9 @@ export function registerTwoFactorRoutes(app: Express): void {
     await storage.updateUser(u.id, {
       totpEnabledAt: Date.now(), totpLastCounter: counter, totpBackupCodes: JSON.stringify(codes.map(hashBackupCode)),
     } as any);
+    // Les sessions ouvertes sans second facteur se ferment ; cet appareil en reçoit une neuve.
+    await storage.deleteSessionsForUser(u.id);
+    setSessionCookie(res, await createSessionFor(u.id));
     res.json({ ok: true, backupCodes: codes });
   });
 
@@ -115,7 +154,7 @@ export function registerTwoFactorRoutes(app: Express): void {
     if (!parsed.success) return res.status(400).json({ message: "Code à 6 chiffres attendu" });
     const u = await storage.getUserById(req.userId!);
     if (!u || !(u as any).totpEnabledAt) return res.status(409).json({ message: "La double authentification n'est pas activée." });
-    if (!(await checkSecondFactor(u, parsed.data.code)).ok) return res.status(400).json({ message: "Code incorrect." });
+    if (!(await codeConfirmed(res, u, parsed.data.code))) return;
     const codes = generateBackupCodes();
     await storage.updateUser(u.id, { totpBackupCodes: JSON.stringify(codes.map(hashBackupCode)) } as any);
     res.json({ ok: true, backupCodes: codes });
@@ -126,8 +165,8 @@ export function registerTwoFactorRoutes(app: Express): void {
     if (!parsed.success) return res.status(400).json({ message: "Mot de passe et code requis" });
     const u = await storage.getUserById(req.userId!);
     if (!u || !(u as any).totpEnabledAt) return res.status(409).json({ message: "La double authentification n'est pas activée." });
-    if (!u.passwordHash || !verifyPassword(parsed.data.password, u.passwordHash)) return res.status(403).json({ message: "Mot de passe incorrect" });
-    if (!(await checkSecondFactor(u, parsed.data.code)).ok) return res.status(400).json({ message: "Code incorrect." });
+    if (!passwordConfirmed(res, u, parsed.data.password)) return;
+    if (!(await codeConfirmed(res, u, parsed.data.code))) return;
     await storage.updateUser(u.id, { totpSecret: null, totpEnabledAt: null, totpLastCounter: null, totpBackupCodes: null } as any);
     res.json({ ok: true });
   });
@@ -138,7 +177,7 @@ export function registerTwoFactorRoutes(app: Express): void {
     if (!parsed.success) return res.status(400).json({ message: "Code requis" });
     const userId = verifyChallenge(parsed.data.challenge);
     if (!userId) return res.status(401).json({ message: "Délai dépassé : reconnectez-vous avec votre mot de passe." });
-    if (tooManyFailures(userId)) return res.status(429).json({ message: "Trop d'essais. Réessayez dans quelques minutes." });
+    if (tooManyFailures(userId)) return res.status(429).json({ message: TOO_MANY });
     const u = await storage.getUserById(userId);
     if (!u || !(u as any).totpEnabledAt) return res.status(401).json({ message: "Reconnectez-vous avec votre mot de passe." });
     const r = await checkSecondFactor(u, parsed.data.code);
@@ -148,9 +187,8 @@ export function registerTwoFactorRoutes(app: Express): void {
     }
     clearFailures(userId);
     await storage.updateUser(u.id, { lastLoginAt: Date.now() } as any);
-    const token = await createSessionFor(u.id);
-    setSessionCookie(res, token);
+    setSessionCookie(res, await createSessionFor(u.id));
     const fresh = await storage.getUserById(u.id);
-    res.json({ user: publicUser(fresh), token, usedBackupCode: !!r.usedBackup, backupCodesLeft: backupHashes(fresh).length });
+    res.json({ user: publicUser(fresh), usedBackupCode: !!r.usedBackup, backupCodesLeft: backupHashes(fresh).length });
   });
 }

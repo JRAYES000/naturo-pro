@@ -5,6 +5,7 @@
 import { Resend } from "resend";
 import type { Appointment, AppointmentCategory, Client, User } from "@shared/schema";
 import { APP_TZ } from "./timezone";
+import { TRIAL_DAYS } from "@shared/plan-access";
 
 // Cache des instances Resend par clé (une praticienne = une clé)
 const resendCache = new Map<string, Resend>();
@@ -533,17 +534,33 @@ export function renderWelcomeVerifyEmail(opts: {
   const body = `
     <h1>Bienvenue ${escapeHtml(opts.firstName)} 👋</h1>
     <p>Merci d'avoir créé votre compte <strong>Naturo Pro</strong>, le logiciel pensé pour les naturopathes.</p>
-    <p>Votre essai gratuit de <strong>30 jours</strong> a démarré. Pour activer votre compte, confirmez votre adresse email :</p>
+    <p>Votre essai gratuit de <strong>${TRIAL_DAYS} jours</strong> a démarré. Pour activer votre compte, confirmez votre adresse email :</p>
     <div class="btn-row">
       <a href="${escapeHtml(opts.verifyUrl)}" class="btn btn-primary">Confirmer mon email</a>
     </div>
     <p style="font-size:13px;color:#666;">Ou copiez ce lien dans votre navigateur :<br><span style="word-break:break-all;">${escapeHtml(opts.verifyUrl)}</span></p>
-    <p>Pendant vos 30 jours d'essai, vous accédez à <strong>toutes les fonctionnalités</strong> sans aucune limite : agenda, fiches clients, page de réservation publique, factures, rappels automatiques par email…</p>
+    <p>Pendant vos ${TRIAL_DAYS} jours d'essai, vous accédez à <strong>toutes les fonctionnalités</strong> sans aucune limite : agenda, fiches clients, page de réservation publique, factures, rappels automatiques par email…</p>
     <p>À très vite,<br>L'équipe Naturo Pro</p>
   `;
   const html = emailShell(subject, body, "Naturo Pro — votre cabinet en mode pro");
   const text = `Bienvenue ${opts.firstName} ! Confirmez votre email : ${opts.verifyUrl}`;
   return { subject, html, text };
+}
+
+/** Changement d'adresse de connexion : le lien prouve que la nouvelle adresse est bien la sienne. */
+export function renderEmailChangeEmail(opts: { firstName: string; verifyUrl: string }): { subject: string; html: string; text: string } {
+  const subject = "Confirmez votre nouvelle adresse e-mail Naturo Pro";
+  const body = `
+    <h1>Confirmez votre nouvelle adresse</h1>
+    <p>Bonjour ${escapeHtml(opts.firstName)},</p>
+    <p>Vous avez demandé à utiliser cette adresse pour vous connecter à Naturo Pro. Elle remplacera l'ancienne dès que vous l'aurez confirmée :</p>
+    <div class="btn-row">
+      <a href="${escapeHtml(opts.verifyUrl)}" class="btn btn-primary">Confirmer cette adresse</a>
+    </div>
+    <p style="font-size:13px;color:#666;">Ce lien expire dans <strong>24 heures</strong>. Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail : rien ne changera.</p>
+    <p style="font-size:13px;color:#666;">Lien complet :<br><span style="word-break:break-all;">${escapeHtml(opts.verifyUrl)}</span></p>
+  `;
+  return { subject, html: emailShell(subject, body), text: `Confirmez votre nouvelle adresse : ${opts.verifyUrl}` };
 }
 
 export function renderPasswordResetEmail(opts: {

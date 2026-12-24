@@ -8,7 +8,7 @@
 
 import { randomBytes } from "node:crypto";
 import { hasFullAccess } from "@shared/plan-access";
-import { isAdminEmail, isProtectedEmail } from "../../auth";
+import { isAdminUser, isProtectedEmail } from "../../auth";
 
 export function genToken(): string {
   return randomBytes(24).toString("hex");
@@ -19,6 +19,12 @@ export function slugify(s: string) {
   // Équivalent à \p{Diacritic} mais sans le flag `u` (qui exige un target ≥ ES2015).
   return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
     .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "naturo";
+}
+
+/** « test » ou « live » d'après le début de la clé Stripe ; null sans clé ou clé inconnue. */
+export function stripeKeyMode(key: string | null | undefined): "test" | "live" | null {
+  const m = /^(?:sk|rk)_(test|live)_/.exec(key || "");
+  return m ? (m[1] as "test" | "live") : null;
 }
 
 export function publicUser(u: any) {
@@ -43,6 +49,7 @@ export function publicUser(u: any) {
     ...rest,
     hasResendApiKey: !!resendApiKey,
     hasStripeSecretKey: !!stripeSecretKey,
+    stripeMode: stripeKeyMode(stripeSecretKey),
     twoFactorEnabled: !!rest.totpEnabledAt,
     hasBrevo: !!brevoApiKey,
     emailVerified: !!rest.emailVerifiedAt,
@@ -51,7 +58,7 @@ export function publicUser(u: any) {
     // Lot 1 — le serveur fait foi sur l'accès complet (abonné ou essai en cours) ;
     // l'interface s'en sert pour afficher les états bloqués (FeatureGate).
     hasFullAccess: hasFullAccess(rest as { plan: string | null; trialEndsAt: number | null }),
-    isAdmin: isAdminEmail(rest.email),
+    isAdmin: isAdminUser(rest),
     isProtected: isProtectedEmail(rest.email),
   };
 }

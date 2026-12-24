@@ -542,7 +542,7 @@ section("Double authentification");
     return String((((h[o] & 127) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1e6).padStart(6, "0");
   };
 
-  const prep = await api("POST", "/api/auth/2fa/setup");
+  const prep = await api("POST", "/api/auth/2fa/setup", { password: MDP });
   note(prep.status === 200 && String(prep.data?.otpauthUri).startsWith("otpauth://totp/"), "enrôlement : secret et URI otpauth");
   const act = await api("POST", "/api/auth/2fa/enable", { code: totp(prep.data?.secret || "") });
   const secours = act.data?.backupCodes || [];

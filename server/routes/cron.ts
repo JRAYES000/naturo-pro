@@ -19,6 +19,7 @@ import { zonedParts, zonedTimeToUtc } from "../timezone";
 import { sendSmsRemindersForUser } from "./integrations";
 import { refreshBdpmIfStale } from "../bdpm";
 import { errorSummary } from "../errors";
+import { hasFullAccess } from "@shared/plan-access";
 import {
   sendRemindersForUser, sendDailyRecapForUser, sendReviewRequestsForUser,
   sendFollowupsForUser, getLocalHour, getLocalDayKey, TZ,
@@ -115,7 +116,7 @@ export function startCrons(): void {
   if (cronEnabled && isGoogleConfigured()) {
     const POLL_MS = 15 * 60 * 1000;
     every(POLL_MS, "google-poll", async () => {
-      const usersWithToken = await storage.listUsersWithGoogleToken();
+      const usersWithToken = (await storage.listUsersWithGoogleToken()).filter((u) => hasFullAccess(u));
       for (const u of usersWithToken) {
         try {
           const stats = await importFromGoogleForUser(u.id);
@@ -265,7 +266,7 @@ export function startCrons(): void {
       // de ses rappels email ; indépendants de la configuration email.
       for (const u of await storage.listUsersWithSmsReminders()) {
         const reminderHour = (u as any).reminderHourLocal ?? 10;
-        if (hour !== reminderHour || lastSmsRunDay.get(u.id) === dayKey) continue;
+        if (hour !== reminderHour || lastSmsRunDay.get(u.id) === dayKey || !hasFullAccess(u)) continue;
         try {
           const r = await sendSmsRemindersForUser(u);
           if (r.sent || r.errors) console.log(`[sms-cron] user=${u.id} sent=${r.sent} skipped=${r.skipped} errors=${r.errors}`);

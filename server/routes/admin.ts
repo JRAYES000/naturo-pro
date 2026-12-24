@@ -18,7 +18,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import {
-  requireAuth, requireAdmin, isAdminEmail,
+  requireAuth, requireAdmin, isAdminUser,
   createSessionFor, setSessionCookie,
   type AuthedRequest,
 } from "../auth";
@@ -82,7 +82,12 @@ export function registerAdminRoutes(app: Express): void {
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
     const existing = await storage.getUserById(id);
     if (!existing) return res.status(404).json({ message: "Utilisateur introuvable" });
-    const updated = await storage.updateUser(id, parsed.data as any);
+    const patch: Record<string, unknown> = { ...parsed.data };
+    // La purge compte 12 mois à partir de la perte de l'accès complet, pas de la dernière connexion.
+    if (existing.plan === "active" && (patch.plan === "free" || patch.plan === "suspended") && patch.trialEndsAt === undefined) {
+      patch.trialEndsAt = Date.now();
+    }
+    const updated = await storage.updateUser(id, patch as any);
     res.json({ user: await userWithStats(updated) });
   });
 
@@ -90,11 +95,10 @@ export function registerAdminRoutes(app: Express): void {
     const id = Number(req.params.id);
     const target = await storage.getUserById(id);
     if (!target) return res.status(404).json({ message: "Utilisateur introuvable" });
-    const adminUser = await storage.getUserById(req.userId!);
-    console.log(`[admin][impersonate] admin=${adminUser?.email || req.userId} impersonates user=${target.email} (id=${target.id})`);
+    console.log(`[admin][impersonate] admin=${req.userId} impersonates user=${target.id}`);
     const token = await createSessionFor(target.id);
     setSessionCookie(res, token);
-    res.json({ user: publicUser(target), token });
+    res.json({ user: publicUser(target) });
   });
 
   app.post("/api/admin/users/:id/extend-trial", requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
@@ -113,7 +117,7 @@ export function registerAdminRoutes(app: Express): void {
   // Helper côté client pour savoir si l'utilisateur courant est admin
   app.get("/api/admin/me", requireAuth, async (req: AuthedRequest, res) => {
     const u = await storage.getUserById(req.userId!);
-    res.json({ isAdmin: isAdminEmail(u?.email) });
+    res.json({ isAdmin: isAdminUser(u) });
   });
 
   // Lot 1 (action 9) — tableau de bord des 5 événements de conversion :

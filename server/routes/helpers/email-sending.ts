@@ -209,7 +209,9 @@ export async function sendNewBookingNotificationEmail(
     console.warn("[booking-notif] aucune config email — praticienne non notifiée pour appt", appt.id);
     return;
   }
-  const { subject, html, text } = renderNewBookingNotification({
+  const { subject, html, text } = !user.emailVerifiedAt ? renderUnverifiedBookingNotification({
+    rdvDateText: formatRdvDate(appt.startAt), pending: appt.status === "pending",
+  }) : renderNewBookingNotification({
     clientName: `${appt.clientFirstName || ""} ${appt.clientLastName || ""}`.trim(),
     rdvDateText: formatRdvDate(appt.startAt),
     categoryName: cat?.name || null,
@@ -220,6 +222,22 @@ export async function sendNewBookingNotificationEmail(
   });
   const r = await sendEmail(cfg, user.email, subject, html, text);
   if (!r.ok) console.error(`[booking-notif] échec pour appt ${appt.id}: ${r.error}`);
+}
+
+/**
+ * Notification tant que l'adresse de la praticienne n'est pas confirmée : la date et le lien.
+ * Une adresse mal tapée peut être celle d'une inconnue : rien sur la cliente ne lui parvient.
+ */
+export function renderUnverifiedBookingNotification(opts: { rdvDateText: string; pending?: boolean; appUrl?: string }): { subject: string; html: string; text: string } {
+  const appUrl = opts.appUrl || process.env.APP_URL || "https://app.ecole-naturo.fr";
+  const quoi = opts.pending ? "Demande de rendez-vous à valider" : "Nouvelle réservation";
+  const lien = `${appUrl}/#/app${opts.pending ? "" : "/agenda"}`;
+  const suite = "Confirmez votre adresse e-mail pour recevoir le nom et les coordonnées de vos clientes dans ces messages.";
+  return {
+    subject: `${quoi} — ${opts.rdvDateText}`,
+    html: `<p>Bonjour,</p><p>${quoi} : <strong>${escapeHtmlLocal(opts.rdvDateText)}</strong>.</p><p><a href="${escapeHtmlLocal(lien)}">Voir le rendez-vous</a></p><p>${suite}</p>`,
+    text: `${quoi} : ${opts.rdvDateText}.\n${lien}\n\n${suite}`,
+  };
 }
 
 /**

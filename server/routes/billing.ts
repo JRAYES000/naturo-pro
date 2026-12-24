@@ -1,65 +1,131 @@
 /**
- * server/routes/billing.ts — abonnement Naturo Pro (Lot 1, action 8) + tracking
+ * server/routes/billing.ts — abonnement Naturo Pro à 19 €/mois, et suivi de conversion
  *
- * Routes :
- *   - POST /api/billing/create-checkout-session  (requireAuth) — démarre la
- *     souscription 19 €/mois. 501 explicite si les clés plateforme sont absentes.
- *   - POST /api/billing/webhook — endpoint Stripe (signature vérifiée sur le corps
- *     brut, req.rawBody). checkout.session.completed → plan "active" ;
- *     customer.subscription.deleted → plan "free" (socle gratuit, décision 5).
- *   - POST /api/billing/track (requireAuth) — événement de conversion côté UI
- *     (clic sur « Passer à Naturo Pro »). Ne renvoie jamais de donnée client.
+ *   - GET  /api/billing/status                   état de l'abonnement pour l'écran
+ *   - POST /api/billing/create-checkout-session  démarre la souscription
+ *   - POST /api/billing/confirm                  retour de paiement : active sans attendre le webhook
+ *   - POST /api/billing/cancel, /resume          résiliation en fin de période, reprise avant cette date
+ *   - POST /api/billing/webhook                  événements Stripe (signature vérifiée sur le corps brut)
+ *   - POST /api/billing/track                    événement de conversion côté écran
  *
- * Exempté du gating (server/routes/index.ts) : un compte gratuit doit toujours
- * pouvoir souscrire.
+ * Exempté du gating (server/routes/index.ts) : un compte gratuit doit toujours pouvoir souscrire.
  */
 
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { recordEvent } from "../analytics";
+import { errorSummary } from "../errors";
 import {
-  getSubscriptionConfig, createSubscriptionCheckoutSession, verifyStripeSignature,
+  getSubscriptionConfig, createSubscriptionCheckoutSession, verifyStripeSignature, firstChargeAt,
+  getSubscription, getCheckoutSession, findOpenSubscription, setCancelAtPeriodEnd, cancelSubscription,
+  readSubscription,
 } from "../stripe-subscription";
+import { applySubscription, rewardFirstPayment } from "../subscription";
 import { publicUser } from "./helpers/tokens";
-import { rewardReferral } from "../referral-reward";
 
 const trackSchema = z.object({
-  event: z.literal("subscribe_click"),
+  event: z.enum(["subscribe_click", "paid_screen_viewed"]),
   source: z.string().max(64).optional(),
 }).strict();
 
+const notConfigured = (res: Response) => res.status(501).json({
+  message: "L'abonnement en ligne n'est pas encore disponible. Écrivez à l'équipe Naturo Pro pour activer votre compte.",
+  code: "BILLING_NOT_CONFIGURED",
+});
+const alreadySubscribed = (res: Response) =>
+  res.status(409).json({ message: "Votre abonnement est déjà actif.", code: "ALREADY_SUBSCRIBED" });
+const stripeDown = (res: Response, what: string, error: string) => {
+  console.error(`[billing] ${what} :`, error);
+  return res.status(502).json({ message: "Stripe ne répond pas pour le moment. Réessayez dans un instant." });
+};
+
+/** Compte visé par un événement Stripe : inscrit dans l'objet, sinon retrouvé par ses identifiants. */
+async function accountOf(ids: { userId?: unknown; subscriptionId?: string | null; customerId?: string | null }) {
+  const userId = Number(ids.userId);
+  return (userId ? await storage.getUserById(userId) : undefined) ?? storage.getUserByStripe(ids);
+}
+
 export function registerBillingRoutes(app: Express): void {
   app.post("/api/billing/create-checkout-session", requireAuth, async (req: AuthedRequest, res) => {
-    const cfg = getSubscriptionConfig();
-    if (!cfg.configured) {
-      return res.status(501).json({
-        message: "L'abonnement en ligne n'est pas encore disponible. Contactez le support pour activer votre compte.",
-        code: "BILLING_NOT_CONFIGURED",
-      });
-    }
-    const user = req.user ?? (await storage.getUserById(req.userId!));
+    const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
-    if (user.plan === "active") {
-      return res.status(409).json({ message: "Votre abonnement est déjà actif.", code: "ALREADY_SUBSCRIBED" });
+    if (user.plan === "suspended") {
+      return res.status(403).json({ message: "Votre compte est suspendu. Écrivez à l'équipe Naturo Pro.", code: "ACCOUNT_SUSPENDED" });
     }
+    if (user.plan === "active") return alreadySubscribed(res);
+    const cfg = getSubscriptionConfig();
+    if (!cfg.configured) return notConfigured(res);
+
+    // Paiement déjà fait mais confirmation perdue : on ouvre l'accès au lieu de faire payer deux fois.
+    const found = await findOpenSubscription({
+      secretKey: cfg.secretKey, userId: user.id, customerId: user.stripeCustomerId, email: user.email,
+    });
+    if ("error" in found) {
+      // Contrôle impossible : on n'empêche pas une praticienne de s'abonner pour autant.
+      console.error("[billing] recherche d'un abonnement en cours :", found.error);
+    } else if (found.subscription) {
+      await applySubscription(user, found.subscription);
+      return alreadySubscribed(res);
+    } else if (user.stripeSubscriptionId) {
+      // Ancien abonnement impayé : il s'arrête, le nouveau le remplace.
+      const r = await cancelSubscription(cfg.secretKey, user.stripeSubscriptionId);
+      if ("error" in r) return stripeDown(res, "arrêt de l'abonnement impayé", r.error);
+    }
+
     const appUrl = process.env.APP_URL || process.env.PUBLIC_URL || "https://app.ecole-naturo.fr";
     const out = await createSubscriptionCheckoutSession({
       secretKey: cfg.secretKey,
       priceId: cfg.priceId,
       userId: user.id,
       customerEmail: user.email,
+      customerId: user.stripeCustomerId,
+      trialEndsAt: firstChargeAt(user),
       // Paramètre avant le hash : après, il ferait partie du nom de la page (« Page introuvable »).
-      successUrl: `${appUrl}/?billing=success#/app`,
+      // Stripe remplace {CHECKOUT_SESSION_ID} par l'identifiant de la session.
+      successUrl: `${appUrl}/?billing=success&session_id={CHECKOUT_SESSION_ID}#/app`,
       cancelUrl: `${appUrl}/?billing=cancel#/app`,
     });
-    if ("error" in out) {
-      console.error("[billing] create-checkout-session:", out.error);
-      return res.status(502).json({ message: "Stripe n'a pas pu créer la session de paiement. Réessayez dans un instant." });
-    }
+    if ("error" in out) return stripeDown(res, "create-checkout-session", out.error);
     res.json({ id: out.id, url: out.url });
   });
+
+  // Retour de paiement. La session est relue chez Stripe : l'adresse seule ne prouve rien, et la
+  // session d'une autre praticienne n'active pas ce compte.
+  app.post("/api/billing/confirm", requireAuth, async (req: AuthedRequest, res) => {
+    const parsed = z.object({ sessionId: z.string().regex(/^cs_\w{8,250}$/) }).strict().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Retour de paiement illisible" });
+    const cfg = getSubscriptionConfig();
+    if (!cfg.configured) return notConfigured(res);
+    const session = await getCheckoutSession(cfg.secretKey, parsed.data.sessionId);
+    if ("error" in session) return stripeDown(res, "confirm", session.error);
+    if (session.userId !== req.userId) return res.status(403).json({ message: "Ce paiement concerne un autre compte." });
+    if (!session.complete || !session.subscriptionId) return res.json({ active: false });
+    const sub = await getSubscription(cfg.secretKey, session.subscriptionId);
+    if ("error" in sub) return stripeDown(res, "confirm", sub.error);
+    const user = await storage.getUserById(req.userId!);
+    if (!user) return res.status(401).json({ message: "Non authentifié" });
+    await applySubscription(user, sub);
+    const fresh = await storage.getUserById(user.id);
+    res.json({ active: fresh?.plan === "active" });
+  });
+
+  const changeEnd = (cancel: boolean) => async (req: AuthedRequest, res: Response) => {
+    const user = await storage.getUserById(req.userId!);
+    if (!user) return res.status(401).json({ message: "Non authentifié" });
+    const { secretKey } = getSubscriptionConfig();
+    if (!user.stripeSubscriptionId) {
+      return res.status(409).json({ message: "Aucun abonnement par carte n'est rattaché à votre compte : rien n'est prélevé.", code: "NO_SUBSCRIPTION" });
+    }
+    if (!secretKey) return notConfigured(res);
+    const sub = await setCancelAtPeriodEnd(secretKey, user.stripeSubscriptionId, cancel);
+    if ("error" in sub) return stripeDown(res, cancel ? "résiliation" : "reprise", sub.error);
+    console.log(`[billing] user=${user.id} : ${cancel ? "résiliation programmée" : "abonnement repris"} (${sub.id})`);
+    res.json({ endsAt: sub.endsAt });
+  };
+  app.post("/api/billing/cancel", requireAuth, changeEnd(true));
+  app.post("/api/billing/resume", requireAuth, changeEnd(false));
 
   app.post("/api/billing/track", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = trackSchema.safeParse(req.body);
@@ -83,53 +149,85 @@ export function registerBillingRoutes(app: Express): void {
 
     let event: any;
     try { event = JSON.parse(payload); } catch { return res.status(400).json({ message: "Corps illisible" }); }
-    const obj = event?.data?.object ?? {};
-
     try {
-      if (event.type === "checkout.session.completed" && obj.mode === "subscription") {
-        const userId = Number(obj.metadata?.userId);
-        const user = Number.isFinite(userId) ? await storage.getUserById(userId) : undefined;
-        if (!user) {
-          console.error("[billing][webhook] checkout.session.completed sans user résolu", obj.id);
-          return res.json({ received: true, ignored: true });
-        }
-        await storage.updateUser(user.id, {
-          plan: "active",
-          stripeCustomerId: obj.customer ? String(obj.customer) : user.stripeCustomerId,
-          stripeSubscriptionId: obj.subscription ? String(obj.subscription) : user.stripeSubscriptionId,
-        } as any);
-        recordEvent(user.id, "subscription_started", { sessionId: obj.id, subscriptionId: obj.subscription ?? null });
-        console.log(`[billing] user=${user.id} → plan=active (session ${obj.id})`);
-        // Parrainage : un mois offert à la filleule et à sa marraine (une seule fois).
-        void rewardReferral(user.id).catch((e) => console.error("[billing][parrainage]", e?.message || e));
-      } else if (event.type === "customer.subscription.deleted") {
-        const byMeta = Number(obj.metadata?.userId);
-        let user = Number.isFinite(byMeta) ? await storage.getUserById(byMeta) : undefined;
-        if (!user && obj.id) {
-          const all = await storage.listAllUsers();
-          user = all.find((u: any) => u.stripeSubscriptionId === String(obj.id));
-        }
-        if (!user) {
-          console.error("[billing][webhook] subscription.deleted sans user résolu", obj.id);
-          return res.json({ received: true, ignored: true });
-        }
-        // Résiliation → socle gratuit à vie (décision 5), pas un blocage total.
-        await storage.updateUser(user.id, { plan: "free", stripeSubscriptionId: null } as any);
-        recordEvent(user.id, "subscription_canceled", { subscriptionId: obj.id ?? null });
-        console.log(`[billing] user=${user.id} → plan=free (résiliation ${obj.id})`);
-      }
-    } catch (e: any) {
-      console.error("[billing][webhook]", e?.message || e);
-      return res.status(500).json({ message: "Erreur de traitement" });
+      const handled = await handleEvent(event, cfg.secretKey);
+      res.json(handled ? { received: true } : { received: true, ignored: true });
+    } catch (e) {
+      // 500 : Stripe renverra l'événement.
+      console.error("[billing][webhook]", errorSummary(e));
+      res.status(500).json({ message: "Erreur de traitement" });
     }
-    res.json({ received: true });
   });
 
-  // État de l'abonnement pour l'UI (bannières, FeatureGate).
+  // État de l'abonnement pour l'écran. Stripe n'est interrogé que si un abonnement est rattaché.
   app.get("/api/billing/status", requireAuth, async (req: AuthedRequest, res) => {
-    const user = req.user ?? (await storage.getUserById(req.userId!));
+    const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
     const cfg = getSubscriptionConfig();
-    res.json({ user: publicUser(user), checkoutAvailable: cfg.configured });
+    let subscription: { status: string | null; periodEndsAt: number | null; endsAt: number | null } | null = null;
+    if (user.stripeSubscriptionId) {
+      const sub = cfg.secretKey ? await getSubscription(cfg.secretKey, user.stripeSubscriptionId) : { error: "clé Stripe absente" };
+      if ("error" in sub) console.error(`[billing] status user=${user.id} :`, sub.error);
+      subscription = "error" in sub
+        ? { status: user.subscriptionStatus, periodEndsAt: null, endsAt: null }
+        : { status: sub.status, periodEndsAt: sub.periodEndsAt, endsAt: sub.endsAt };
+    }
+    res.json({ user: publicUser(user), checkoutAvailable: cfg.configured, firstChargeAt: firstChargeAt(user), subscription });
   });
+}
+
+/** Traite un événement signé. `false` : rien à faire. Une erreur levée fait rejouer l'événement. */
+async function handleEvent(event: any, secretKey: string): Promise<boolean> {
+  const obj = event?.data?.object ?? {};
+
+  // Stripe n'ordonne pas ses événements, et les renvoie : l'état se relit chez lui.
+  const currentState = async (id: string) => {
+    const sub = await getSubscription(secretKey, id);
+    if (!("error" in sub)) return sub;
+    if (sub.code === "resource_missing") return null;
+    throw new Error(`Relecture de l'abonnement ${id} : ${sub.error}`);
+  };
+
+  switch (event?.type) {
+    case "checkout.session.completed": {
+      if (obj.mode !== "subscription" || !obj.subscription) return false;
+      const user = await accountOf({ userId: obj.metadata?.userId });
+      if (!user) {
+        console.error("[billing][webhook] paiement sans compte correspondant", obj.id);
+        return false;
+      }
+      const sub = await currentState(String(obj.subscription?.id ?? obj.subscription));
+      if (!sub || (await applySubscription(user, sub)) !== "granted") return false;
+      // Pendant l'essai rien n'est encore prélevé : le mois offert attend `invoice.paid`.
+      if (Number(obj.amount_total) > 0) void rewardFirstPayment(user.id);
+      return true;
+    }
+    case "customer.subscription.updated": {
+      const user = await accountOf({ userId: obj.metadata?.userId, subscriptionId: obj.id, customerId: obj.customer });
+      // Seul l'abonnement du compte compte : un doublon ou un ancien ne change rien.
+      if (!user || user.stripeSubscriptionId !== String(obj.id)) return false;
+      const sub = await currentState(String(obj.id));
+      return !!sub && (await applySubscription(user, sub)) !== "ignored";
+    }
+    case "customer.subscription.deleted": {
+      const user = await accountOf({ userId: obj.metadata?.userId, subscriptionId: obj.id, customerId: obj.customer });
+      if (!user) return false;
+      return (await applySubscription(user, { ...readSubscription(obj), status: "canceled" })) !== "ignored";
+    }
+    case "invoice.paid":
+    case "invoice.payment_failed": {
+      const details = obj.parent?.subscription_details ?? obj.subscription_details;
+      const subscriptionId = obj.subscription ?? details?.subscription;
+      if (!subscriptionId) return false;
+      const user = await accountOf({ userId: details?.metadata?.userId, subscriptionId: String(subscriptionId), customerId: obj.customer });
+      if (!user || (user.stripeSubscriptionId && user.stripeSubscriptionId !== String(subscriptionId))) return false;
+      const sub = await currentState(String(subscriptionId));
+      if (!sub) return false;
+      const effect = await applySubscription(user, sub);
+      if (event.type === "invoice.paid" && effect === "granted" && Number(obj.amount_paid) > 0) void rewardFirstPayment(user.id);
+      return effect !== "ignored";
+    }
+    default:
+      return false;
+  }
 }

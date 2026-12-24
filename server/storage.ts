@@ -22,7 +22,7 @@ import {
   packages, aiChatMessages, aiDiscussions, aiChatUsage,
   assistantSettings, kbDocuments, kbChunks, contentPosts, stripeProcessedSessions,
   analyticsEvents, aiSavedReplies, blockedDates, einvoicingConnections,
-  clientFollowups, clientBroadcasts, clientPortalTokens, programCheckins, medications,
+  clientFollowups, clientBroadcasts, clientPortalTokens, programCheckins, medications, slugHistory,
 } from "@shared/schema-active";
 import type {
   User, InsertUser, AppointmentCategory, InsertCategory, AvailabilitySlot,
@@ -38,14 +38,16 @@ import type {
   ClientPortalToken, ProgramCheckin, Medication,
 } from "@shared/schema-active";
 import type { AiDiscussion } from "@shared/schema";
-import { eq, and, gte, lte, desc, like, or, sql, isNull, inArray } from "drizzle-orm";
+import { eq, and, gt, gte, lte, ne, desc, like, or, sql, isNull, inArray, notInArray, getTableColumns } from "drizzle-orm";
 import { db, DB_DRIVER } from "./db";
-import { isDuplicateKeyError } from "./errors";
+import { isDuplicateKeyError, errorSummary } from "./errors";
 import type { SeoProfile } from "./seo-pages";
 import { rankThemes } from "./social-content";
 // Fonction pure (formatage du numéro) — pas de cycle : invoices.ts n'importe pas storage.
 import { buildInvoiceNumber, invoiceNumberPrefix, getYearFromMs } from "./invoices";
 import { isProvisionalNumber } from "./einvoicing/document";
+import { openUserKeys, sealUserKeys, isSealed, USER_KEY_FIELDS } from "./user-keys";
+import { CLIENT_HEALTH_FIELDS } from "@shared/plan-access";
 
 // Re-export db so that routes.ts can import it directly (backwards-compat)
 export { db };
@@ -153,9 +155,30 @@ export async function backfillLegacyDiscussions(): Promise<void> {
  * Chaîne ensuite le backfill des discussions legacy (idempotent, best-effort).
  */
 export const migrationsReady: Promise<void> =
-  (DB_DRIVER === "mysql" ? runMysqlMigrations() : Promise.resolve()).then(() =>
-    backfillLegacyDiscussions(),
-  );
+  (DB_DRIVER === "mysql" ? runMysqlMigrations() : Promise.resolve())
+    .then(() => backfillLegacyDiscussions())
+    .then(async () => void (await sealPlainUserKeys()));
+
+/**
+ * Chiffre les clés Stripe et Resend enregistrées en clair avant le 24/12/2026. Sans effet
+ * ensuite. Un échec les laisse en clair : elles restent lisibles, personne n'est bloqué.
+ */
+export async function sealPlainUserKeys(): Promise<number> {
+  let sealed = 0;
+  try {
+    const rows = await db.select({ id: users.id, resendApiKey: users.resendApiKey, stripeSecretKey: users.stripeSecretKey }).from(users);
+    for (const { id, ...keys } of rows) {
+      const plain = Object.fromEntries(USER_KEY_FIELDS.filter((f) => keys[f] && !isSealed(keys[f])).map((f) => [f, keys[f]]));
+      if (!Object.keys(plain).length) continue;
+      await storage.updateUser(id, plain);
+      sealed++;
+    }
+    if (sealed) console.log(`[db][clés] ${sealed} compte(s) : clés Stripe et Resend chiffrées`);
+  } catch (e) {
+    console.warn("[db][clés] chiffrement reporté :", errorSummary(e));
+  }
+  return sealed;
+}
 
 // ── Dual-driver write helpers ─────────────────────────────────────────────────
 
@@ -213,6 +236,12 @@ async function dbUpdateReturning<T extends { id: number }>(
   return rows[0] as T | undefined;
 }
 
+/** Ligne de `users` telle que le code la lit : clés Stripe et Resend déchiffrées. */
+async function userRow(query: Promise<User[]>): Promise<User | undefined> {
+  return openUserKeys((await query)[0]);
+}
+const userRows = async (query: Promise<User[]>): Promise<User[]> => (await query).map((u) => openUserKeys(u)!);
+
 // ── first() helper ────────────────────────────────────────────────────────────
 // Replaces .get() which is SQLite-only.
 async function first<T>(queryPromise: Promise<T[]>): Promise<T | undefined> {
@@ -265,7 +294,18 @@ export const USER_SCOPED_TABLES = [
   clientBroadcasts,
   clientPortalTokens,
   programCheckins,
+  slugHistory,
 ] as const;
+
+/**
+ * Ce qui reste d'un compte inactif qui a émis des factures (pièces à conserver 10 ans).
+ * Toute autre table à `user_id` est vidée par `eraseHealthData`, une table ajoutée demain comprise.
+ */
+const KEPT_WITH_INVOICES: readonly unknown[] = [
+  invoices, stripeProcessedSessions, slugHistory, analyticsEvents,
+  appointmentCategories, availabilitySlots,
+  clients, // traitées à part : seules les fiches facturées restent, sans donnée de santé
+];
 
 /**
  * Sérialise les tâches d'un même utilisateur : une chaîne de promesses par userId.
@@ -493,23 +533,47 @@ export interface IStorage {
 export class DatabaseStorage implements IStorage {
   // ── Users ──────────────────────────────────────────────────────────────────
   async getUserById(id: number): Promise<User | undefined> {
-    return first(db.select().from(users).where(eq(users.id, id)));
+    return userRow(db.select().from(users).where(eq(users.id, id)));
+  }
+
+  /** Compte de la session, lu à chaque appel : sans la photo ni le logo, trop lourds pour cet usage. */
+  async getSessionUser(id: number): Promise<Omit<User, "photoUrl" | "billingLogoBase64"> | undefined> {
+    const { photoUrl, billingLogoBase64, ...columns } = getTableColumns(users) as Record<string, any>;
+    return userRow(db.select(columns).from(users).where(eq(users.id, id)));
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
-    return first(db.select().from(users).where(eq(users.email, email.toLowerCase())));
+    return userRow(db.select().from(users).where(eq(users.email, email.toLowerCase())));
   }
 
   async getUserBySlug(slug: string): Promise<User | undefined> {
-    return first(db.select().from(users).where(eq(users.slug, slug)));
+    const current = await userRow(db.select().from(users).where(eq(users.slug, slug)));
+    if (current) return current;
+    const [past] = await db.select({ userId: slugHistory.userId }).from(slugHistory).where(eq(slugHistory.slug, slug));
+    return past ? this.getUserById(past.userId) : undefined;
+  }
+
+  /** Garde l'ancienne adresse de page à sa propriétaire ; `next`, si elle la reprend, sort de l'historique. */
+  async rememberSlug(userId: number, previous: string, next: string): Promise<void> {
+    await db.delete(slugHistory).where(and(eq(slugHistory.userId, userId), inArray(slugHistory.slug, [previous, next])));
+    await db.insert(slugHistory).values({ userId, slug: previous, createdAt: Date.now() });
+  }
+
+  /** Compte rattaché à un abonnement ou à un client Stripe de la plateforme. */
+  async getUserByStripe(ids: { subscriptionId?: string | null; customerId?: string | null }): Promise<User | undefined> {
+    const bySubscription = ids.subscriptionId
+      ? await userRow(db.select().from(users).where(eq(users.stripeSubscriptionId, ids.subscriptionId)))
+      : undefined;
+    if (bySubscription || !ids.customerId) return bySubscription;
+    return userRow(db.select().from(users).where(eq(users.stripeCustomerId, ids.customerId)));
   }
 
   async getUserByEmailVerifyToken(token: string): Promise<User | undefined> {
-    return first(db.select().from(users).where(eq(users.emailVerifyToken, token)));
+    return userRow(db.select().from(users).where(eq(users.emailVerifyToken, token)));
   }
 
   async getUserByPasswordResetToken(token: string): Promise<User | undefined> {
-    return first(db.select().from(users).where(eq(users.passwordResetToken, token)));
+    return userRow(db.select().from(users).where(eq(users.passwordResetToken, token)));
   }
 
   async listNotesForUser(userId: number): Promise<ConsultationNote[]> {
@@ -529,12 +593,56 @@ export class DatabaseStorage implements IStorage {
     await db.delete(users).where(eq(users.id, userId));
   }
 
+  /** Lignes d'une table d'un compte, par lots : l'export ne charge jamais tout en mémoire. */
+  async listUserRows(table: (typeof USER_SCOPED_TABLES)[number], userId: number, afterId: number, limit: number): Promise<any[]> {
+    const t = table as any;
+    return db.select().from(t).where(and(eq(t.userId, userId), gt(t.id, afterId))).orderBy(t.id).limit(limit);
+  }
+
+  /** Au moins une facture ou un avoir émis (les devis et les brouillons n'engagent à rien). */
+  async hasIssuedInvoices(userId: number): Promise<boolean> {
+    const rows = await db.select({ id: invoices.id }).from(invoices)
+      .where(and(eq(invoices.userId, userId), ne(invoices.status, "draft"), ne(invoices.docType, "devis"))).limit(1);
+    return rows.length > 0;
+  }
+
+  /** Rendez-vous à venir, ou pris depuis `since`, hors agenda personnel importé de Google. */
+  async hasRecentOrFutureAppointments(userId: number, since: number, now = Date.now()): Promise<boolean> {
+    const rows = await db.select({ id: appointments.id }).from(appointments).where(and(
+      eq(appointments.userId, userId),
+      or(isNull(appointments.status), notInArray(appointments.status, ["cancelled", "blocked"])),
+      or(isNull(appointments.source), ne(appointments.source, "google")),
+      or(gt(appointments.startAt, now), gte(appointments.createdAt, since)),
+    )).limit(1);
+    return rows.length > 0;
+  }
+
+  /**
+   * Compte inactif qui a émis des factures : tout part sauf les factures, leurs lignes et
+   * l'identité de facturation. Le compte peut se rouvrir ; sa page publique est hors ligne.
+   */
+  async eraseHealthData(userId: number): Promise<void> {
+    for (const table of USER_SCOPED_TABLES) {
+      if (!KEPT_WITH_INVOICES.includes(table)) await db.delete(table).where(eq((table as any).userId, userId));
+    }
+    const invoiced = await db.select({ id: invoices.clientId }).from(invoices).where(eq(invoices.userId, userId));
+    const kept = invoiced.map((r: { id: number | null }) => r.id).filter(Boolean) as number[];
+    await db.delete(clients).where(and(eq(clients.userId, userId), ...(kept.length ? [notInArray(clients.id, kept)] : [])));
+    await db.update(clients).set({
+      ...Object.fromEntries(CLIENT_HEALTH_FIELDS.map((f) => [f, null])), optOutToken: null,
+    } as any).where(eq(clients.userId, userId));
+    await this.updateUser(userId, {
+      publicPageEnabled: false, dashboardNote: null, stripeSubscriptionId: null, googleCalendarToken: null, googleCalendarEmail: null,
+      resendApiKey: null, stripeSecretKey: null, brevoApiKey: null, smsRemindersEnabled: false,
+    } as any);
+  }
+
   async createUser(data: InsertUser & { createdAt: number }): Promise<User> {
-    return dbInsertReturning<User>(users, { ...data, email: data.email.toLowerCase() });
+    return openUserKeys(await dbInsertReturning<User>(users, sealUserKeys({ ...data, email: data.email.toLowerCase() })))!;
   }
 
   async updateUser(id: number, patch: Partial<User>): Promise<User | undefined> {
-    return dbUpdateReturning<User>(users, id, patch);
+    return openUserKeys(await dbUpdateReturning<User>(users, id, sealUserKeys(patch)));
   }
 
   async countUsers(): Promise<number> {
@@ -543,8 +651,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async listUsersWithGoogleToken(): Promise<User[]> {
-    const rows = await db.select().from(users);
-    return rows.filter((u: any) => !!u.googleCalendarToken) as User[];
+    const rows = await userRows(db.select().from(users));
+    return rows.filter((u: any) => !!u.googleCalendarToken);
   }
 
   // ── Base publique des médicaments (BDPM) ───────────────────────────────────
@@ -598,7 +706,7 @@ export class DatabaseStorage implements IStorage {
 
   async getUserByReferralCode(code: string): Promise<User | undefined> {
     if (!code) return undefined;
-    return first(db.select().from(users).where(eq(users.referralCode, code.trim().toUpperCase())));
+    return userRow(db.select().from(users).where(eq(users.referralCode, code.trim().toUpperCase())));
   }
 
   /** Code de parrainage personnel, créé au premier besoin (8 caractères sans ambiguïté). */
@@ -634,13 +742,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   async listReferredUsers(userId: number): Promise<User[]> {
-    return db.select().from(users).where(eq(users.referredByUserId, userId)).orderBy(desc(users.createdAt));
+    return userRows(db.select().from(users).where(eq(users.referredByUserId, userId)).orderBy(desc(users.createdAt)));
   }
 
   /** Lot 3b — praticiennes ayant activé les rappels SMS par leur compte Brevo. */
   async listUsersWithSmsReminders(): Promise<User[]> {
-    const rows = await db.select().from(users);
-    return rows.filter((u: any) => !!u.smsRemindersEnabled && !!u.brevoApiKey && !!u.brevoSmsSender) as User[];
+    const rows = await userRows(db.select().from(users));
+    return rows.filter((u: any) => !!u.smsRemindersEnabled && !!u.brevoApiKey && !!u.brevoSmsSender);
   }
 
   /** Lot 3b — rendez-vous confirmés de la période, avec téléphone, sans rappel SMS envoyé. */
@@ -653,8 +761,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async listUsersWithEmailConfig(): Promise<User[]> {
-    const rows = await db.select().from(users);
-    return rows.filter((u: any) => !!u.resendApiKey && !!u.emailFromAddress) as User[];
+    const rows = await userRows(db.select().from(users));
+    return rows.filter((u: any) => !!u.resendApiKey && !!u.emailFromAddress);
   }
 
   /**
@@ -768,7 +876,7 @@ export class DatabaseStorage implements IStorage {
 
   // Phase 3 Lot 4 — admin
   async listAllUsers(): Promise<User[]> {
-    return db.select().from(users).orderBy(desc(users.createdAt));
+    return userRows(db.select().from(users).orderBy(desc(users.createdAt)));
   }
 
   async countAppointmentsForUser(userId: number): Promise<number> {
@@ -1469,21 +1577,23 @@ export class DatabaseStorage implements IStorage {
     kind: string,
     data: { subject: string; bodyHtml: string },
   ): Promise<EmailTemplate> {
-    const existing = await this.getEmailTemplate(userId, kind);
-    if (existing) {
-      const updated = await dbUpdateReturning<EmailTemplate>(emailTemplates, existing.id, {
+    return serialiserParUser(userId, async () => {
+      const existing = await this.getEmailTemplate(userId, kind);
+      if (existing) {
+        const updated = await dbUpdateReturning<EmailTemplate>(emailTemplates, existing.id, {
+          subject: data.subject,
+          bodyHtml: data.bodyHtml,
+          updatedAt: Date.now(),
+        });
+        return updated!;
+      }
+      return dbInsertReturning<EmailTemplate>(emailTemplates, {
+        userId,
+        kind,
         subject: data.subject,
         bodyHtml: data.bodyHtml,
         updatedAt: Date.now(),
       });
-      return updated!;
-    }
-    return dbInsertReturning<EmailTemplate>(emailTemplates, {
-      userId,
-      kind,
-      subject: data.subject,
-      bodyHtml: data.bodyHtml,
-      updatedAt: Date.now(),
     });
   }
 
@@ -1598,15 +1708,17 @@ export class DatabaseStorage implements IStorage {
 
   /** Un relevé par programme et par jour : le second remplace le premier. */
   async upsertProgramCheckin(data: { userId: number; programId: number; clientId: number; day: string; adherence: number; energy: number | null; note: string | null }): Promise<ProgramCheckin> {
-    const now = Date.now();
-    const existing = await first<ProgramCheckin>(db.select().from(programCheckins)
-      .where(and(eq(programCheckins.programId, data.programId), eq(programCheckins.day, data.day))));
-    if (existing) {
-      return (await dbUpdateReturning<ProgramCheckin>(programCheckins, existing.id, {
-        adherence: data.adherence, energy: data.energy, note: data.note, updatedAt: now,
-      }))!;
-    }
-    return dbInsertReturning<ProgramCheckin>(programCheckins, { ...data, createdAt: now, updatedAt: now });
+    return serialiserParUser(data.userId, async () => {
+      const now = Date.now();
+      const existing = await first<ProgramCheckin>(db.select().from(programCheckins)
+        .where(and(eq(programCheckins.programId, data.programId), eq(programCheckins.day, data.day))));
+      if (existing) {
+        return (await dbUpdateReturning<ProgramCheckin>(programCheckins, existing.id, {
+          adherence: data.adherence, energy: data.energy, note: data.note, updatedAt: now,
+        }))!;
+      }
+      return dbInsertReturning<ProgramCheckin>(programCheckins, { ...data, createdAt: now, updatedAt: now });
+    });
   }
 
   // ── Documents client ───────────────────────────────────────────────────────
@@ -1906,15 +2018,17 @@ export class DatabaseStorage implements IStorage {
   }
 
   async incrementAiChatUsage(userId: number, day: string): Promise<number> {
-    const existing = await first<AiChatUsage>(
-      db.select().from(aiChatUsage).where(and(eq(aiChatUsage.userId, userId), eq(aiChatUsage.day, day))),
-    );
-    if (existing) {
-      await db.update(aiChatUsage).set({ count: existing.count + 1 }).where(eq(aiChatUsage.id, existing.id));
-      return existing.count + 1;
-    }
-    await dbInsertReturning<AiChatUsage>(aiChatUsage, { userId, day, count: 1 });
-    return 1;
+    return serialiserParUser(userId, async () => {
+      const existing = await first<AiChatUsage>(
+        db.select().from(aiChatUsage).where(and(eq(aiChatUsage.userId, userId), eq(aiChatUsage.day, day))),
+      );
+      if (existing) {
+        await db.update(aiChatUsage).set({ count: sql`${aiChatUsage.count} + 1` }).where(eq(aiChatUsage.id, existing.id));
+        return existing.count + 1;
+      }
+      await dbInsertReturning<AiChatUsage>(aiChatUsage, { userId, day, count: 1 });
+      return 1;
+    });
   }
   // Rend le crédit d'un appel qui n'a rien produit (erreur OpenRouter, clé absente).
   async decrementAiChatUsage(userId: number, day: string): Promise<void> {
@@ -1987,9 +2101,11 @@ export class DatabaseStorage implements IStorage {
       accessToken: null, refreshToken: null, expiresAt: null, lastEventId: null, lastSyncAt: null, lastError: null,
       ...data, userId, connectedAt: Date.now(),
     };
-    const current = await this.getEInvoicingConnection(userId);
-    if (!current) return dbInsertReturning<EInvoicingConnection>(einvoicingConnections, fresh as any);
-    return (await dbUpdateReturning<EInvoicingConnection>(einvoicingConnections, current.id, fresh as any))!;
+    return serialiserParUser(userId, async () => {
+      const current = await this.getEInvoicingConnection(userId);
+      if (!current) return dbInsertReturning<EInvoicingConnection>(einvoicingConnections, fresh as any);
+      return (await dbUpdateReturning<EInvoicingConnection>(einvoicingConnections, current.id, fresh as any))!;
+    });
   }
 
   async updateEInvoicingConnection(id: number, patch: Partial<EInvoicingConnection>): Promise<EInvoicingConnection | undefined> {
@@ -2180,7 +2296,7 @@ export class DatabaseStorage implements IStorage {
   // par l'appelant (hasFullAccess) — la requête ne fait que dégrossir.
   async listPurgeCandidates(cutoffMs: number): Promise<User[]> {
     const lastSeen = sql<number>`coalesce(${users.lastLoginAt}, ${users.createdAt})`;
-    return db.select().from(users).where(lte(lastSeen, cutoffMs));
+    return userRows(db.select().from(users).where(lte(lastSeen, cutoffMs)));
   }
 }
 

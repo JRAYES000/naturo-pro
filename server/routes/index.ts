@@ -17,7 +17,8 @@ import { apiLimiter, publicLimiter, adminLimiter } from "./limiters";
 import { storage } from "../storage";
 import { attachUser, type AuthedRequest } from "../auth";
 import { readLargeBody } from "../body-limits";
-import { hasFullAccess, PAID_PATH_RE, FREE_CATEGORY_LIMIT, paidFeatureFromPath } from "@shared/plan-access";
+import { demoGuard } from "../demo-guard";
+import { hasFullAccess, isPaidRequest, FREE_CATEGORY_LIMIT, paidFeatureFromPath } from "@shared/plan-access";
 import { recordEvent } from "../analytics";
 import { startCrons } from "./cron";
 import { registerBillingRoutes } from "./billing";
@@ -57,8 +58,10 @@ import { registerAssistantAdminRoutes } from "./assistant-admin";
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
   app.use(cookieParser());
-  app.use(attachUser);
+  // Sous /api seulement : un script, une image ou une feuille de style ne lit pas la session.
+  app.use("/api", attachUser);
   app.use(readLargeBody);
+  app.use(demoGuard);
 
   // Phase 3 Lot 2 — Détection de sous-domaine personnel ({slug}.app.ecole-naturo.fr)
   // Si la requête arrive sur un sous-domaine, on résout le naturopathe correspondant
@@ -96,7 +99,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   // "suspended") garde le socle gratuit de la décision 5 (agenda, page publique,
   // 1 prestation, fiche client coordonnées, export RGPD) et reçoit un 402
   // explicite — code PLAN_UPGRADE_REQUIRED, exploitable par l'interface — sur
-  // toute route payante (PAID_PATH_RE, shared/plan-access.ts). Lecture ET
+  // toute route payante (isPaidRequest, shared/plan-access.ts). Lecture ET
   // écriture : un GET sur des notes de consultation est une donnée de santé.
   // Routes exemptées : auth, internal, public, admin, profile, billing.
   app.use(async (req: AuthedRequest, res, next) => {
@@ -116,22 +119,26 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     try {
       const u = req.user ?? (await storage.getUserById(req.userId));
       if (u && !hasFullAccess(u)) {
-        if (PAID_PATH_RE.test(p)) {
+        if (isPaidRequest(req.method, p)) {
           const feature = paidFeatureFromPath(p);
-          recordEvent(u.id, "paid_feature_blocked", { feature, path: p, method: req.method });
+          // Les lectures partent toutes seules à l'ouverture d'une page : elles ne disent pas une envie.
+          if (req.method !== "GET") recordEvent(u.id, "paid_feature_blocked", { feature, path: p, method: req.method });
           return res.status(402).json({
-            message: "Cette fonctionnalité fait partie de l'abonnement Naturo Pro (19 €/mois). Votre socle gratuit reste actif : agenda, page de réservation et fiches clients (coordonnées).",
+            message: "Cette fonctionnalité fait partie de l'abonnement Naturo Pro (19 €/mois). Votre compte gratuit garde l'agenda, la page de réservation et les coordonnées de vos clientes.",
             code: "PLAN_UPGRADE_REQUIRED",
             feature,
           });
         }
-        // Cap du socle gratuit : une seule prestation/catégorie (décision 5).
-        if (req.method === "POST" && p === "/api/categories") {
+        // Cap du socle gratuit : une seule prestation active (décision 5). En modification, il ne
+        // joue que si la prestation passe d'inactive à active : les autres restent modifiables.
+        const patched = req.method === "PATCH" && req.body?.isActive === true && p.match(/^\/api\/categories\/(\d+)$/);
+        if (patched || (req.method === "POST" && p === "/api/categories")) {
           const existing = await storage.listCategories(u.id);
-          if (existing.length >= FREE_CATEGORY_LIMIT) {
+          const alreadyActive = patched && existing.some((c) => c.id === Number(patched[1]) && c.isActive);
+          if (!alreadyActive && existing.filter((c) => c.isActive).length >= FREE_CATEGORY_LIMIT) {
             recordEvent(u.id, "paid_feature_blocked", { feature: "categories", path: p, method: req.method });
             return res.status(402).json({
-              message: `Le plan gratuit inclut ${FREE_CATEGORY_LIMIT} prestation. Passez à Naturo Pro (19 €/mois) pour en créer d'autres.`,
+              message: `Le compte gratuit inclut ${FREE_CATEGORY_LIMIT} prestation active. Passez à Naturo Pro (19 €/mois) pour en proposer d'autres.`,
               code: "PLAN_UPGRADE_REQUIRED",
               feature: "categories",
             });

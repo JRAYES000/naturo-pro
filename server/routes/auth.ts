@@ -1,19 +1,19 @@
 /**
- * server/routes/auth.ts — domaine Auth (Phase 4.0 — dernier domaine fonctionnel)
+ * server/routes/auth.ts — compte : inscription, connexion, adresse, mot de passe, RGPD
  *
- * Extrait de server/routes.ts. Handlers verbatim, comportement strictement identique.
- * Sessions Express + bcrypt (pas de Supabase/NextAuth). Routes :
- *   - POST /api/auth/register            (ctx.signupLimiter)
- *   - POST /api/auth/verify-email/:token (ctx.signupLimiter)
- *   - POST /api/auth/resend-verification (ctx.authLimiter)
- *   - POST /api/auth/forgot-password     (ctx.authLimiter)
- *   - POST /api/auth/reset-password      (ctx.authLimiter)
- *   - POST /api/auth/onboarding          (requireAuth)
- *   - POST /api/auth/login               (ctx.loginLimiter)
- *   - POST /api/auth/logout
- *   - GET  /api/auth/me
- *   - GET  /api/auth/me/export           (requireAuth, RGPD)
- *   - DELETE /api/auth/me                (requireAuth, RGPD)
+ *   - POST   /api/auth/register            (signupLimiter)
+ *   - POST   /api/auth/verify-email/:token (signupLimiter)
+ *   - POST   /api/auth/resend-verification (authLimiter)
+ *   - POST   /api/auth/forgot-password     (authLimiter)
+ *   - POST   /api/auth/reset-password      (authLimiter)
+ *   - POST   /api/auth/change-email        (requireAuth) ; DELETE annule la demande en cours
+ *   - POST   /api/auth/change-password     (requireAuth)
+ *   - POST   /api/auth/onboarding          (requireAuth)
+ *   - POST   /api/auth/login               (loginLimiter)
+ *   - POST   /api/auth/logout
+ *   - GET    /api/auth/me
+ *   - GET    /api/auth/me/export           (requireAuth, RGPD)
+ *   - DELETE /api/auth/me                  (requireAuth, RGPD)
  *
  * ⚠️ Les routes OAuth /api/auth/google* vivent dans server/routes/google.ts (étape 10).
  * `ctx` fournit les limiteurs (anti-brute-force, voir ./limiters).
@@ -24,39 +24,79 @@ import { z } from "zod";
 import { randomBytes } from "node:crypto";
 import { storage } from "../storage";
 import {
-  requireAuth, hashPassword, verifyPassword, createSessionFor,
+  requireAuth, hashPassword, checkPassword, createSessionFor,
   setSessionCookie, clearSessionCookie, readSessionToken, isProtectedEmail,
   type AuthedRequest,
 } from "../auth";
 import {
   sendEmail, getSystemEmailConfig,
-  renderWelcomeVerifyEmail, renderPasswordResetEmail,
+  renderWelcomeVerifyEmail, renderPasswordResetEmail, renderEmailChangeEmail,
 } from "../email";
 import { slugify, publicUser } from "./helpers/tokens";
+import { writeAccountExport } from "./helpers/account-export";
+import { stopSubscription } from "../subscription";
+import { passwordConfirmed } from "./two-factor";
 import { recordEvent } from "../analytics";
+import { errorSummary, isDuplicateKeyError, validationError } from "../errors";
 import { signChallenge } from "../totp";
 import { TRIAL_DAYS } from "@shared/plan-access";
+import { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH, EXAMPLE_SERVICES, EXAMPLE_HOURS, isExampleService } from "@shared/account";
 import type { RouteContext } from "./_context";
+
+const VERIFY_LINK_MS = 24 * 60 * 60 * 1000;
+const EMAIL_NOT_SENT = "L'e-mail n'a pas pu partir. Réessayez dans quelques minutes.";
+const EMAIL_TAKEN = "Un compte existe déjà avec cette adresse e-mail.";
+
+const appUrl = () => process.env.APP_URL || "https://app.ecole-naturo.fr";
+const verifyUrl = (token: string) => `${appUrl()}/#/verify-email/${token}`;
+const firstName = (name: string) => name.split(" ")[0] || name;
+
+/** E-mail de compte. `sendEmail` ne lève pas : un échec se lit dans sa réponse, et se note sans l'adresse. */
+async function sendAccountEmail(what: string, userId: number, to: string, mail: { subject: string; html: string; text: string }): Promise<boolean> {
+  const cfg = getSystemEmailConfig();
+  if (!cfg) {
+    console.warn(`[${what}] user=${userId} : aucun service d'envoi configuré, e-mail non envoyé`);
+    return false;
+  }
+  try {
+    const r = await sendEmail(cfg, to, mail.subject, mail.html, mail.text);
+    if (r.ok) return true;
+    console.error(`[${what}] user=${userId} : ${r.error.replace(/[^\s"'<>]+@[^\s"'<>]+/g, "<adresse>")}`);
+  } catch (e) {
+    console.error(`[${what}] user=${userId} :`, errorSummary(e));
+  }
+  return false;
+}
+
+const LABELS: Record<string, string> = {
+  email: "Adresse e-mail", password: "Mot de passe", name: "Nom", newPassword: "Nouveau mot de passe",
+  currentPassword: "Mot de passe actuel", bio: "Présentation", phone: "Téléphone", city: "Ville", address: "Adresse",
+  specialties: "Spécialités", firstCategory: "Prestation",
+};
+const invalid = (error: z.ZodError) => ({ ...validationError(error.errors as any, LABELS), errors: error.errors });
+
+const newPassword = z.string().min(MIN_PASSWORD_LENGTH).max(MAX_PASSWORD_LENGTH);
+const emailAddress = z.string().trim().max(255).email();
 
 export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
   const { authLimiter, loginLimiter, signupLimiter } = ctx;
 
   // ---------- AUTH ----------
   const registerSchema = z.object({
-    email: z.string().email(),
-    password: z.string().min(6),
-    name: z.string().min(2),
+    email: emailAddress,
+    password: newPassword,
+    name: z.string().trim().min(2).max(255),
     // Lot 3c — lien de parrainage d'une consœur (facultatif, ignoré s'il est inconnu).
     referralCode: z.string().trim().max(32).optional(),
   });
 
   app.post("/api/auth/register", signupLimiter, async (req, res) => {
     const parsed = registerSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(invalid(parsed.error));
     const { email, password, name, referralCode } = parsed.data;
     const marraine = referralCode ? await storage.getUserByReferralCode(referralCode) : undefined;
     const existing = await storage.getUserByEmail(email);
-    if (existing) return res.status(409).json({ message: "Un compte existe déjà avec cet email." });
+    if (existing) return res.status(409).json({ message: EMAIL_TAKEN, code: "EMAIL_TAKEN" });
 
     let baseSlug = slugify(name);
     let slug = baseSlug;
@@ -66,9 +106,8 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     const now = Date.now();
     const trialEndsAt = now + TRIAL_DAYS * 24 * 60 * 60 * 1000;
     const verifyToken = randomBytes(32).toString("hex");
-    const verifyExpiresAt = now + 24 * 60 * 60 * 1000; // 24 h
 
-    const user = await storage.createUser({
+    const created = storage.createUser({
       email,
       passwordHash: hashPassword(password),
       googleId: null,
@@ -92,28 +131,18 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
       plan: "trial",
       trialEndsAt,
       emailVerifyToken: verifyToken,
-      emailVerifyExpiresAt: verifyExpiresAt,
+      emailVerifyExpiresAt: now + VERIFY_LINK_MS,
       referredByUserId: marraine && marraine.email.toLowerCase() !== email.toLowerCase() ? marraine.id : null,
     } as any);
+    // Double-clic sur « Créer mon compte » : la seconde demande trouve l'adresse déjà prise.
+    const user = await created.catch((e) => { if (isDuplicateKeyError(e)) return null; throw e; });
+    if (!user) return res.status(409).json({ message: EMAIL_TAKEN, code: "EMAIL_TAKEN" });
     if (marraine) recordEvent(user.id, "signup_referral", { referrerId: marraine.id });
 
     // Pré-remplit 3 prestations par défaut pour démarrer rapidement (best effort :
     // un échec ne bloque pas l'inscription). Durée 1 h, tarif 50 €, lieu au défaut.
     try {
-      const defaultCategories: Array<{ name: string; color: string }> = [
-        { name: "Première consultation", color: "#186749" },
-        { name: "Séance de suivi", color: "#17EC9B" },
-        { name: "Bilan vitalité", color: "#1b4332" },
-      ];
-      for (const c of defaultCategories) {
-        await storage.createCategory({
-          userId: user.id,
-          name: c.name,
-          durationMinutes: 60,
-          priceCents: 5000,
-          color: c.color,
-        });
-      }
+      for (const service of EXAMPLE_SERVICES) await storage.createCategory({ userId: user.id, ...service });
       // Horaires par défaut : lundi→vendredi, 9h-12h et 14h-18h.
       //
       // Sans plage de disponibilité, la page publique est EN LIGNE mais ne propose
@@ -122,41 +151,21 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
       // saisi d'horaires, et l'assistant de configuration ne le demande pas.
       // On pré-remplit donc les horaires comme on pré-remplit déjà les 3 prestations ;
       // la praticienne les ajuste dans « Disponibilités ».
-      const horairesDefaut = [1, 2, 3, 4, 5].flatMap((jour) => [
-        { userId: user.id, dayOfWeek: jour, startTime: "09:00", endTime: "12:00" },
-        { userId: user.id, dayOfWeek: jour, startTime: "14:00", endTime: "18:00" },
-      ]);
-      await storage.replaceAvailability(user.id, horairesDefaut as any);
-    } catch (e: any) {
-      console.error("[register] seed default categories failed:", e?.message || e);
+      await storage.replaceAvailability(user.id, EXAMPLE_HOURS.map((h) => ({ userId: user.id, ...h })) as any);
+    } catch (e) {
+      console.error(`[register] user=${user.id} exemples non créés :`, errorSummary(e));
     }
 
-    // Envoi email de confirmation (best effort)
-    try {
-      const sysCfg = getSystemEmailConfig();
-      if (sysCfg) {
-        const appUrl = process.env.APP_URL || "https://app.ecole-naturo.fr";
-        const verifyUrl = `${appUrl}/#/verify-email/${verifyToken}`;
-        const tpl = renderWelcomeVerifyEmail({
-          firstName: name.split(" ")[0] || name,
-          verifyUrl,
-          appUrl,
-        });
-        await sendEmail(sysCfg, email, tpl.subject, tpl.html, tpl.text);
-      } else {
-        console.warn("[register] EMAILIT_API_KEY non configuré, email de confirmation non envoyé");
-      }
-    } catch (e: any) {
-      console.error("[register] welcome email failed:", e?.message || e);
-    }
+    // Un e-mail non parti ne bloque pas l'inscription : le bandeau propose de renvoyer le lien.
+    await sendAccountEmail("register", user.id, email,
+      renderWelcomeVerifyEmail({ firstName: firstName(name), verifyUrl: verifyUrl(verifyToken), appUrl: appUrl() }));
 
     // Lot 1 — analytics (action 9) + horodatage d'activité pour la purge (action 11).
     recordEvent(user.id, "signup");
     await storage.updateUser(user.id, { lastLoginAt: now } as any);
 
-    const token = await createSessionFor(user.id);
-    setSessionCookie(res, token);
-    res.json({ user: publicUser(user), token });
+    setSessionCookie(res, await createSessionFor(user.id));
+    res.json({ user: publicUser(user) });
   });
 
   // ---------- PHASE 3 LOT 1 — EMAIL VERIFICATION & PASSWORD RESET ----------
@@ -164,50 +173,93 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     const tk = String(req.params.token || "");
     if (!tk || tk.length < 16) return res.status(400).json({ message: "Token invalide" });
     const u = await storage.getUserByEmailVerifyToken(tk);
-    if (!u) return res.status(404).json({ message: "Lien invalide ou déjà utilisé" });
+    if (!u) return res.status(404).json({ message: "Lien invalide ou remplacé par un lien plus récent." });
+    // Le jeton reste en place après usage : rouvrir l'e-mail confirme, au lieu d'annoncer un lien invalide.
+    if (u.emailVerifiedAt && !u.pendingEmail) return res.json({ ok: true, alreadyVerified: true });
     if (u.emailVerifyExpiresAt && u.emailVerifyExpiresAt < Date.now()) {
       return res.status(410).json({ message: "Lien expiré. Demandez un nouveau lien depuis votre compte." });
     }
-    const updated = await storage.updateUser(u.id, {
-      emailVerifiedAt: Date.now(),
-      emailVerifyToken: null,
-      emailVerifyExpiresAt: null,
-    } as any);
-    res.json({ ok: true, user: publicUser(updated) });
+    const patch: Record<string, unknown> = { emailVerifiedAt: Date.now() };
+    if (u.pendingEmail) {
+      const owner = await storage.getUserByEmail(u.pendingEmail);
+      if (owner && owner.id !== u.id) return res.status(409).json({ message: EMAIL_TAKEN });
+      // Un lien « mot de passe oublié » parti à l'ancienne adresse ne doit plus ouvrir le compte.
+      Object.assign(patch, { email: u.pendingEmail, pendingEmail: null, passwordResetToken: null, passwordResetExpiresAt: null });
+    }
+    await storage.updateUser(u.id, patch as any);
+    res.json({ ok: true, email: u.pendingEmail || u.email });
   });
+
+  /** Nouveau lien de confirmation, vers l'adresse en attente s'il y en a une. Remplace le précédent. */
+  async function sendVerifyLink(what: string, u: { id: number; name: string; email: string; pendingEmail: string | null }): Promise<boolean> {
+    const token = randomBytes(32).toString("hex");
+    await storage.updateUser(u.id, { emailVerifyToken: token, emailVerifyExpiresAt: Date.now() + VERIFY_LINK_MS } as any);
+    const opts = { firstName: firstName(u.name), verifyUrl: verifyUrl(token) };
+    return sendAccountEmail(what, u.id, u.pendingEmail || u.email,
+      u.pendingEmail ? renderEmailChangeEmail(opts) : renderWelcomeVerifyEmail({ ...opts, appUrl: appUrl() }));
+  }
 
   app.post("/api/auth/resend-verification", authLimiter, async (req: AuthedRequest, res) => {
     if (!req.userId) return res.status(401).json({ message: "Non authentifié" });
     const u = await storage.getUserById(req.userId);
     if (!u) return res.status(404).json({ message: "Introuvable" });
-    if (u.emailVerifiedAt) return res.json({ ok: true, alreadyVerified: true });
-    const verifyToken = randomBytes(32).toString("hex");
-    const verifyExpiresAt = Date.now() + 24 * 60 * 60 * 1000;
-    await storage.updateUser(u.id, {
-      emailVerifyToken: verifyToken,
-      emailVerifyExpiresAt: verifyExpiresAt,
-    } as any);
-    try {
-      const sysCfg = getSystemEmailConfig();
-      if (sysCfg) {
-        const appUrl = process.env.APP_URL || "https://app.ecole-naturo.fr";
-        const verifyUrl = `${appUrl}/#/verify-email/${verifyToken}`;
-        const tpl = renderWelcomeVerifyEmail({
-          firstName: u.name.split(" ")[0] || u.name,
-          verifyUrl, appUrl,
-        });
-        await sendEmail(sysCfg, u.email, tpl.subject, tpl.html, tpl.text);
-      }
-    } catch (e: any) {
-      console.error("[resend-verification]", e?.message || e);
-    }
+    if (u.emailVerifiedAt && !u.pendingEmail) return res.json({ ok: true, alreadyVerified: true });
+    if (!(await sendVerifyLink("resend-verification", u))) return res.status(502).json({ message: EMAIL_NOT_SENT });
     res.json({ ok: true });
   });
 
-  const forgotSchema = z.object({ email: z.string().email() });
+  // Changer l'adresse de connexion : l'ancienne reste valable jusqu'au clic sur le lien reçu
+  // à la nouvelle. Une faute de frappe ne coupe donc jamais l'accès au compte.
+  const changeEmailSchema = z.object({ email: emailAddress, password: z.string().min(1).max(MAX_PASSWORD_LENGTH) });
+  app.post("/api/auth/change-email", requireAuth, authLimiter, async (req: AuthedRequest, res) => {
+    const parsed = changeEmailSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(invalid(parsed.error));
+    const u = await storage.getUserById(req.userId!);
+    if (!u) return res.status(401).json({ message: "Non authentifié" });
+    const email = parsed.data.email.toLowerCase();
+    if (email === u.email) return res.status(400).json({ message: "C'est déjà votre adresse.", field: "email" });
+    if (!passwordConfirmed(res, u, parsed.data.password)) return;
+    // Les droits d'administration suivent l'adresse : ces comptes ne la changent pas ici.
+    if (isProtectedEmail(u.email)) return res.status(403).json({ message: "Ce compte est protégé : son adresse ne change pas ici." });
+    if (await storage.getUserByEmail(email)) return res.status(409).json({ message: EMAIL_TAKEN, field: "email" });
+
+    await storage.updateUser(u.id, { pendingEmail: email } as any);
+    if (!(await sendVerifyLink("change-email", { ...u, pendingEmail: email }))) {
+      await cancelPendingEmail(u.id);
+      return res.status(502).json({ message: EMAIL_NOT_SENT });
+    }
+    res.json({ ok: true, pendingEmail: email });
+  });
+
+  /** Le lien déjà parti part avec la demande : il confirmerait sinon l'ancienne adresse. */
+  const cancelPendingEmail = (userId: number) =>
+    storage.updateUser(userId, { pendingEmail: null, emailVerifyToken: null, emailVerifyExpiresAt: null } as any);
+
+  app.delete("/api/auth/change-email", requireAuth, async (req: AuthedRequest, res) => {
+    if (req.user?.pendingEmail) await cancelPendingEmail(req.userId!);
+    res.json({ ok: true });
+  });
+
+  const changePasswordSchema = z.object({ currentPassword: z.string().min(1).max(MAX_PASSWORD_LENGTH), newPassword });
+  app.post("/api/auth/change-password", requireAuth, authLimiter, async (req: AuthedRequest, res) => {
+    const parsed = changePasswordSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json(invalid(parsed.error));
+    const u = await storage.getUserById(req.userId!);
+    if (!u) return res.status(401).json({ message: "Non authentifié" });
+    if (!passwordConfirmed(res, u, parsed.data.currentPassword)) return;
+    await storage.updateUser(u.id, {
+      passwordHash: hashPassword(parsed.data.newPassword), passwordResetToken: null, passwordResetExpiresAt: null,
+    } as any);
+    // Les autres appareils sont déconnectés ; celui-ci garde sa place avec une session neuve.
+    await storage.deleteSessionsForUser(u.id);
+    setSessionCookie(res, await createSessionFor(u.id));
+    res.json({ ok: true });
+  });
+
+  const forgotSchema = z.object({ email: emailAddress });
   app.post("/api/auth/forgot-password", authLimiter, async (req, res) => {
     const parsed = forgotSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Email invalide" });
+    if (!parsed.success) return res.status(400).json(invalid(parsed.error));
     const u = await storage.getUserByEmail(parsed.data.email);
     // Anti-énumération : on répond toujours OK même si email inconnu
     if (u) {
@@ -217,31 +269,20 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
         passwordResetToken: resetToken,
         passwordResetExpiresAt: resetExpiresAt,
       } as any);
-      try {
-        const sysCfg = getSystemEmailConfig();
-        if (sysCfg) {
-          const appUrl = process.env.APP_URL || "https://app.ecole-naturo.fr";
-          const resetUrl = `${appUrl}/#/reset-password/${resetToken}`;
-          const tpl = renderPasswordResetEmail({
-            firstName: u.name.split(" ")[0] || u.name,
-            resetUrl,
-          });
-          await sendEmail(sysCfg, u.email, tpl.subject, tpl.html, tpl.text);
-        }
-      } catch (e: any) {
-        console.error("[forgot-password]", e?.message || e);
-      }
+      // Sans attendre l'envoi : la durée de la réponse dirait sinon que l'adresse a un compte.
+      void sendAccountEmail("forgot-password", u.id, u.email,
+        renderPasswordResetEmail({ firstName: firstName(u.name), resetUrl: `${appUrl()}/#/reset-password/${resetToken}` }));
     }
     res.json({ ok: true });
   });
 
   const resetSchema = z.object({
     token: z.string().min(16),
-    password: z.string().min(8),
+    password: newPassword,
   });
   app.post("/api/auth/reset-password", authLimiter, async (req, res) => {
     const parsed = resetSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(invalid(parsed.error));
     const u = await storage.getUserByPasswordResetToken(parsed.data.token);
     if (!u) return res.status(404).json({ message: "Lien invalide ou déjà utilisé" });
     if (u.passwordResetExpiresAt && u.passwordResetExpiresAt < Date.now()) {
@@ -267,14 +308,14 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     specialties: z.array(z.string().max(100)).max(20).optional(),
     firstCategory: z.object({
       name: z.string().min(1).max(255),
-      durationMinutes: z.number().int().positive(),
-      priceCents: z.number().int().min(0),
+      durationMinutes: z.number().int().positive().max(24 * 60),
+      priceCents: z.number().int().min(0).max(100_000_00),
       color: z.string().max(20).optional(),
     }).optional(),
   }).strict();
   app.post("/api/auth/onboarding", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = onboardingSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(invalid(parsed.error));
     const u = await storage.getUserById(req.userId!);
     if (!u) return res.status(404).json({ message: "Introuvable" });
     const patch: any = { onboardingCompletedAt: Date.now() };
@@ -286,26 +327,25 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     const updated = await storage.updateUser(u.id, patch);
     if (parsed.data.firstCategory) {
       try {
-        await storage.createCategory({
-          userId: u.id,
-          name: parsed.data.firstCategory.name,
-          durationMinutes: parsed.data.firstCategory.durationMinutes,
-          priceCents: parsed.data.firstCategory.priceCents,
-          color: parsed.data.firstCategory.color || "#186749",
-          isActive: true,
-        } as any);
-      } catch (e: any) {
-        console.error("[onboarding] create first category:", e?.message || e);
+        // Elle remplace la première prestation d'exemple encore intacte : la page n'en gagne pas une de plus.
+        const { color = "#186749", ...service } = parsed.data.firstCategory;
+        const example = (await storage.listCategories(u.id)).find(isExampleService);
+        if (example) await storage.updateCategory(example.id, { ...service, color });
+        else await storage.createCategory({ userId: u.id, ...service, color, isActive: true } as any);
+      } catch (e) {
+        console.error(`[onboarding] user=${u.id} prestation :`, errorSummary(e));
       }
     }
     res.json({ ok: true, user: publicUser(updated) });
   });
 
+  // Ni format d'adresse ni longueur minimale ici : un ancien compte doit toujours s'ouvrir.
+  const loginSchema = z.object({ email: z.string().trim().min(1).max(255), password: z.string().min(1).max(1000) });
   app.post("/api/auth/login", loginLimiter, async (req, res) => {
-    const { email, password } = req.body || {};
-    if (!email || !password) return res.status(400).json({ message: "Email et mot de passe requis" });
-    const user = await storage.getUserByEmail(email);
-    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Adresse e-mail et mot de passe requis" });
+    const user = await storage.getUserByEmail(parsed.data.email);
+    if (!checkPassword(parsed.data.password, user) || !user) {
       return res.status(401).json({ message: "Identifiants incorrects" });
     }
     // Lot 2c — compte protégé par la double authentification : aucune session avant
@@ -316,9 +356,8 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     // Horodatage d'activité — alimente la purge des comptes gratuits inactifs
     // 12 mois (action 11, décision 6).
     await storage.updateUser(user.id, { lastLoginAt: Date.now() } as any);
-    const token = await createSessionFor(user.id);
-    setSessionCookie(res, token);
-    res.json({ user: publicUser(user), token });
+    setSessionCookie(res, await createSessionFor(user.id));
+    res.json({ user: publicUser(user) });
   });
 
   app.post("/api/auth/logout", async (req: AuthedRequest, res) => {
@@ -340,46 +379,16 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
   app.get("/api/auth/me/export", requireAuth, async (req: AuthedRequest, res) => {
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
-    const [categories, allClients, allAppointments, allNotes, allInvoices, followups, broadcasts] = await Promise.all([
-      storage.listCategories(user.id),
-      storage.listClients(user.id),
-      storage.listAllAppointments(user.id),
-      storage.listNotesForUser(user.id),
-      storage.listInvoices(user.id),
-      storage.listUserFollowups(user.id),
-      storage.listBroadcasts(user.id, 10_000),
-    ]);
-    // Pour chaque facture, on récupère ses items.
-    const invoicesWithItems = await Promise.all(
-      allInvoices.map(async (inv) => ({
-        ...inv,
-        items: await storage.getInvoiceItems(inv.id),
-      }))
-    );
-    const exportData = {
-      exportedAt: new Date().toISOString(),
-      profile: publicUser(user),
-      categories,
-      clients: allClients,
-      appointments: allAppointments,
-      notes: allNotes,
-      invoices: invoicesWithItems,
-      followups,
-      broadcasts,
-      counts: {
-        categories: categories.length,
-        clients: allClients.length,
-        appointments: allAppointments.length,
-        notes: allNotes.length,
-        invoices: invoicesWithItems.length,
-        followups: followups.length,
-        broadcasts: broadcasts.length,
-      },
-    };
-    const filename = `naturo-pro-export-${user.slug}-${Date.now()}.json`;
     res.setHeader("Content-Type", "application/json; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-    res.send(JSON.stringify(exportData, null, 2));
+    res.setHeader("Content-Disposition", `attachment; filename="naturo-pro-export-${user.slug}-${Date.now()}.json"`);
+    try {
+      await writeAccountExport(res, user);
+      res.end();
+    } catch (e) {
+      // Un fichier coupé se voit (téléchargement en échec) ; un fichier incomplet passerait pour une sauvegarde.
+      console.error(`[export] user=${user.id} :`, errorSummary(e));
+      res.destroy();
+    }
   });
 
   // Suppression définitive du compte (droit à l'effacement RGPD).
@@ -396,14 +405,18 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     // bcrypt tire un sel aléatoire à chaque hash : comparer hashPassword(x) au hash
     // stocké renvoyait TOUJOURS false → la suppression de compte répondait 403 même
     // avec le bon mot de passe. Il faut passer par bcrypt.compare (verifyPassword).
-    if (!verifyPassword(parsed.data.password, user.passwordHash || "")) {
-      return res.status(403).json({ message: "Mot de passe incorrect" });
-    }
+    if (!passwordConfirmed(res, user, parsed.data.password)) return;
     // Bloquer la suppression du compte demo et du compte owner pour sécurité.
     if (isProtectedEmail(user.email)) {
       return res.status(403).json({ message: "Ce compte est protégé et ne peut pas être supprimé." });
     }
-    console.log(`[gdpr-delete] user=${user.id} email=${user.email} slug=${user.slug}`);
+    // L'abonnement d'abord : une fois le compte effacé, plus rien ne permettrait de l'arrêter.
+    if (!(await stopSubscription(user))) {
+      return res.status(502).json({
+        message: "Votre abonnement n'a pas pu être arrêté : rien n'a été supprimé. Réessayez dans quelques minutes.",
+      });
+    }
+    console.log(`[gdpr-delete] user=${user.id}`);
     await storage.deleteUserCascade(user.id);
     // Passe par le helper : le nom du cookie dépend de COOKIE_NAME (naturo_sid en
     // prod). Le nom en dur "naturo_session" ne supprimait rien en production.
