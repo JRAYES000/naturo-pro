@@ -17,25 +17,29 @@ import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { Autosave } from "@/lib/autosave";
 import { OFFLINE_MESSAGE, type ApiError } from "@/lib/api-error";
 import { useAuth } from "@/lib/auth";
-import { formatDateHeureCabinet, formatJourCabinet } from "@/lib/format";
+import { formatDateCabinet, formatDateHeureCabinet, formatHeureCabinet } from "@/lib/format";
 import { mergePending } from "@/lib/note-conflict";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { NOTE_FIELDS, type NoteField } from "@shared/consultation-note";
 import type { Appointment, Client, ConsultationNote } from "@shared/schema";
 
-type Draft = Record<"motif" | "anamnese" | "bilan" | "conseilsAlimentaires" | "hygieneDeVie" | "suivi" | "notesLibres", string>;
+type Draft = Record<NoteField, string>;
 
-const FIELDS: Array<[key: keyof Draft, label: string, help: string]> = [
-  ["motif", "Motif de consultation", "Pourquoi votre cliente vient aujourd'hui."],
-  ["anamnese", "Anamnèse", "Antécédents, contexte de vie, terrain."],
-  ["bilan", "Bilan et observations", "Vos hypothèses, terrain, déséquilibres."],
-  ["conseilsAlimentaires", "Conseils alimentaires", "Recommandations personnalisées."],
-  ["hygieneDeVie", "Hygiène de vie", "Sommeil, sport, gestion du stress, respiration."],
-  ["suivi", "Suivi proposé", "Prochain rendez-vous, ressources, objectifs."],
-  ["notesLibres", "Notes libres", "Pour vous seule : jamais transmises à votre cliente."],
-];
+const LABELS: Record<NoteField, [label: string, help: string]> = {
+  motif: ["Motif de consultation", "Pourquoi votre cliente vient aujourd'hui."],
+  anamnese: ["Anamnèse", "Antécédents, contexte de vie, terrain."],
+  bilan: ["Bilan et observations", "Vos hypothèses, terrain, déséquilibres."],
+  conseilsAlimentaires: ["Conseils alimentaires", "Recommandations personnalisées."],
+  hygieneDeVie: ["Hygiène de vie", "Sommeil, sport, gestion du stress, respiration."],
+  suivi: ["Suivi proposé", "Prochain rendez-vous, ressources, objectifs."],
+  notesLibres: ["Notes libres", "Pour vous seule : jamais transmises à votre cliente."],
+};
+
+/** Grand écran : la note à gauche, « À savoir » et l'état de l'enregistrement à droite, toujours en vue. */
+const LAYOUT = "max-w-3xl xl:grid xl:max-w-none xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start xl:gap-x-6";
 
 const toDraft = (note: ConsultationNote | null): Draft =>
-  Object.fromEntries(FIELDS.map(([key]) => [key, note?.[key] || ""])) as Draft;
+  Object.fromEntries(NOTE_FIELDS.map((key) => [key, note?.[key] || ""])) as Draft;
 
 /** Une note s'ouvre par son rendez-vous, ou seule quand celui-ci a été supprimé. */
 type NoteRef = { appointmentId: number } | { noteId: number };
@@ -176,7 +180,7 @@ function ConsultationNotePage(ref: NoteRef) {
 
   const back = clientId ? { href: `/app/clients/${clientId}`, label: "Fiche cliente" } : { href: "/app/agenda", label: "Agenda" };
   const name = recipient || [appt?.clientFirstName, appt?.clientLastName].filter(Boolean).join(" ");
-  const when = appt ? formatDateHeureCabinet(appt.startAt) : note.data && `Écrite le ${formatJourCabinet(note.data.createdAt)}`;
+  const when = appt ? formatDateHeureCabinet(appt.startAt) : note.data && `Écrite le ${formatDateCabinet(note.data.createdAt)}`;
   const header = (
     <PageHeader
       title="Note de consultation"
@@ -201,7 +205,7 @@ function ConsultationNotePage(ref: NoteRef) {
         {header}
         {note.isError || offline
           ? <LoadError what="cette note" error={offline ? new Error(OFFLINE_MESSAGE) : note.error} onRetry={note.refetch} />
-          : <Skeleton className="h-96 max-w-3xl" aria-busy="true" />}
+          : <div className={LAYOUT}><Skeleton className="h-96" aria-busy="true" /></div>}
       </AppLayout>
     );
   }
@@ -210,12 +214,12 @@ function ConsultationNotePage(ref: NoteRef) {
   return (
     <AppLayout>
       {header}
-      <div className="max-w-3xl">
-        <ClientAlerts client={client} className="mb-4" />
+      <div className={LAYOUT}>
+        <ClientAlerts client={client} narrow className="mb-4 xl:sticky xl:top-8 xl:col-start-2 xl:row-start-1 xl:mb-0 xl:max-h-[calc(100vh-8rem)] xl:overflow-y-auto" />
 
-        <div className="card-naturo space-y-5">
-          {FIELDS.map(([key, label, help]) => (
-            <Field key={key} label={label} help={help}>
+        <div className="card-naturo space-y-5 xl:col-start-1 xl:row-start-1">
+          {NOTE_FIELDS.map((key) => (
+            <Field key={key} label={LABELS[key][0]} help={LABELS[key][1]}>
               <AutoTextarea rows={3} value={draft[key]} onChange={(e) => onChange(key, e.target.value)} className="min-h-24" data-testid={`input-${key}`} />
             </Field>
           ))}
@@ -255,10 +259,21 @@ function ConsultationNotePage(ref: NoteRef) {
   );
 }
 
-/** État de l'enregistrement, visible où qu'on écrive dans la page. */
+/** État de l'enregistrement, visible où qu'on écrive dans la page. Au repos, il reste sous la note. */
 function SaveStatus({ status, savedAt, error, action }: Autosave<Draft>["state"] & { action: { label: string; run: () => void } }) {
+  // La ligne qu'on tape s'arrête au-dessus de la pastille, pas dessous.
+  const floating = status !== "idle";
+  useEffect(() => {
+    if (!floating) return;
+    const { style } = document.documentElement;
+    style.scrollPaddingBottom = "7rem";
+    return () => { style.scrollPaddingBottom = ""; };
+  }, [floating]);
+
   return (
-    <div className="surface-overlay sticky bottom-3 z-30 mt-4 flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-4 py-2 text-sm" data-testid="status-save">
+    <div data-testid="status-save"
+      className={`mt-4 flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-2 text-sm xl:sticky xl:bottom-8 xl:col-start-2 xl:row-start-1 xl:mt-0 xl:self-end ${
+        floating ? "surface-overlay sticky bottom-3 z-30 ml-auto rounded-lg px-4 py-2 xl:ml-0" : "text-muted-foreground"}`}>
       <span className="flex min-w-0 items-center gap-2" role="status" aria-live="polite">
         {status === "error" ? (
           <>
@@ -268,7 +283,7 @@ function SaveStatus({ status, savedAt, error, action }: Autosave<Draft>["state"]
         ) : status === "saving" ? (
           <><Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> Enregistrement…</>
         ) : status === "saved" && savedAt ? (
-          <><Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /> Enregistré à {new Date(savedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</>
+          <><Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /> Enregistré à {formatHeureCabinet(savedAt)}</>
         ) : (
           <><Cloud className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /> Enregistrement automatique</>
         )}
