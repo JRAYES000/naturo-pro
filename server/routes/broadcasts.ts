@@ -18,6 +18,7 @@ import { sendEmail, sendErrorMessage, type EmailConfig, type SendResult } from "
 import {
   BROADCAST_LIMITS, broadcastRecipients, broadcastRefusal, renderBroadcastEmail, unsubscribeHeaders, unsubscribeUrl,
 } from "../broadcast";
+import { background, isStopping } from "../background";
 import { errorSummary } from "../errors";
 import { getClientEmailConfig, getEmailConfigForUser } from "./helpers/email-sending";
 import { zodMessage } from "../zod-message";
@@ -32,6 +33,7 @@ const isInterrupted = (b: Pick<ClientBroadcast, "id" | "status">) => b.status ==
 /**
  * Envoie le message à chaque destinataire, une par une (débit limité), consigne
  * l'envoi dans le journal de suivi de chaque cliente et met à jour le compteur.
+ * Un arrêt du serveur l'interrompt entre deux clientes : il reste « sending », à reprendre à la main.
  * Exporté pour les tests (envoi et pause injectables).
  */
 export async function runBroadcast(
@@ -46,7 +48,11 @@ export async function runBroadcast(
     alreadySent?: number;
   } = {},
 ): Promise<{ sent: number; failed: number }> {
-  const cfg = getClientEmailConfig(user);
+  const base = getClientEmailConfig(user);
+  // Un compte qui n'aurait pas droit à cet envoi par Naturo Pro ne l'obtient pas par le repli de sa propre
+  // clé : un expéditeur non vérifié ferait partir chaque message par le domaine commun à toutes.
+  const cfg = base && getEmailConfigForUser(user) && broadcastRefusal(user, (deps.alreadySent ?? 0) + recipients.length, false)
+    ? { ...base, noSystemFallback: true } : base;
   const send = deps.send ?? ((c, to, s, h, t, hd) => sendEmail(c, to, s, h, t, undefined, hd));
   const pause = deps.pause ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms)));
   const progress = (patch: Partial<ClientBroadcast>) => storage.updateBroadcast(broadcastId, patch)
@@ -54,6 +60,10 @@ export async function runBroadcast(
   let sent = deps.alreadySent ?? 0;
   let failed = 0;
   for (let i = 0; i < recipients.length; i++) {
+    if (isStopping()) {
+      await progress({ sentCount: sent, failedCount: failed });
+      return { sent, failed };
+    }
     const c = recipients[i];
     try {
       if (!cfg) throw new Error("Configuration email manquante");
@@ -85,9 +95,8 @@ const messageSchema = z.object({
 /** Lance l'envoi en arrière-plan : environ 0,6 s par cliente. */
 function start(b: ClientBroadcast, user: any, recipients: Client[], alreadySent = 0): void {
   running.add(b.id);
-  void runBroadcast(b.id, user, recipients, { subject: b.subject, body: b.body }, { alreadySent })
-    .catch((e) => console.error(`[broadcast ${b.id}]`, errorSummary(e)))
-    .finally(() => running.delete(b.id));
+  background(`broadcast ${b.id}`, runBroadcast(b.id, user, recipients, { subject: b.subject, body: b.body }, { alreadySent })
+    .finally(() => running.delete(b.id)));
 }
 
 /** Destinataires restantes d'un envoi interrompu, relues maintenant : une désinscription récente compte. */

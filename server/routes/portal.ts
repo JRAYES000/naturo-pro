@@ -20,7 +20,7 @@ import { sendEmail } from "../email";
 import { zonedDateKey } from "../timezone";
 import { publicDocumentUrl } from "../public-documents";
 import { contentDisposition, safeMimeType } from "../content-disposition";
-import { errorSummary } from "../errors";
+import { background } from "../background";
 import { escapeHtml } from "../html-shell";
 import { appointmentPayment } from "@shared/appointment-payment";
 import { appointmentPlace } from "@shared/appointment-place";
@@ -131,7 +131,7 @@ export function registerPortalRoutes(app: Express): void {
       const matches = (await storage.listActiveClientsByEmail(user.id, parsed.data.email)).slice(0, 5);
       // Pas d'attente : une réponse plus lente dirait que cette personne est suivie ici.
       for (const client of matches) {
-        void sendPortalLink(user, client, PORTAL_LINK_TTL_MS, false, matches.length > 1).catch((e) => console.error("[portal]", errorSummary(e)));
+        background("portal", sendPortalLink(user, client, PORTAL_LINK_TTL_MS, false, matches.length > 1));
       }
     }
     res.json({ ok: true });

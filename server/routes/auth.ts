@@ -37,6 +37,7 @@ import { writeAccountExport } from "./helpers/account-export";
 import { stopSubscription } from "../subscription";
 import { passwordConfirmed } from "./two-factor";
 import { recordEvent } from "../analytics";
+import { background } from "../background";
 import { errorSummary, isDuplicateKeyError } from "../errors";
 import { signChallenge } from "../totp";
 import { TRIAL_DAYS } from "@shared/plan-access";
@@ -272,8 +273,8 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
         passwordResetExpiresAt: resetExpiresAt,
       } as any);
       // Sans attendre l'envoi : la durée de la réponse dirait sinon que l'adresse a un compte.
-      void sendAccountEmail("forgot-password", u.id, u.email,
-        renderPasswordResetEmail({ firstName: firstName(u.name), resetUrl: `${appUrl()}/#/reset-password/${resetToken}` }));
+      background("forgot-password", sendAccountEmail("forgot-password", u.id, u.email,
+        renderPasswordResetEmail({ firstName: firstName(u.name), resetUrl: `${appUrl()}/#/reset-password/${resetToken}` })));
     }
     res.json({ ok: true });
   });

@@ -11,6 +11,9 @@ import { storage } from "../storage";
 import { registerPublicRoutes } from "./public";
 import { registerProfileRoutes } from "./profile";
 import { creerRdvDepuisSessionPayee } from "./helpers/stripe-booking";
+import { reglerFactureDepuisSession } from "./helpers/stripe-invoice";
+import { notifyPractitioner } from "./helpers/practitioner-notice";
+import { sendToPractitioner } from "./helpers/email-sending";
 import { retirerDeGoogle } from "./helpers/google-retrait";
 import { rendezVousSurPeriode } from "./availability";
 import { registerAppointmentRoutes } from "./appointments";
@@ -281,6 +284,50 @@ test("retour de paiement : « confirmé » seulement si le rendez-vous existe", 
   stripeReply = () => ({ status: 500, body: {} });
   assert.match((await call("GET", `/api/public/pay/success?u=${userId}&session_id=cs_inconnue`)).text, /Ne payez pas une seconde fois/);
   assert.match((await call("GET", `/api/public/pay/cancel?slug=${slug}&cat=${cat}`)).text, new RegExp(`/p/${slug}/book/${cat}`));
+});
+
+// ── Adresse de la praticienne pas encore confirmée ───────────────────────────
+
+test("adresse jamais confirmée : aucun e-mail à la praticienne ne dit quoi que ce soit d'une cliente", async (t) => {
+  await storage.updateUser(userId, { emailVerifiedAt: null } as any);
+  process.env.RESEND_API_KEY = "re_systeme"; // l'avis « questionnaire rempli » part de l'application
+  t.after(async () => {
+    delete process.env.RESEND_API_KEY;
+    await storage.updateUser(userId, { emailVerifiedAt: Date.now() } as any);
+  });
+  const recus = async () => { await settle(); return mails.splice(0).filter((m) => m.to.startsWith("parcours-")); };
+  const secret = /Léa|Bernard|lea@|0611223344/;
+
+  const token = (await book(at(10))).json.manageUrl.split("/").pop();
+  const [resa] = await recus();
+  assert.match(resa.subject, /^Nouvelle réservation/, "déjà réduit : il part tel quel");
+  await call("POST", `/api/public/manage/${token}/reschedule`, { newStartMs: at(12) });
+  await call("POST", `/api/public/manage/${token}/cancel`);
+  const fiche = await storage.createClient(userId, { firstName: "Léa", lastName: "Bernard", email: "lea@example.invalid" } as any);
+  notifyPractitioner(userId, fiche.id, "questionnaire");
+  const neutres = await recus();
+  assert.deepEqual(neutres.map((m) => m.subject), Array(3).fill("Du nouveau dans Naturo Pro"));
+  for (const m of [resa, ...neutres]) assert.doesNotMatch(m.subject + m.html, secret);
+  assert.match(neutres[0].html, /Une de vos clientes a fait quelque chose[\s\S]*Ouvrir Naturo Pro[\s\S]*pas encore confirmée/);
+
+  // De l'argent est arrivé : le montant et la référence partent quand même.
+  await creerRdvDepuisSessionPayee(await user(), { ...paid(Date.now() - 3600000), payment_intent: "pi_reference" });
+  const [acompte] = await recus();
+  assert.match(acompte.html, /Montant : 18\s€[\s\S]*Date demandée[\s\S]*pi_reference/);
+  assert.doesNotMatch(acompte.subject + acompte.html, secret);
+  const now = Date.now();
+  const facture = await storage.createInvoice({
+    userId, number: `FACT-NC-${now}`, docType: "invoice", status: "sent", issueDate: now, clientFirstName: "Léa", clientLastName: "Bernard",
+    subtotalCents: 6000, vatCents: 0, totalCents: 6000, vatRate: 0, vatEnabled: false, createdAt: now, updatedAt: now,
+  } as any);
+  await reglerFactureDepuisSession(await user(), { id: `cs_nc_${now}`, payment_status: "paid", amount_total: 6000, metadata: { kind: "invoice", invoiceId: String(facture.id) } });
+  const [reglee] = await recus();
+  assert.match(reglee.subject, /FACT-NC-\d+ réglée en ligne/);
+  assert.doesNotMatch(reglee.subject + reglee.html, secret);
+
+  await sendToPractitioner(await user(), { subject: "Un mois offert", html: "", text: "" }, "essai", undefined, { anonymous: true });
+  assert.equal((await recus())[0].subject, "Un mois offert");
+  await storage.deleteClient(fiche.id);
 });
 
 // ── Report ───────────────────────────────────────────────────────────────────

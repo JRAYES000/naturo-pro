@@ -11,6 +11,7 @@ import { seedNaturalSolutions } from "./solutions-seed";
 import { migrationsReady } from "./storage";
 import { closeDb } from "./db";
 import { stopCrons } from "./routes/cron";
+import { stopBackground } from "./background";
 import { readBody } from "./body-limits";
 import { errorResponse, errorSummary } from "./errors";
 
@@ -202,7 +203,9 @@ async function stop(signal: NodeJS.Signals) {
   setTimeout(() => process.exit(1), 8_000).unref();
   const requestsDone = new Promise<void>((done) => httpServer.close(() => done()));
   httpServer.closeIdleConnections();
-  await Promise.all([requestsDone, stopCrons()]);
+  await Promise.all([requestsDone, stopCrons(), stopBackground()]);
+  // Une requête ou une tâche planifiée a pu lancer un dernier envoi en finissant.
+  await stopBackground();
   await closeDb();
   process.exit(0);
 }

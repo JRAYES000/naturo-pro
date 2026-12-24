@@ -19,6 +19,7 @@ import { retirerDeGoogle } from "./google-retrait";
 import {
   sendBookingCancellationEmail, sendBookingConfirmationEmail, sendBookingPendingEmail, sendToPractitioner,
 } from "./email-sending";
+import { background } from "../../background";
 import { errorSummary } from "../../errors";
 
 /**
@@ -99,8 +100,7 @@ export async function deplacerRdv(user: any, apptId: number, newStartMs: number,
   const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
 
   if (appt.clientEmail) {
-    const envoi = aValider ? sendBookingPendingEmail(user, appt, cat) : sendBookingConfirmationEmail(user, appt, cat);
-    void envoi.catch((e) => console.error("[reschedule][confirm]", errorSummary(e)));
+    background("reschedule-confirm", (aValider ? sendBookingPendingEmail : sendBookingConfirmationEmail)(user, appt, cat));
   }
   try {
     const nom = await nomCliente(appt);

@@ -14,6 +14,7 @@
  */
 import type { Express, Response } from "express";
 import { storage } from "../storage";
+import { background } from "../background";
 import { errorSummary } from "../errors";
 import { generateInvoicePdf, buildPractitionerSnapshot, type PractitionerSnapshot } from "../invoices";
 import { createCheckoutSession, retrieveCheckoutSession } from "../stripe";
@@ -61,10 +62,10 @@ async function load(token: string) {
 const practitionerName = (snap: PractitionerSnapshot, user: any) => snap.companyName || snap.name || user?.name || "Votre naturopathe";
 
 const notifyDocumentEvent = (user: any, subject: string, lines: string[], inv: Invoice) =>
-  sendToPractitioner(
+  background("public-doc", sendToPractitioner(
     user, renderPractitionerNotice({ subject, lines, linkUrl: practitionerDocumentUrl(user, inv), linkLabel: "Voir le document" }),
     `public-doc document=${inv.id}`,
-  );
+  ));
 
 export function registerPublicDocumentRoutes(app: Express): void {
   app.get("/api/public/doc/:token", async (req, res) => {
@@ -121,10 +122,10 @@ export function registerPublicDocumentRoutes(app: Express): void {
     if (inv.clientId) {
       await storage.createClientFollowup({ userId: user.id, clientId: inv.clientId, kind: "note", content: `Devis ${inv.number} accepté en ligne par ${signer}.`, occurredAt: now }).catch(() => undefined);
     }
-    void notifyDocumentEvent(user, `Devis ${inv.number} accepté`, [
+    notifyDocumentEvent(user, `Devis ${inv.number} accepté`, [
       `${signer} vient d'accepter le devis ${inv.number} en ligne (bon pour accord).`,
       ...(hasFullAccess(user) ? ["Vous pouvez le convertir en facture depuis Naturo Pro."] : []),
-    ], inv).catch(() => undefined);
+    ], inv);
     back("accepted");
   });
 
@@ -142,10 +143,10 @@ export function registerPublicDocumentRoutes(app: Express): void {
       await storage.createClientFollowup({ userId: user.id, clientId: inv.clientId, kind: "note", content: `Devis ${inv.number} refusé en ligne${reason ? ` : « ${reason} »` : "."}`, occurredAt: now }).catch(() => undefined);
     }
     const client = invoiceClientName(inv) || "Votre cliente";
-    void notifyDocumentEvent(user, `Devis ${inv.number} refusé`, [
+    notifyDocumentEvent(user, `Devis ${inv.number} refusé`, [
       `${client} a refusé le devis ${inv.number}.`,
       ...(reason ? [`Motif : « ${reason} »`] : []),
-    ], inv).catch(() => undefined);
+    ], inv);
     back("refused");
   });
 

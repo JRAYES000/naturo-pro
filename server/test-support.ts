@@ -23,6 +23,7 @@ export async function createTestUser(extra: Partial<User> = {}): Promise<User> {
     email: `test-${tag}@example.invalid`, passwordHash: hashPassword(TEST_PASSWORD), googleId: null,
     name: "Compte Essai", slug: `test-${tag}`, bio: "", photoUrl: null, phone: null, specialties: "[]",
     address: null, city: null, plan: "trial", trialEndsAt: Date.now() + 20 * 86400000, createdAt: Date.now(),
+    emailVerifiedAt: Date.now(),
     ...extra,
   } as any);
   created.push(u.id);
