@@ -19,6 +19,7 @@ import { CompanyLookup } from "@/components/CompanyLookup";
 import { EInvoicingStatus } from "@/components/EInvoicingStatus";
 import { TwoFactorSettings } from "@/components/TwoFactorSettings";
 import { BrevoSettings } from "@/components/BrevoSettings";
+import { EmailFailureNotice } from "@/components/EmailFailureNotice";
 import { ReferralCard } from "@/components/ReferralCard";
 
 const LEGAL_FORMS: Array<[string, string]> = [
@@ -252,6 +253,7 @@ export default function Settings() {
             <Mail className="h-5 w-5 text-heading" />
             <h2 className="font-bold">Rappels email (Resend)</h2>
           </div>
+          <EmailFailureNotice />
           <p className="text-sm text-muted-foreground">
             Configurez votre clé Resend pour envoyer automatiquement un rappel J-1 à vos clientes
             (avec boutons “Confirmer” / “Annuler”) et recevoir un récap quotidien de votre journée.

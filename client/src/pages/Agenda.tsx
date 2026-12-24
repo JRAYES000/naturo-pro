@@ -385,7 +385,7 @@ export default function Agenda() {
                   >
                     <Receipt /> Créer une facture
                   </Button>
-                  {selected.clientEmail && selected.startAt > Date.now() && (
+                  {selected.clientEmail && selected.startAt > Date.now() && selected.status !== "cancelled" && selected.status !== "pending" && (
                     <div className="flex items-center gap-1">
                       <Button
                         size="sm"

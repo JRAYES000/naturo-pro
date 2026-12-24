@@ -1,18 +1,16 @@
 /**
- * client/src/lib/template-vars-check.ts — Lot 5 (QC Templates email)
- *
- * Détection des {{variables}} inconnues avant l'enregistrement d'un template :
- * une faute de frappe ({{cilent.name}}) partait telle quelle dans l'email envoyé
- * à la cliente, sans le moindre avertissement.
+ * client/src/lib/template-vars-check.ts — variables inconnues d'un modèle, avant son
+ * enregistrement : une faute de frappe ({{cilent.name}}) partait telle quelle chez la cliente.
  */
-import { TEMPLATE_VARS } from "./template-vars";
+import { TEMPLATE_VARS, varName } from "./template-vars";
 
 export function findUnknownTemplateVars(text: string): string[] {
-  const known = new Set(TEMPLATE_VARS.map((v) => v.placeholder.replace(/[{}]/g, "").trim()));
+  const known = new Set(TEMPLATE_VARS.map((v) => varName(v.placeholder)));
   const found = new Set<string>();
-  const matches = Array.from(text.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g));
-  for (const m of matches) {
-    if (!known.has(m[1].trim())) found.add(`{{${m[1].trim()}}}`);
+  for (const m of Array.from(text.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g))) {
+    // Conditions des anciens modèles : {{#if variable}} … {{/if}}, que le serveur comprend.
+    const name = m[1].replace(/^#if\s+/, "");
+    if (name !== "/if" && !known.has(name)) found.add(`{{${m[1]}}}`);
   }
   return Array.from(found);
 }

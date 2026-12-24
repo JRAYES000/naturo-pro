@@ -1,24 +1,18 @@
 /**
- * client/src/pages/EmailTemplates.tsx — PHASE 3.5-C / refonte éditeur visuel
+ * client/src/pages/EmailTemplates.tsx — les quatre e-mails que la praticienne peut personnaliser.
  *
- * Page d'édition des templates email (Confirmation / Rappel J-1 / Annulation).
- * Route : /app/email-templates
- *
- * Objectif refonte : rendre l'édition accessible aux praticiennes peu à l'aise
- * avec l'informatique. Plus de HTML brut par défaut → éditeur visuel (WYSIWYG,
- * type traitement de texte). Le HTML reste accessible via un mode « Avancé ».
- *
- * Architecture (option C) :
- * - Le bodyHtml par défaut / sauvé depuis l'éditeur visuel est un FRAGMENT
- *   (contenu central). L'ossature (styles, carte, pied de page) est ajoutée à
- *   l'envoi côté serveur (render.ts → emailShell).
- * - Les anciens templates custom au format « document HTML complet » sont
- *   détectés (isFullDoc) et basculés automatiquement en mode « Avancé (HTML) »,
- *   avec invitation à réinitialiser pour profiter de l'éditeur visuel.
+ * Éditeur visuel par défaut : les variables y sont des étiquettes françaises (lib/template-vars.ts).
+ * Le code HTML reste accessible, et s'impose aux anciens modèles en page complète. L'habillage de
+ * l'e-mail est ajouté par le serveur : l'aperçu vient de lui.
  */
-
-import { useState, useRef, useCallback } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import {
+  Bold, Code2, Eye, Italic, Link2, List, ListOrdered, Loader2, MailOpen, Plus, Redo2, RemoveFormatting, RotateCcw,
+  Type, Underline, Undo2,
+} from "lucide-react";
+import { createButton, Editor, EditorProvider, Separator, Toolbar } from "react-simple-wysiwyg";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, PARAMETRES_TABS } from "@/components/SubNav";
@@ -28,525 +22,439 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
-import { MailOpen, Edit3, Eye, RotateCcw, Loader2, Code2, Type } from "lucide-react";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
+import { EmailFailureNotice } from "@/components/EmailFailureNotice";
+import { Field } from "@/components/Field";
 import { HelpNote, HelpTip } from "@/components/HelpNote";
+import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
 import { PageHeader } from "@/components/PageHeader";
-import { TEMPLATE_VARS } from "@/lib/template-vars";
-import { findUnknownTemplateVars } from "@/lib/template-vars-check";
-import {
-  EditorProvider, Editor, Toolbar,
-  BtnBold, BtnItalic, BtnUnderline, BtnStrikeThrough,
-  BtnBulletList, BtnNumberedList, BtnLink, BtnClearFormatting,
-  BtnUndo, BtnRedo, Separator,
-} from "react-simple-wysiwyg";
-import { useAuth } from "@/lib/auth";
+import { SaveBar } from "@/components/SaveBar";
 import { FeatureGate } from "@/components/FeatureGate";
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-type EmailKind = "confirmation" | "reminder_d1" | "cancellation" | "relance";
+import { useAuth } from "@/lib/auth";
+import {
+  addConfirmButton, insertHtml, varName, varsForKind, withChips, withoutChips, type EmailKind, type TemplateVariable,
+} from "@/lib/template-vars";
+import { findUnknownTemplateVars } from "@/lib/template-vars-check";
 
 interface EmailTemplate {
   id: number | null;
-  userId: number;
   kind: EmailKind;
   subject: string;
   bodyHtml: string;
-  updatedAt: number | null;
   isDefault?: boolean;
 }
+interface Automation { enabled: boolean; delayDays: number; emailReady: boolean }
+/** Texte en cours. `html` porte les étiquettes en mode visuel, le code du modèle en mode avancé. */
+interface Draft { subject: string; html: string; advanced: boolean }
 
-interface PreviewResult {
-  subject: string;
-  html: string;
-}
-
-// ─── Constants ────────────────────────────────────────────────────────────────
-
+const KINDS: EmailKind[] = ["confirmation", "reminder_d1", "cancellation", "relance"];
 const KIND_LABELS: Record<EmailKind, string> = {
   confirmation: "Confirmation",
-  reminder_d1: "Rappel J-1",
+  reminder_d1: "Rappel",
   cancellation: "Annulation",
   relance: "Relance",
 };
-
 const KIND_DESCRIPTIONS: Record<EmailKind, string> = {
-  confirmation: "Envoyé au client après la prise de rendez-vous.",
-  reminder_d1: "Envoyé la veille du rendez-vous pour rappeler et demander confirmation.",
-  cancellation: "Envoyé au client pour confirmer l'annulation de son rendez-vous. Vous recevez aussi une notification de votre côté.",
-  relance: "Envoyé automatiquement 30 jours après la dernière consultation d'un client sans nouveau rendez-vous. La séquence s'active en enregistrant ce template (et reste inactive tant qu'il n'est pas enregistré).",
+  confirmation: "Envoyé à la cliente dès que son rendez-vous est confirmé.",
+  reminder_d1: "Envoyé la veille du rendez-vous, à l'heure choisie dans Paramètres.",
+  cancellation: "Envoyé à la cliente quand son rendez-vous est annulé. Vous êtes prévenue de votre côté.",
+  relance: "Envoyé une fois à une cliente qui n'a pas repris rendez-vous.",
 };
 
-/** Un bodyHtml est « ancien format » s'il contient un document HTML complet. */
-function isFullDoc(html: string): boolean {
-  return /<html[\s>]/i.test(html) || /<!doctype/i.test(html);
+const isFullDoc = (html: string) => /<html[\s>]/i.test(html) || /<!doctype/i.test(html);
+const toDraft = (t: Pick<EmailTemplate, "subject" | "bodyHtml">): Draft => {
+  const advanced = isFullDoc(t.bodyHtml);
+  return { subject: t.subject, html: advanced ? t.bodyHtml : withChips(t.bodyHtml), advanced };
+};
+/** Le navigateur réécrit le HTML dès qu'on entre dans l'éditeur : seule une vraie modification compte. */
+const canonical = (html: string) => {
+  const holder = document.createElement("template");
+  holder.innerHTML = html;
+  return withoutChips(holder.innerHTML);
+};
+const isDirty = (d: Draft | undefined, saved: EmailTemplate | undefined) => {
+  if (!d || !saved) return false;
+  const initial = toDraft(saved);
+  return d.subject !== initial.subject || canonical(d.html) !== canonical(initial.html);
+};
+
+const ICON = "mx-auto h-4 w-4";
+const BtnUndo = createButton("Annuler la frappe", <Undo2 className={ICON} />, "undo");
+const BtnRedo = createButton("Rétablir", <Redo2 className={ICON} />, "redo");
+const BtnBold = createButton("Gras", <Bold className={ICON} />, "bold");
+const BtnItalic = createButton("Italique", <Italic className={ICON} />, "italic");
+const BtnUnderline = createButton("Souligné", <Underline className={ICON} />, "underline");
+const BtnBullets = createButton("Liste à puces", <List className={ICON} />, "insertUnorderedList");
+const BtnNumbers = createButton("Liste numérotée", <ListOrdered className={ICON} />, "insertOrderedList");
+const BtnClear = createButton("Retirer la mise en forme", <RemoveFormatting className={ICON} />, "removeFormat");
+const BtnLink = createButton("Lien", <Link2 className={ICON} />, ({ $selection }) => {
+  if ($selection?.nodeName === "A") { document.execCommand("unlink"); return; }
+  const url = window.prompt("Adresse du lien, par exemple https://moncabinet.fr");
+  if (url) document.execCommand("createLink", false, url);
+});
+
+const EDITOR_CLASS = "overflow-hidden rounded-md border border-input bg-card [overflow-wrap:anywhere] "
+  + "[&_.rsw-editor]:rounded-none [&_.rsw-editor]:border-0 [&_.rsw-ce]:min-h-[300px] [&_.rsw-ce]:p-4 [&_.rsw-ce:focus]:outline-none focus-within:ring-2 focus-within:ring-ring "
+  + "[&_.rsw-toolbar]:flex-wrap [&_.rsw-toolbar]:border-border [&_.rsw-toolbar]:bg-muted [&_.rsw-btn]:h-9 [&_.rsw-btn]:w-9 [&_.rsw-btn]:text-foreground tactile:[&_.rsw-btn]:h-11 tactile:[&_.rsw-btn]:w-11 [&_.rsw-btn:hover]:bg-secondary "
+  + "[&_.rsw-ce_p]:mb-3 [&_.rsw-ce_h1]:mb-3 [&_.rsw-ce_h1]:text-xl [&_.rsw-ce_ul]:list-disc [&_.rsw-ce_ul]:pl-5 [&_.rsw-ce_ol]:list-decimal [&_.rsw-ce_ol]:pl-5 "
+  + "[&_.info]:mb-3 [&_.info]:rounded-md [&_.info]:border [&_.info]:border-border [&_.info]:px-3 [&_.info]:pt-3 [&_a]:text-primary [&_a]:underline "
+  + "[&_.btn]:my-1 [&_.btn]:inline-block [&_.btn]:rounded-md [&_.btn]:border [&_.btn]:border-primary [&_.btn]:px-3 [&_.btn]:py-1.5 [&_.btn]:font-bold [&_.btn]:no-underline "
+  + "[&_[data-var]]:rounded-sm [&_[data-var]]:bg-secondary [&_[data-var]]:px-1.5 [&_[data-var]]:py-0.5 [&_[data-var]]:text-sm [&_[data-var]]:font-semibold [&_[data-var]]:text-secondary-foreground";
+
+/** Insère au curseur d'un champ de texte ; rend la nouvelle valeur. */
+function insertInField(el: HTMLInputElement | HTMLTextAreaElement, text: string): string {
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? start;
+  requestAnimationFrame(() => {
+    el.focus();
+    el.setSelectionRange(start + text.length, start + text.length);
+  });
+  return el.value.slice(0, start) + text + el.value.slice(end);
 }
 
-// ─── Component ────────────────────────────────────────────────────────────────
+function FollowupSwitch() {
+  const { toast } = useToast();
+  const key = ["/api/email-templates", "relance", "automation"];
+  const { data, isError, error, refetch } = useQuery<Automation>({ queryKey: key });
+  const toggle = useMutation({
+    mutationFn: async (enabled: boolean): Promise<Automation> => (await apiRequest("PUT", "/api/email-templates/relance/automation", { enabled })).json(),
+    onSuccess: (r) => {
+      queryClient.setQueryData(key, r);
+      toast({ title: r.enabled ? "Relance activée" : "Relance arrêtée", variant: "success" });
+    },
+    onError: (e: Error) => toast({ title: "Réglage non enregistré", description: e.message, variant: "destructive" }),
+  });
+  if (isError) return <div className="mb-6"><LoadError what="l'état de la relance" error={error} onRetry={refetch} /></div>;
+  const days = data?.delayDays ?? 30;
+  return (
+    <div className="card-naturo mb-6 flex items-start justify-between gap-4" data-testid="section-followup">
+      <div className="max-w-[75ch]">
+        <h2 id="followup-title" className="text-lg">Envoyer cette relance automatiquement</h2>
+        <p className="mt-1 text-sm text-muted-foreground" data-testid="text-followup-state">
+          {!data ? "Chargement…"
+            : !data.enabled ? "Arrêtée : aucune relance ne part."
+              : data.emailReady ? `Active : une cliente sans nouveau rendez-vous reçoit cet e-mail une seule fois, ${days} jours après sa dernière consultation.`
+                : <>Activée, mais aucune relance ne part tant que votre clé d'envoi n'est pas enregistrée dans <Link href="/app/settings?section=rappels" className="font-semibold text-primary underline">Paramètres</Link>.</>}
+          {" "}Les fiches archivées et les clientes désinscrites ne sont jamais relancées.
+        </p>
+      </div>
+      <Switch checked={!!data?.enabled} disabled={!data || toggle.isPending} onCheckedChange={(v) => toggle.mutate(v)} aria-labelledby="followup-title" data-testid="switch-followup" />
+    </div>
+  );
+}
+
+/** Aperçu du serveur : à l'ouverture de l'onglet, puis 600 ms après la dernière frappe. */
+function usePreview(kind: EmailKind, subject: string | undefined, bodyHtml: string | undefined) {
+  const [result, setResult] = useState<{ kind: EmailKind; subject: string; html: string } | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const shown = useRef("");
+  useEffect(() => {
+    if (subject === undefined || bodyHtml === undefined) return;
+    const ctrl = new AbortController();
+    const visit = `${kind}-${refresh}`;
+    setPending(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiRequest("POST", `/api/email-templates/${kind}/preview`, { subject, bodyHtml }, { signal: ctrl.signal });
+        const data = await res.json();
+        if (ctrl.signal.aborted) return;
+        shown.current = visit;
+        setResult({ kind, ...data });
+        setError(null);
+        setPending(false);
+      } catch (e: any) {
+        if (ctrl.signal.aborted) return;
+        setError(e?.message || "Réessayez dans un instant.");
+        setPending(false);
+      }
+    }, shown.current === visit ? 600 : 0);
+    return () => { clearTimeout(timer); ctrl.abort(); };
+  }, [kind, subject, bodyHtml, refresh]);
+  return { result: result?.kind === kind ? result : null, pending, error, reload: () => setRefresh((n) => n + 1) };
+}
 
 function EmailTemplates() {
   const { toast } = useToast();
   const confirm = useConfirm();
-  const [activeKind, setActiveKind] = useState<EmailKind>("confirmation");
-  const emptyByKind = { confirmation: "", reminder_d1: "", cancellation: "", relance: "" };
-  const [subjectDraft, setSubjectDraft] = useState<Record<EmailKind, string>>({ ...emptyByKind });
-  const [bodyDraft, setBodyDraft] = useState<Record<EmailKind, string>>({ ...emptyByKind });
-  const [initialized, setInitialized] = useState<Record<EmailKind, boolean>>({
-    confirmation: false, reminder_d1: false, cancellation: false, relance: false,
-  });
-  // Mode « Avancé (HTML) » par kind. Forcé à true pour les anciens full-HTML.
-  const [advanced, setAdvanced] = useState<Record<EmailKind, boolean>>({
-    confirmation: false, reminder_d1: false, cancellation: false, relance: false,
-  });
-  const [preview, setPreview] = useState<PreviewResult | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
+  const [kind, setKind] = useState<EmailKind>("confirmation");
+  const [drafts, setDrafts] = useState<Partial<Record<EmailKind, Draft>>>({});
+  const subjectRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const visualRef = useRef<HTMLDivElement>(null);
+  // Dernier champ utilisé et dernier curseur de l'éditeur : au clavier, le bouton prend le focus.
+  const lastField = useRef<"subject" | "body">("body");
+  const caret = useRef<Range | null>(null);
 
-  // ─── Queries ───────────────────────────────────────────────────────────────
+  const { data: templates, isError, error, refetch } = useQuery<EmailTemplate[]>({ queryKey: ["/api/email-templates"] });
+  const saved = (k: EmailKind) => templates?.find((t) => t.kind === k);
+  const template = saved(kind);
+  const draft = drafts[kind] ?? (template && toDraft(template));
+  const body = draft && withoutChips(draft.html);
+  const dirtyKinds = KINDS.filter((k) => isDirty(drafts[k], saved(k)));
+  useUnsavedGuard(dirtyKinds.length > 0);
+  const preview = usePreview(kind, draft?.subject, body);
 
-  const { data: templates, isLoading } = useQuery<EmailTemplate[]>({
-    queryKey: ["/api/email-templates"],
-    queryFn: () => apiRequest("GET", "/api/email-templates").then((r) => r.json()),
-  });
+  const edit = (patch: Partial<Draft>) => {
+    if (draft) setDrafts((all) => ({ ...all, [kind]: { ...draft, ...all[kind], ...patch } }));
+  };
+  const store = (t: EmailTemplate) => queryClient.setQueryData<EmailTemplate[]>(["/api/email-templates"], (list) => list?.map((x) => (x.kind === t.kind ? t : x)));
 
-  const initializeDrafts = useCallback(
-    (tpls: EmailTemplate[]) => {
-      const newSubject = { ...subjectDraft };
-      const newBody = { ...bodyDraft };
-      const newInit = { ...initialized };
-      const newAdvanced = { ...advanced };
-      let changed = false;
-      for (const t of tpls) {
-        const k = t.kind as EmailKind;
-        if (!initialized[k]) {
-          newSubject[k] = t.subject;
-          newBody[k] = t.bodyHtml;
-          newInit[k] = true;
-          // Ancien format → on ouvre directement en mode Avancé (HTML).
-          newAdvanced[k] = isFullDoc(t.bodyHtml);
-          changed = true;
-        }
-      }
-      if (changed) {
-        setSubjectDraft(newSubject);
-        setBodyDraft(newBody);
-        setInitialized(newInit);
-        setAdvanced(newAdvanced);
+  const save = useMutation({
+    mutationFn: async (kinds: EmailKind[]) => {
+      for (const k of kinds) {
+        const d = drafts[k];
+        if (!d) continue;
+        const res = await apiRequest("PUT", `/api/email-templates/${k}`, { subject: d.subject, bodyHtml: withoutChips(d.html) });
+        store(await res.json());
       }
     },
-    [subjectDraft, bodyDraft, initialized, advanced],
-  );
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/email-templates", "relance", "automation"] });
+      toast({ title: "Modèle enregistré", description: "Vos prochains e-mails utiliseront ce texte.", variant: "success" });
+    },
+    onError: (e: Error) => toast({ title: "Modèle non enregistré", description: e.message, variant: "destructive" }),
+  });
+  const reset = useMutation({
+    mutationFn: async (k: EmailKind): Promise<EmailTemplate> => (await apiRequest("DELETE", `/api/email-templates/${k}`)).json(),
+    onSuccess: (t) => {
+      store(t);
+      setDrafts((all) => ({ ...all, [t.kind]: undefined }));
+      toast({ title: "Modèle d'origine rétabli", variant: "success" });
+    },
+    onError: (e: Error) => toast({ title: "Modèle non rétabli", description: e.message, variant: "destructive" }),
+  });
 
-  if (templates && !initialized[activeKind]) {
-    initializeDrafts(templates);
+  async function onSave() {
+    const unknown = Array.from(new Set(dirtyKinds.flatMap((k) => findUnknownTemplateVars(`${drafts[k]!.subject}\n${withoutChips(drafts[k]!.html)}`))));
+    if (unknown.length && !(await confirm({
+      title: unknown.length > 1 ? "Informations inconnues" : "Information inconnue",
+      description: `${unknown.join(", ")} : la cliente verrait ce texte tel quel, accolades comprises. Enregistrer quand même ?`,
+      confirmLabel: "Enregistrer quand même",
+      cancelLabel: "Corriger",
+    }))) return;
+    save.mutate(dirtyKinds);
   }
 
-  // ─── Save ────────────────────────────────────────────────────────────────
+  async function onReset() {
+    if (await confirm({
+      title: "Revenir au modèle d'origine ?",
+      description: `Votre texte de l'e-mail « ${KIND_LABELS[kind]} » sera effacé.`,
+      confirmLabel: "Revenir au modèle d'origine",
+      destructive: true,
+    })) reset.mutate(kind);
+  }
 
-  const saveMutation = useMutation({
-    mutationFn: (kind: EmailKind) =>
-      apiRequest("PUT", `/api/email-templates/${kind}`, {
-        subject: subjectDraft[kind],
-        bodyHtml: bodyDraft[kind],
-      }).then((r) => r.json()),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/email-templates"] });
-      toast({ title: "Modèle enregistré", description: "Vos modifications ont été enregistrées.", variant: "success" });
-    },
-    onError: (e: any) => {
-      toast({ title: "Erreur", description: e?.message || "Impossible de sauvegarder.", variant: "destructive" });
-    },
-  });
-
-  // ─── Reset to default (récupère le vrai défaut côté serveur) ────────────────
-
-  const resetMutation = useMutation({
-    mutationFn: (kind: EmailKind) =>
-      apiRequest("GET", `/api/email-templates/${kind}/default`).then((r) => r.json()),
-    onSuccess: (def: { subject: string; bodyHtml: string }) => {
-      setSubjectDraft((p) => ({ ...p, [activeKind]: def.subject }));
-      setBodyDraft((p) => ({ ...p, [activeKind]: def.bodyHtml }));
-      setAdvanced((p) => ({ ...p, [activeKind]: isFullDoc(def.bodyHtml) }));
-      setPreview(null);
-      toast({ title: "Modèle réinitialisé", description: "Le modèle par défaut a été restauré. Cliquez sur Enregistrer pour le conserver.", variant: "success" });
-    },
-    onError: (e: any) => {
-      toast({ title: "Erreur", description: e?.message || "Impossible de réinitialiser.", variant: "destructive" });
-    },
-  });
-
-  // ─── Insert variable ────────────────────────────────────────────────────────
-
-  // Mode Avancé (textarea) : insertion à la position du curseur.
-  const insertVarTextarea = useCallback((placeholder: string) => {
-    const ta = bodyRef.current;
-    if (!ta) {
-      setBodyDraft((p) => ({ ...p, [activeKind]: p[activeKind] + placeholder }));
+  function insert(v: TemplateVariable) {
+    if (!draft) return;
+    if (lastField.current === "subject" && !v.button && subjectRef.current) {
+      edit({ subject: insertInField(subjectRef.current, v.placeholder) });
       return;
     }
-    const start = ta.selectionStart ?? ta.value.length;
-    const end = ta.selectionEnd ?? ta.value.length;
-    const cur = bodyDraft[activeKind];
-    const next = cur.slice(0, start) + placeholder + cur.slice(end);
-    setBodyDraft((p) => ({ ...p, [activeKind]: next }));
-    setTimeout(() => {
-      ta.focus();
-      ta.setSelectionRange(start + placeholder.length, start + placeholder.length);
-    }, 0);
-  }, [activeKind, bodyDraft]);
-
-  // Mode visuel (contentEditable) : insertion via execCommand au curseur.
-  // onMouseDown + preventDefault pour ne pas voler le focus de l'éditeur.
-  const insertVarVisual = useCallback((placeholder: string) => {
-    const ok = document.execCommand("insertText", false, placeholder);
-    if (!ok) {
-      // Fallback : append en fin de contenu.
-      setBodyDraft((p) => ({ ...p, [activeKind]: p[activeKind] + " " + placeholder }));
+    if (draft.advanced) {
+      if (bodyRef.current) edit({ html: insertInField(bodyRef.current, insertHtml(v, false)) });
+      return;
     }
-  }, [activeKind]);
+    const editor = visualRef.current?.querySelector<HTMLElement>("[contenteditable='true']");
+    if (!editor) return;
+    editor.focus();
+    const selection = window.getSelection();
+    const range = caret.current && editor.contains(caret.current.startContainer) ? caret.current : document.createRange();
+    if (range !== caret.current) { range.selectNodeContents(editor); range.collapse(false); }
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    if (!document.execCommand("insertHTML", false, insertHtml(v, true))) edit({ html: draft.html + insertHtml(v, true) });
+  }
 
-  // ─── Preview ─────────────────────────────────────────────────────────────────
-
-  const loadPreview = useCallback(async () => {
-    setPreviewLoading(true);
-    try {
-      // On envoie le brouillon courant pour prévisualiser les modifications non
-      // encore enregistrées. Le serveur emballe les fragments dans l'ossature.
-      const res = await apiRequest("POST", `/api/email-templates/${activeKind}/preview`, {
-        subject: subjectDraft[activeKind],
-        bodyHtml: bodyDraft[activeKind],
-      });
-      const data: PreviewResult = await res.json();
-      setPreview(data);
-    } catch (e: any) {
-      toast({ title: "Erreur aperçu", description: e?.message || "Impossible de charger l'aperçu.", variant: "destructive" });
-    } finally {
-      setPreviewLoading(false);
-    }
-  }, [activeKind, subjectDraft, bodyDraft, toast]);
-
-  const handleKindChange = useCallback((k: string) => {
-    setActiveKind(k as EmailKind);
-    setPreview(null);
-  }, []);
-
-  // ─── Render ────────────────────────────────────────────────────────────────
-
-  const currentTemplate = templates?.find((t) => t.kind === activeKind);
-  const isAdvanced = advanced[activeKind];
-  const bodyIsOldFormat = isFullDoc(bodyDraft[activeKind] || "");
+  const rememberCaret = () => {
+    const selection = window.getSelection();
+    if (selection?.rangeCount) caret.current = selection.getRangeAt(0).cloneRange();
+  };
+  const oldFormat = !!body && isFullDoc(body);
+  const missesConfirm = kind === "reminder_d1" && !!template && !template.isDefault && !!body && !body.includes("confirmLink");
 
   return (
     <AppLayout>
-      <div className="max-w-7xl mx-auto">
-        <SubNav group="parametres" tabs={PARAMETRES_TABS} />
-        <PageHeader
-          title="Templates email"
-          subtitle="Personnalisez les emails envoyés à vos clients."
-          icon={MailOpen}
-        />
+      <SubNav group="parametres" tabs={PARAMETRES_TABS} />
+      <PageHeader title="Modèles d'e-mails" subtitle="Le texte des e-mails envoyés à vos clientes." icon={MailOpen} />
+      <EmailFailureNotice />
 
-        {/* Encart d'aide repliable */}
-        <HelpNote>
-          <p>
-            Quand un client réserve un rendez-vous via votre page,{" "}
-            <strong>Naturo Pro envoie automatiquement les emails à votre place</strong>{" "}
-            — vous n'avez rien à faire au quotidien. Cette page sert juste à{" "}
-            <strong>personnaliser le texte de ces emails</strong>{" "}
-            (le message, le ton, votre signature), une bonne fois pour toutes.
-          </p>
-          <p>
-            Bonne nouvelle : <strong>vous n'êtes pas obligé d'y toucher.</strong>{" "}
-            Des modèles tout prêts et professionnels sont déjà en place. Cette page est là
-            uniquement si vous voulez les adapter à votre façon de parler à vos clients.
-          </p>
-          <div>
-            <p className="font-semibold text-foreground mb-2">Les 3 emails que vous pouvez personnaliser :</p>
-            <ul>
-              <li>
-                <strong>Confirmation</strong> — envoyé au client juste après sa réservation
-                (« C'est noté ! », avec la date, l'heure et le lieu).
-              </li>
-              <li>
-                <strong>Rappel J-1</strong> — envoyé automatiquement au client la veille du
-                rendez-vous, pour limiter les oublis (donc moins de « lapins »).
-              </li>
-              <li>
-                <strong>Annulation</strong> — si un client annule lui-même via son lien, il
-                reçoit une confirmation d'annulation et vous êtes notifié que le créneau s'est libéré.
-              </li>
-            </ul>
-          </div>
-          <div>
-            <p className="font-semibold text-foreground mb-2">Comment ça marche, concrètement ?</p>
-            <ol>
-              <li>Choisissez l'email à modifier dans les onglets ci-dessous.</li>
-              <li>Écrivez votre texte comme dans Word : gras, italique, listes… aucune connaissance technique nécessaire.</li>
-              <li>
-                Insérez les infos qui changent à chaque client en cliquant sur les étiquettes
-                (<code>+ Nom du client</code>, <code>+ Date</code>…) : elles se remplissent toutes seules.
-              </li>
-              <li>Cliquez sur « Actualiser l'aperçu » à droite pour voir exactement ce que recevra le client.</li>
-              <li>Cliquez sur « Enregistrer ». C'est tout.</li>
-            </ol>
-          </div>
-          <HelpTip>Une erreur ? Le bouton « Réinitialiser au modèle par défaut » remet le texte d'origine,
-            propre et professionnel. Vous ne pouvez rien casser.</HelpTip>
-        </HelpNote>
+      <HelpNote>
+        <p>
+          Naturo Pro envoie ces e-mails à votre place. Des textes sont déjà prêts :{" "}
+          <strong>vous n'êtes pas obligée d'y toucher</strong>.
+        </p>
+        <div>
+          <p className="mb-2 font-semibold text-foreground">Les 4 e-mails que vous pouvez personnaliser</p>
+          <ul>
+            <li><strong>Confirmation</strong> : juste après la réservation, avec la date, le lieu et le lien pour déplacer ou annuler.</li>
+            <li><strong>Rappel</strong> : la veille, avec un bouton pour confirmer sa venue.</li>
+            <li><strong>Annulation</strong> : quand le rendez-vous est annulé.</li>
+            <li><strong>Relance</strong> : 30 jours après la dernière consultation, si la cliente n'a pas repris rendez-vous. L'interrupteur de l'onglet Relance l'active ou l'arrête.</li>
+          </ul>
+        </div>
+        <div>
+          <p className="mb-2 font-semibold text-foreground">Modifier un texte</p>
+          <ol>
+            <li>Choisissez l'e-mail dans les onglets.</li>
+            <li>Écrivez votre texte. Les étiquettes vertes, comme « Prénom de la cliente », sont remplies à l'envoi.</li>
+            <li>Vérifiez l'aperçu, puis enregistrez.</li>
+          </ol>
+        </div>
+        <HelpTip>Une ligne sans information disparaît toute seule : « Lien de la visio » ne s'affiche que pour un rendez-vous en visio.</HelpTip>
+      </HelpNote>
 
-        {/* Kind selector */}
-        <Tabs value={activeKind} onValueChange={handleKindChange} className="mb-6">
-          <TabsList className="grid grid-cols-4 w-full max-w-xl">
-            {(["confirmation", "reminder_d1", "cancellation", "relance"] as EmailKind[]).map((kind) => (
-              <TabsTrigger key={kind} value={kind} data-testid={`tab-${kind}`}>
-                {KIND_LABELS[kind]}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+      <Tabs value={kind} onValueChange={(k) => { setKind(k as EmailKind); caret.current = null; lastField.current = "body"; }} className="mb-6">
+        <TabsList>
+          {KINDS.map((k) => <TabsTrigger key={k} value={k} data-testid={`tab-${k}`}>{KIND_LABELS[k]}</TabsTrigger>)}
+        </TabsList>
+      </Tabs>
 
-        {isLoading ? (
-          <Loading variant="inline" />
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* ── Colonne gauche : éditeur ────────────────────────────────── */}
-            <div className="space-y-4">
-              <Card className="rounded-lg">
-                <CardHeader className="pb-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <CardTitle className="flex items-center gap-2 text-base">
-                      <Edit3 className="h-4 w-4 text-primary" />
-                      {KIND_LABELS[activeKind]}
-                      {currentTemplate?.isDefault && (
-                        <Badge variant="secondary" className="ml-1 text-xs">Modèle par défaut</Badge>
-                      )}
-                    </CardTitle>
-                    {/* Toggle visuel / HTML avancé */}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="text-xs text-muted-foreground hover:text-foreground"
-                      onClick={() => setAdvanced((p) => ({ ...p, [activeKind]: !p[activeKind] }))}
-                      data-testid="button-toggle-advanced"
-                    >
-                      {isAdvanced ? <Type className="h-3.5 w-3.5" /> : <Code2 className="h-3.5 w-3.5" />}
-                      {isAdvanced ? "Éditeur simple" : "Avancé (HTML)"}
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">{KIND_DESCRIPTIONS[activeKind]}</p>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {/* Sujet */}
-                  <div>
-                    <label className="text-sm font-semibold text-foreground mb-1.5 block">
-                      Objet de l'email
-                    </label>
-                    <Input
-                      data-testid="input-subject"
-                      value={subjectDraft[activeKind]}
-                      onChange={(e) => setSubjectDraft((p) => ({ ...p, [activeKind]: e.target.value }))}
-                      placeholder="Objet de l'email..."
-                    />
-                  </div>
-
-                  {/* Avertissement ancien format */}
-                  {bodyIsOldFormat && (
-                    <div className="text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2">
-                      Ce modèle utilise l'ancien format (code HTML complet). Cliquez sur
-                      « Réinitialiser au modèle par défaut » pour profiter de l'éditeur simple.
-                    </div>
-                  )}
-
-                  {/* Corps : éditeur visuel OU HTML avancé */}
-                  <div>
-                    <label className="text-sm font-semibold text-foreground mb-1.5 block">
-                      Contenu du message
-                    </label>
-                    {isAdvanced ? (
-                      <Textarea
-                        ref={bodyRef}
-                        data-testid="textarea-body"
-                        value={bodyDraft[activeKind]}
-                        onChange={(e) => setBodyDraft((p) => ({ ...p, [activeKind]: e.target.value }))}
-                        placeholder="Contenu HTML de l'email..."
-                        className="font-mono text-xs resize-none"
-                        style={{ height: "360px" }}
-                      />
-                    ) : (
-                      <div className="email-wysiwyg rounded-lg border border-input overflow-hidden" data-testid="wysiwyg-body">
-                        <EditorProvider>
-                          <Editor
-                            value={bodyDraft[activeKind]}
-                            onChange={(e: any) => setBodyDraft((p) => ({ ...p, [activeKind]: e.target.value }))}
-                            style={{ minHeight: "300px" }}
-                          >
-                            <Toolbar>
-                              <BtnUndo />
-                              <BtnRedo />
-                              <Separator />
-                              <BtnBold />
-                              <BtnItalic />
-                              <BtnUnderline />
-                              <BtnStrikeThrough />
-                              <Separator />
-                              <BtnBulletList />
-                              <BtnNumberedList />
-                              <Separator />
-                              <BtnLink />
-                              <BtnClearFormatting />
-                            </Toolbar>
-                          </Editor>
-                        </EditorProvider>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Variables disponibles */}
-                  <div>
-                    <p className="text-xs font-semibold text-muted-foreground mb-2">
-                      Insérer une information personnalisée — cliquez pour ajouter à l'endroit du curseur :
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {TEMPLATE_VARS.map((v) => (
-                        <button
-                          key={v.placeholder}
-                          type="button"
-                          data-testid={`var-${v.placeholder.replace(/[{}\.]/g, "")}`}
-                          className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                          // En mode visuel : onMouseDown + preventDefault pour garder
-                          // le focus/curseur dans l'éditeur. En mode avancé : onClick classique.
-                          onMouseDown={isAdvanced ? undefined : (e) => { e.preventDefault(); insertVarVisual(v.placeholder); }}
-                          onClick={isAdvanced ? () => insertVarTextarea(v.placeholder) : undefined}
-                          title={`Exemple : ${v.example}`}
-                        >
-                          <Badge
-                            variant="outline"
-                            className="cursor-pointer hover:bg-primary/10 hover:border-primary transition-colors text-[11px] px-2 py-0.5"
-                          >
-                            + {v.label}
-                          </Badge>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="flex items-center justify-between pt-2 border-t border-border">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => resetMutation.mutate(activeKind)}
-                      disabled={resetMutation.isPending}
-                      data-testid="button-reset"
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      {resetMutation.isPending ? (
-                        <Loader2 className="animate-spin" />
-                      ) : (
-                        <RotateCcw />
-                      )}
-                      Réinitialiser au modèle par défaut
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={async () => {
-                        // Lot 5 — avertir (sans bloquer) si une variable inconnue partirait telle quelle.
-                        const inconnues = findUnknownTemplateVars(`${subjectDraft[activeKind] || ""}\n${bodyDraft[activeKind] || ""}`);
-                        if (inconnues.length > 0) {
-                          const ok = await confirm({
-                            title: "Variable(s) non reconnue(s)",
-                            description: `${inconnues.join(", ")} ne correspond${inconnues.length > 1 ? "ent" : ""} à aucune variable connue : ce texte apparaîtra tel quel (accolades comprises) dans l'email reçu par la cliente. Enregistrer quand même ?`,
-                            confirmLabel: "Enregistrer quand même",
-                            cancelLabel: "Corriger",
-                          });
-                          if (!ok) return;
-                        }
-                        saveMutation.mutate(activeKind);
-                      }}
-                      disabled={saveMutation.isPending}
-                      data-testid="button-save"
-                      className="bg-primary hover:bg-primary/90 text-primary-foreground"
-                    >
-                      {saveMutation.isPending ? <Loader2 className="animate-spin" /> : null}
-                      Enregistrer
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* ── Colonne droite : aperçu ─────────────────────────────────── */}
-            <div className="space-y-4">
-              <Card className="rounded-lg">
-                <CardHeader className="pb-3">
-                  <CardTitle className="flex items-center gap-2 text-base">
-                    <Eye className="h-4 w-4 text-primary" />
-                    Aperçu
+      {isError && !templates ? (
+        <LoadError what="vos modèles d'e-mails" error={error} onRetry={refetch} />
+      ) : !template || !draft ? (
+        <Loading variant="inline" />
+      ) : (
+        <>
+          {kind === "relance" && <FollowupSwitch />}
+          <div className="grid grid-cols-1 gap-6 pb-24 lg:grid-cols-2">
+            <Card className="min-w-0">
+              <CardHeader className="pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="flex flex-wrap items-center gap-2">
+                    {KIND_LABELS[kind]}
+                    {template.isDefault && <Badge variant="secondary">Modèle d'origine</Badge>}
                   </CardTitle>
-                  <p className="text-xs text-muted-foreground italic">
-                    Aperçu avec des données fictives, mis en forme comme l'email reçu.
-                  </p>
-                </CardHeader>
-                <CardContent>
-                  {preview && (
-                    <div className="mb-3 p-3 bg-muted/50 rounded-lg">
-                      <span className="text-xs font-semibold text-muted-foreground mr-2">Objet :</span>
-                      <span className="text-sm font-medium text-foreground" data-testid="preview-subject">
-                        {preview.subject}
-                      </span>
-                    </div>
-                  )}
+                  <Button
+                    type="button" variant="ghost" size="sm" className="text-muted-foreground"
+                    onClick={() => edit({ advanced: !draft.advanced, html: draft.advanced ? withChips(draft.html) : withoutChips(draft.html) })}
+                    data-testid="button-toggle-advanced"
+                  >
+                    {draft.advanced ? <Type /> : <Code2 />}
+                    {draft.advanced ? "Éditeur simple" : "Code HTML"}
+                  </Button>
+                </div>
+                <p className="text-sm text-muted-foreground">{KIND_DESCRIPTIONS[kind]}</p>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <Field label="Objet de l'e-mail">
+                  <Input ref={subjectRef} value={draft.subject} maxLength={500} onFocus={() => { lastField.current = "subject"; }} onChange={(e) => edit({ subject: e.target.value })} data-testid="input-subject" />
+                </Field>
 
-                  <div className="rounded-lg border border-border overflow-hidden bg-[#f7faf9]" style={{ height: "440px" }}>
-                    {preview ? (
-                      <iframe
-                        data-testid="preview-iframe"
-                        title="Aperçu email"
-                        sandbox="allow-same-origin"
-                        srcDoc={preview.html}
-                        style={{ width: "100%", height: "100%", border: "none" }}
-                      />
-                    ) : (
-                      <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
-                        <Eye className="h-10 w-10 opacity-20" />
-                        <p className="text-sm">Cliquez sur « Actualiser l'aperçu » pour visualiser l'email.</p>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex justify-end mt-3">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={loadPreview}
-                      disabled={previewLoading}
-                      data-testid="button-preview"
-                    >
-                      {previewLoading ? <Loader2 className="animate-spin" /> : <Eye />}
-                      Actualiser l'aperçu
+                {oldFormat && (
+                  <p className="text-sm text-muted-foreground">Ce modèle est écrit en code HTML complet. « Revenir au modèle d'origine » rend l'éditeur simple.</p>
+                )}
+                {missesConfirm && (
+                  <div className="space-y-2 rounded-md bg-amber-100 px-3 py-2.5 text-sm text-amber-900 dark:bg-amber-500/15 dark:text-amber-200" data-testid="notice-confirm-button">
+                    <p>Votre rappel n'a pas de bouton pour confirmer la venue.</p>
+                    <Button type="button" size="sm" variant="outline" onClick={() => edit({ html: draft.advanced ? addConfirmButton(body) : withChips(addConfirmButton(body)) })} data-testid="button-add-confirm">
+                      Ajouter le bouton de confirmation
                     </Button>
                   </div>
-                </CardContent>
-              </Card>
-            </div>
+                )}
+
+                {draft.advanced ? (
+                  <Field label="Message">
+                    <Textarea ref={bodyRef} value={draft.html} onFocus={() => { lastField.current = "body"; }} onChange={(e) => edit({ html: e.target.value })} className="h-96 resize-y font-mono text-xs" data-testid="textarea-body" />
+                  </Field>
+                ) : (
+                  <div className="space-y-1.5">
+                    <p id="message-label" className="text-sm font-medium">Message</p>
+                    <div ref={visualRef} className={EDITOR_CLASS} data-testid="wysiwyg-body">
+                      <EditorProvider key={kind}>
+                        <Editor
+                          value={draft.html}
+                          onChange={(e) => edit({ html: e.target.value })}
+                          onFocus={() => { lastField.current = "body"; }}
+                          onSelect={rememberCaret}
+                          role="textbox" aria-multiline="true" aria-labelledby="message-label"
+                        >
+                          <Toolbar>
+                            <BtnUndo /><BtnRedo /><Separator />
+                            <BtnBold /><BtnItalic /><BtnUnderline /><Separator />
+                            <BtnBullets /><BtnNumbers /><Separator />
+                            <BtnLink /><BtnClear />
+                          </Toolbar>
+                        </Editor>
+                      </EditorProvider>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <p className="mb-2 text-sm text-muted-foreground">Ajouter une information à l'endroit du curseur, remplie à l'envoi :</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {varsForKind(kind).map((v) => (
+                      <button
+                        key={v.placeholder}
+                        type="button"
+                        className="inline-flex items-center gap-1 rounded-full border border-input px-2.5 py-1 text-xs font-semibold transition-colors hover:border-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 tactile:min-h-11 tactile:px-3"
+                        // La souris ne doit pas retirer le curseur du texte.
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => insert(v)}
+                        title={`Exemple : ${v.example}`}
+                        data-testid={`var-${varName(v.placeholder).replace(/\./g, "")}`}
+                      >
+                        <Plus className="h-3 w-3" aria-hidden="true" /> {v.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
+                  <Button type="button" variant="ghost" size="sm" className="w-full text-muted-foreground sm:w-auto" onClick={onReset} disabled={reset.isPending || (template.isDefault && !isDirty(draft, template))} data-testid="button-reset">
+                    {reset.isPending ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+                    Revenir au modèle d'origine
+                  </Button>
+                  <Button type="button" variant="outline" className="w-full sm:w-auto" onClick={onSave} disabled={!dirtyKinds.length || save.isPending} data-testid="button-save">
+                    {save.isPending ? "Enregistrement…" : "Enregistrer"}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="min-w-0 self-start">
+              <CardHeader className="pb-3">
+                <CardTitle>Aperçu</CardTitle>
+                <p className="text-sm text-muted-foreground" aria-live="polite">
+                  {preview.pending ? "Mise à jour…" : "Avec un rendez-vous d'exemple, tel que la cliente le reçoit."}
+                </p>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {preview.error && <p role="alert" className="text-sm text-destructive">Aperçu indisponible. {preview.error}</p>}
+                {preview.result && (
+                  <p className="text-sm"><span className="text-muted-foreground">Objet : </span><span className="font-semibold [overflow-wrap:anywhere]" data-testid="preview-subject">{preview.result.subject}</span></p>
+                )}
+                <div className="h-[560px] overflow-hidden rounded-md border border-border">
+                  {preview.result
+                    ? <iframe data-testid="preview-iframe" title="Aperçu de l'e-mail" sandbox="allow-same-origin" srcDoc={preview.result.html} className="h-full w-full border-0" />
+                    : <div className="flex h-full items-center justify-center"><Loading variant="inline" /></div>}
+                </div>
+                <div className="flex justify-end">
+                  <Button type="button" variant="outline" size="sm" onClick={preview.reload} disabled={preview.pending} data-testid="button-preview">
+                    <Eye /> Actualiser l'aperçu
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
           </div>
-        )}
-      </div>
+        </>
+      )}
+      <SaveBar dirty={dirtyKinds.length > 0} saving={save.isPending} onSave={onSave} onDiscard={() => setDrafts({})} />
     </AppLayout>
   );
 }
 
-// Lot 1 (action 7) — gating interface : écran payant remplacé par un état bloqué
-// explicite (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
+// Compte gratuit : écran d'abonnement à la place d'une page dont chaque appel serait refusé.
 export default function EmailTemplatesGated() {
   const { user } = useAuth();
   if (user && !user.hasFullAccess) {
-    return <FeatureGate feature="Les templates email" description="La personnalisation des emails envoyés à vos clients est réservée à l'abonnement Naturo Pro." />;
+    return <FeatureGate feature="Les modèles d'e-mails" description="Personnaliser les e-mails envoyés à vos clientes fait partie de l'abonnement Naturo Pro." />;
   }
   return <EmailTemplates />;
 }
