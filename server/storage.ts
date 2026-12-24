@@ -666,7 +666,8 @@ export class DatabaseStorage implements IStorage {
    * décider ce qui est indexable (cf. isIndexable dans server/seo-pages.ts).
    *
    * Deux requêtes, pas N+1 : les praticiens d'un côté, toutes leurs prestations
-   * actives de l'autre, recollées en mémoire.
+   * actives de l'autre, recollées en mémoire. Sans la photo : aucune de ces pages ne
+   * l'affiche, et une photo importée pèse 300 à 450 Ko en base.
    */
   async listPublicProfilesForSeo(): Promise<SeoProfile[]> {
     // Annotation explicite : `users` vient de schema-active, typé `any` pour
@@ -674,7 +675,7 @@ export class DatabaseStorage implements IStorage {
     // héritent d'un paramètre implicitement `any` (noImplicitAny).
     const rows: {
       id: number; slug: string; name: string; city: string | null; address: string | null;
-      bio: string | null; photoUrl: string | null; specialties: string | null;
+      bio: string | null; billingCountry: string | null; specialties: string | null;
       createdAt: number; publicPageUpdatedAt: number | null; isDemo: boolean | null;
     }[] = await db
       .select({
@@ -684,7 +685,7 @@ export class DatabaseStorage implements IStorage {
         city: users.city,
         address: users.address,
         bio: users.bio,
-        photoUrl: users.photoUrl,
+        billingCountry: users.billingCountry,
         specialties: users.specialties,
         createdAt: users.createdAt,
         publicPageUpdatedAt: users.publicPageUpdatedAt,
@@ -705,7 +706,7 @@ export class DatabaseStorage implements IStorage {
       })
       .from(appointmentCategories)
       .where(
-        inArray(appointmentCategories.userId, rows.map((r) => r.id)),
+        and(inArray(appointmentCategories.userId, rows.map((r) => r.id)), eq(appointmentCategories.isActive, true)),
       );
 
     const byUser = new Map<number, SeoProfile["services"]>();
@@ -726,7 +727,8 @@ export class DatabaseStorage implements IStorage {
       city: r.city ?? null,
       address: r.address ?? null,
       bio: r.bio ?? null,
-      photoUrl: r.photoUrl ?? null,
+      photoUrl: null,
+      country: r.billingCountry ?? null,
       specialties: parseSpecialties(r.specialties),
       createdAt: r.createdAt,
       publicPageUpdatedAt: r.publicPageUpdatedAt ?? null,
@@ -758,6 +760,7 @@ export class DatabaseStorage implements IStorage {
       address: u.address ?? null,
       bio: u.bio ?? null,
       photoUrl: u.photoUrl ?? null,
+      country: u.billingCountry ?? null,
       specialties: parseSpecialties(u.specialties),
       createdAt: u.createdAt,
       publicPageUpdatedAt: u.publicPageUpdatedAt ?? null,

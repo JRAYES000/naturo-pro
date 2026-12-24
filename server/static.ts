@@ -20,19 +20,21 @@
  */
 
 import express from 'express';
-import type { Express, Request, Response } from 'express';
+import type { Express, NextFunction, Request, Response } from 'express';
 import fs from "node:fs";
 import path from "node:path";
 import { storage } from "./storage";
+import type { AuthedRequest } from "./auth";
+import { errorSummary } from "./errors";
+import { atCity, titleCase } from "@shared/display-name";
+import { durationLabel, formatTarif } from "@shared/format";
+import { escapeHtml as esc } from "./html-shell";
 import {
-  esc, citySlug, titleCase, groupByCity, isIndexable, renderDirectoryIndex,
-  renderCityPage, renderSoftwarePage, renderProfileBody, buildProfileJsonLd,
-  renderHomeBody, buildHomeJsonLd, formatPrice, fitTitle, renderRegisterBody,
-  REGISTER_TITLE, REGISTER_DESCRIPTION, renderLoginBody, LOGIN_TITLE,
-  LOGIN_DESCRIPTION, type SeoProfile,
+  citySlug, groupByCity, isIndexable, renderDirectoryIndex, renderCityPage, renderCityMissing,
+  renderSoftwarePage, renderProfileBody, buildProfileJsonLd, renderHomeBody, buildHomeJsonLd,
+  fitTitle, renderRegisterBody, REGISTER_TITLE, REGISTER_DESCRIPTION, renderLoginBody, LOGIN_TITLE,
+  LOGIN_DESCRIPTION, decodePhoto, profilePhotoUrl, type SeoProfile,
 } from "./seo-pages";
-
-export { esc };
 
 /**
  * Meta description d'une fiche praticien (A10).
@@ -58,7 +60,7 @@ export function buildMetaDescription(p: {
   const city = p.city?.trim();
   const specialties = (p.specialties ?? []).filter((s) => s && s.trim());
 
-  let desc = `${name} — Naturopathe${city ? ` à ${titleCase(city)}` : ""}.`;
+  let desc = `${name} — Naturopathe${city ? ` ${atCity(city)}` : ""}.`;
 
   // 1. Spécialités : retirées une à une si elles font déborder.
   if (specialties.length) {
@@ -82,7 +84,7 @@ export function buildMetaDescription(p: {
   // 3. Prestation principale : concret, chiffré, et différent d'une fiche à l'autre.
   if (desc.length < 140 && p.services && p.services.length > 0) {
     const s = p.services[0];
-    const candidate = `${desc} ${s.name} : ${s.durationMinutes} min, ${formatPrice(s.priceCents)}. Réservation en ligne.`;
+    const candidate = `${desc} ${s.name} : ${durationLabel(s.durationMinutes)}, ${formatTarif(s.priceCents)}. Réservation en ligne.`;
     if (candidate.length <= 160) desc = candidate;
   }
 
@@ -96,42 +98,38 @@ export function buildMetaDescription(p: {
   return desc;
 }
 
+type ShareImage = { url: string; width?: number; height?: number };
+
 /**
- * Force un format 1200×630 (ratio attendu par les aperçus Open Graph) au lieu du
- * 400×400 utilisé in-app. Seul le CDN Unsplash (photos de démo) sait redimensionner
- * à la volée par paramètres d'URL ; toute autre source https est renvoyée telle quelle.
+ * Image de partage d'une fiche : la photo de la praticienne, sinon celle de Naturo Pro. Les
+ * dimensions ne sont annoncées que si elles sont connues : Unsplash (photos de démo) redimensionne
+ * à la demande, une photo importée garde les siennes.
  */
-function ogSizedImage(url: string): string {
+function shareImage(p: SeoProfile, base: string): ShareImage {
+  const photo = profilePhotoUrl(p, base);
+  if (!photo) return { url: `${base}/og-image.png`, width: 1200, height: 630 };
   try {
-    const u = new URL(url);
-    if (u.hostname === "images.unsplash.com") {
-      u.searchParams.set("w", "1200");
-      u.searchParams.set("h", "630");
-      u.searchParams.set("fit", "crop");
-      return u.toString();
-    }
-  } catch { /* URL malformée : renvoyée telle quelle */ }
-  return url;
+    const u = new URL(photo);
+    if (u.hostname !== "images.unsplash.com") return { url: photo };
+    u.searchParams.set("w", "1200");
+    u.searchParams.set("h", "630");
+    u.searchParams.set("fit", "crop");
+    return { url: u.toString(), width: 1200, height: 630 };
+  } catch {
+    return { url: photo };
+  }
 }
 
 /**
  * <head> SEO d'une fiche praticien : title, description, canonical, Open Graph,
  * JSON-LD, et noindex quand la fiche est trop incomplète pour mériter l'index.
+ * `noindex` force cette exclusion pour les pages qui en dépendent (réservation).
  */
-export function buildSeoHead(p: SeoProfile, url: string, canonical: string): string {
+export function buildSeoHead(p: SeoProfile, url: string, canonical: string, { noindex = false } = {}): string {
   const name = titleCase(p.name);
-  const title = fitTitle(`${name} — Naturopathe${p.city ? ` à ${titleCase(p.city)}` : ""}`);
+  const title = fitTitle(`${name} — Naturopathe${p.city ? ` ${atCity(p.city)}` : ""}`);
   const desc = buildMetaDescription(p);
-  const img = p.photoUrl && /^https?:\/\//.test(p.photoUrl) ? p.photoUrl : "";
-  const ogImg = img ? ogSizedImage(img) : "";
-
-  // Piste LCP (fiche à photo externe, ex. Unsplash) : préconnecter au CDN dès le
-  // <head> plutôt que de le découvrir au moment du <img>.
-  let imgOrigin = "";
-  if (img) {
-    try { imgOrigin = new URL(img).origin; } catch { /* URL malformée : pas de preconnect */ }
-  }
-
+  const img = shareImage(p, new URL(canonical).origin);
   const jsonLd = JSON.stringify(buildProfileJsonLd(p, canonical)).replace(/</g, "\\u003c");
 
   return [
@@ -139,8 +137,7 @@ export function buildSeoHead(p: SeoProfile, url: string, canonical: string): str
     `<link rel="canonical" href="${esc(canonical)}" />`,
     // Fiche incomplète (A11) : accessible par son lien, mais hors index — douze
     // pages quasi vides sur un site santé, c'est le profil thin content.
-    isIndexable(p) ? "" : `<meta name="robots" content="noindex, follow" />`,
-    imgOrigin ? `<link rel="preconnect" href="${esc(imgOrigin)}" crossorigin />` : "",
+    !noindex && isIndexable(p) ? "" : `<meta name="robots" content="noindex, follow" />`,
     `<meta name="description" content="${esc(desc)}" />`,
     `<meta property="og:type" content="profile" />`,
     `<meta property="og:site_name" content="Naturo Pro" />`,
@@ -148,13 +145,14 @@ export function buildSeoHead(p: SeoProfile, url: string, canonical: string): str
     `<meta property="og:title" content="${esc(title)}" />`,
     `<meta property="og:description" content="${esc(desc)}" />`,
     `<meta property="og:url" content="${esc(url)}" />`,
-    ogImg ? `<meta property="og:image" content="${esc(ogImg)}" />` : "",
-    ogImg ? `<meta property="og:image:width" content="1200" />` : "",
-    ogImg ? `<meta property="og:image:height" content="630" />` : "",
-    `<meta name="twitter:card" content="${ogImg ? "summary_large_image" : "summary"}" />`,
+    `<meta property="og:image" content="${esc(img.url)}" />`,
+    img.width ? `<meta property="og:image:width" content="${img.width}" />` : "",
+    img.height ? `<meta property="og:image:height" content="${img.height}" />` : "",
+    // Un portrait carré dans la grande carte 1,91:1 perdrait le haut du visage.
+    `<meta name="twitter:card" content="${img.width ? "summary_large_image" : "summary"}" />`,
     `<meta name="twitter:title" content="${esc(title)}" />`,
     `<meta name="twitter:description" content="${esc(desc)}" />`,
-    ogImg ? `<meta name="twitter:image" content="${esc(ogImg)}" />` : "",
+    `<meta name="twitter:image" content="${esc(img.url)}" />`,
     `<script type="application/ld+json">${jsonLd}</script>`,
   ].filter(Boolean).join("\n    ");
 }
@@ -250,7 +248,7 @@ export function buildLlmsTxt(base: string, profiles: SeoProfile[]): string {
     "",
     "## Pages principales",
     "",
-    `- [Le logiciel pour naturopathe](${root}/logiciel-naturopathe) : fonctions, tarifs et questions fréquentes.`,
+    `- [Le logiciel pour naturopathe](${root}/logiciel-naturopathe) : fonctions et questions fréquentes.`,
     `- [Annuaire des naturopathes](${root}/naturopathes) : praticiens acceptant la réservation en ligne.`,
     "",
   ];
@@ -258,7 +256,7 @@ export function buildLlmsTxt(base: string, profiles: SeoProfile[]): string {
   if (cities.size > 0) {
     lines.push("## Annuaire par ville", "");
     for (const [slug, e] of Array.from(cities.entries())) {
-      lines.push(`- [Naturopathe à ${e.city}](${root}/naturopathes/${slug}) : ${e.profiles.length} praticiens.`);
+      lines.push(`- [Naturopathe ${atCity(e.city)}](${root}/naturopathes/${slug}) : ${e.profiles.length} praticiens.`);
     }
     lines.push("");
   }
@@ -266,7 +264,7 @@ export function buildLlmsTxt(base: string, profiles: SeoProfile[]): string {
   if (indexable.length > 0) {
     lines.push("## Fiches praticiens", "");
     for (const p of indexable) {
-      const where = p.city ? ` à ${titleCase(p.city)}` : "";
+      const where = p.city ? ` ${atCity(p.city)}` : "";
       const spec = p.specialties.length ? ` Spécialités : ${p.specialties.join(", ")}.` : "";
       lines.push(`- [${titleCase(p.name)}](${root}/p/${p.slug}) : naturopathe${where}.${spec}`);
     }
@@ -293,6 +291,9 @@ export function buildLlmsTxt(base: string, profiles: SeoProfile[]): string {
  * coexistaient. L'insertion se fait après <meta charset> et non après <head>
  * (A13) : un <title> accentué placé avant la déclaration d'encodage n'est
  * décodable que grâce à l'en-tête HTTP, ce qui n'est pas garanti côté parseurs tiers.
+ *
+ * Toujours `replace(motif, () => texte)` : dans une chaîne de remplacement, un « $& » ou un
+ * « $' » venu d'une présentation recopie un morceau de la page.
  */
 export function applySeoHead(html: string, seoHead: string): string {
   // [\s\S] au lieu du flag /s (dotAll) — évite TS1501 sur target < es2018.
@@ -306,9 +307,9 @@ export function applySeoHead(html: string, seoHead: string): string {
 
   const charset = cleaned.match(/<meta\s+charset=["'][^"']*["']\s*\/?>/i);
   if (charset) {
-    return cleaned.replace(charset[0], `${charset[0]}\n    ${seoHead}`);
+    return cleaned.replace(charset[0], () => `${charset[0]}\n    ${seoHead}`);
   }
-  return cleaned.replace(/<head>/, `<head>\n    ${seoHead}`);
+  return cleaned.replace(/<head>/, () => `<head>\n    ${seoHead}`);
 }
 
 /**
@@ -319,15 +320,15 @@ export function applySeoHead(html: string, seoHead: string): string {
  * tout le monde, humains compris, et il dit la même chose que la page React.
  */
 export function applySeoBody(html: string, bodyHtml: string): string {
-  return html.replace(/<div id="root">\s*<\/div>/, `<div id="root">${bodyHtml}</div>`);
+  return html.replace(/<div id="root">\s*<\/div>/, () => `<div id="root">${bodyHtml}</div>`);
 }
 
 /**
  * Ajoute <meta name="robots" content="noindex, follow"> au document.
  *
- * Utilisé par le catch-all 404 et par les écrans transactionnels (/forgot-password,
- * /book) : ces pages n'ont rien à répondre à une requête de recherche, et elles
- * héritaient du title et de la description de l'accueil faute de head à elles.
+ * Utilisé par le catch-all, pour les 404 comme pour les écrans de l'application
+ * (/forgot-password, /book, /app…) : ces pages n'ont rien à répondre à une requête de
+ * recherche, et elles héritent du title et de la description de l'accueil.
  * "follow" et non "none" : les liens qu'elles portent restent suivis.
  *
  * Volontairement sans Disallow dans robots.txt — un chemin interdit au crawl
@@ -347,21 +348,23 @@ export function applyNoindex(html: string): string {
  * client/src/main.tsx convertit en hash au montage, plus les routes publiques
  * qu'il laisse en URL propre (/ et /p/:slug).
  */
-const SPA_PATHS = new Set([
-  "/", "/login", "/inscription", "/forgot-password", "/book",
-]);
+const SPA_PATHS = new Set(["/", "/login", "/inscription", "/forgot-password", "/book", "/app", "/espace"]);
 const SPA_PREFIXES = [
-  "/app", "/admin", "/book/", "/manage/", "/anamnese/",
-  "/verify-email/", "/reset-password/",
+  "/app/", "/admin/", "/book/", "/manage/", "/anamnese/", "/verify-email/", "/reset-password/", "/espace/",
 ];
+/** Les seules de ces adresses qui ont leur place dans un moteur de recherche. */
+const INDEXABLE_PATHS = new Set(["/", "/login", "/inscription"]);
+
+/** Chemin sans paramètres ni barre finale. */
+const cleanPath = (url: string) => (url.split("?")[0] || "/").replace(/\/+$/, "") || "/";
 
 export function isSpaPath(pathname: string): boolean {
   // Toujours appelé avec req.originalUrl, jamais req.path : dans un middleware
   // monté par app.use("/{*path}"), req.path est relatif au point de montage et
   // ne vaut pas ce qu'on croit — c'est ce qui a fait répondre 200 au premier jet.
-  const clean = (pathname.split("?")[0] || "/").replace(/\/+$/, "") || "/";
-  if (SPA_PATHS.has(clean)) return true;
-  return SPA_PREFIXES.some((prefix) => clean === prefix || clean.startsWith(prefix));
+  const clean = cleanPath(pathname);
+  // La barre finale compte : « /application » et « /admin.php » n'existent pas.
+  return SPA_PATHS.has(clean) || SPA_PREFIXES.some((prefix) => clean.startsWith(prefix));
 }
 
 /** URL canonique d'une fiche : toujours la forme en chemin, jamais le sous-domaine tenant (A5). */
@@ -369,20 +372,26 @@ function canonicalProfileUrl(base: string, slug: string): string {
   return `${base.replace(/\/$/, "")}/p/${slug}`;
 }
 
+/** Dossier du client compilé. En développement (ESM), __dirname n'existe pas : ne l'évaluer qu'en production. */
+const builtClientDir = () => path.resolve(__dirname, "public");
+
+const sendHtml = (res: Response, html: string, status = 200) =>
+  // no-cache : revalidé à chaque visite, sinon une mise en ligne laisserait des fichiers disparus.
+  res.status(status).set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" }).send(html);
+
 /**
  * Enregistre les routes SEO. Appelée AVANT la bifurcation dev/prod dans
  * server/index.ts : ces routes doivent être testables via `npm run dev`
  * (setupVite ne les connaît pas) et pas seulement après build.
  */
-export function registerSeoRoutes(app: Express) {
-  // Utilisé uniquement en prod (bundle esbuild CJS, __dirname défini nativement).
-  // Ne pas évaluer __dirname en dev : tsx exécute en ESM réel, où __dirname n'existe pas.
-  const indexPath =
-    process.env.NODE_ENV === "production" ? path.resolve(__dirname, "public", "index.html") : "";
-  const baseUrl = () => process.env.PUBLIC_URL || "http://localhost:3000";
-
-  const sendHtml = (res: Response, html: string, status = 200) =>
-    res.status(status).set("Content-Type", "text/html; charset=utf-8").send(html);
+export function registerSeoRoutes(app: Express, clientDir?: string) {
+  const isProd = process.env.NODE_ENV === "production";
+  const template = () => fs.readFileSync(path.resolve(clientDir ?? builtClientDir(), "index.html"), "utf-8");
+  const baseUrl = () => (process.env.PUBLIC_URL || "http://localhost:3000").replace(/\/$/, "");
+  const queryOf = (req: Request) => {
+    const mark = req.originalUrl.indexOf("?");
+    return mark === -1 ? "" : req.originalUrl.slice(mark);
+  };
 
   // ── sitemap.xml ─────────────────────────────────────────────────────────────
   app.get("/sitemap.xml", async (_req, res) => {
@@ -403,35 +412,29 @@ export function registerSeoRoutes(app: Express) {
 
   // ── /logiciel-naturopathe (A8) ──────────────────────────────────────────────
   app.get("/logiciel-naturopathe", (_req, res) => {
-    sendHtml(res, renderSoftwarePage(baseUrl().replace(/\/$/, "")));
+    sendHtml(res, renderSoftwarePage(baseUrl()));
   });
 
   // ── /naturopathes — annuaire (A2) ───────────────────────────────────────────
   app.get("/naturopathes", async (_req, res) => {
-    const profiles = await storage.listPublicProfilesForSeo();
-    sendHtml(res, renderDirectoryIndex(baseUrl().replace(/\/$/, ""), profiles));
+    sendHtml(res, renderDirectoryIndex(baseUrl(), await storage.listPublicProfilesForSeo()));
   });
 
   // ── /naturopathes/:city — page ville (A2) ───────────────────────────────────
-  // Pas de page si la ville n'atteint pas le seuil : groupByCity l'a déjà écartée,
-  // et on répond 404 plutôt que d'inventer une page vide.
-  app.get("/naturopathes/:city", async (req, res, next) => {
+  // Sous le seuil, groupByCity a écarté la ville : 404, avec un chemin vers l'annuaire.
+  app.get("/naturopathes/:city", async (req, res) => {
     const profiles = await storage.listPublicProfilesForSeo();
-    const cities = groupByCity(profiles);
     const slug = citySlug(req.params.city);
-    const entry = cities.get(slug);
-    if (!entry) return next();
-    sendHtml(res, renderCityPage(baseUrl().replace(/\/$/, ""), entry.city, slug, entry.profiles));
+    const entry = groupByCity(profiles).get(slug);
+    if (!entry) return sendHtml(res, renderCityMissing(baseUrl(), slug, profiles), 404);
+    sendHtml(res, renderCityPage(baseUrl(), entry.city, slug, entry.profiles));
   });
 
   // ── /register → /inscription (301) ──────────────────────────────────────────
-  // Défaut Ubersuggest du 15/09/2026 : "/register" est un slug anglais sur un site
-  // français. L'URL publique devient "/inscription" ; "/register" reste
-  // fonctionnel via une redirection permanente, pour ne pas casser les liens déjà
-  // partagés ou indexés. Doit marcher en dev comme en prod : registerSeoRoutes est
-  // appelée avant la bifurcation dev/prod (cf. server/index.ts).
-  app.get("/register", (_req, res) => {
-    res.redirect(301, "/inscription");
+  // Ancienne adresse, encore présente dans des liens partagés : le code de parrainage et le
+  // suivi des publicités sont dans les paramètres.
+  app.get("/register", (req, res) => {
+    res.redirect(301, `/inscription${queryOf(req)}`);
   });
 
   // ── Routes SPA pré-rendues (/inscription, /login) — A1 + A10 ────────────────
@@ -444,150 +447,158 @@ export function registerSeoRoutes(app: Express) {
   // /p/:slug) : sans ce nettoyage, la page aurait deux <title>.
   const prerendered = (routePath: string, title: string, description: string, body: () => string) =>
     app.get(routePath, (_req, res, next) => {
-      if (process.env.NODE_ENV !== "production") return next();
-      try {
-        const base = baseUrl().replace(/\/$/, "");
-        const canonical = `${base}${routePath}`;
-        const seoHead = [
-          `<title>${esc(title)}</title>`,
-          `<meta name="description" content="${esc(description)}" />`,
-          `<link rel="canonical" href="${esc(canonical)}" />`,
-          `<meta property="og:type" content="website" />`,
-          `<meta property="og:site_name" content="Naturo Pro" />`,
-          `<meta property="og:locale" content="fr_FR" />`,
-          `<meta property="og:title" content="${esc(title)}" />`,
-          `<meta property="og:description" content="${esc(description)}" />`,
-          `<meta property="og:url" content="${esc(canonical)}" />`,
-          // applySeoHead retire TOUTES les balises og:/twitter: de client/index.html :
-          // sans ces lignes, la page perdrait son image d'aperçu au partage.
-          `<meta property="og:image" content="${esc(base)}/og-image.png" />`,
-          `<meta property="og:image:width" content="1200" />`,
-          `<meta property="og:image:height" content="630" />`,
-          `<meta name="twitter:card" content="summary_large_image" />`,
-          `<meta name="twitter:image" content="${esc(base)}/og-image.png" />`,
-          `<meta name="twitter:title" content="${esc(title)}" />`,
-          `<meta name="twitter:description" content="${esc(description)}" />`,
-        ].join("\n    ");
-        const html = fs.readFileSync(indexPath, "utf-8");
-        sendHtml(res, applySeoBody(applySeoHead(html, seoHead), body()));
-      } catch {
-        next(); // en cas d'erreur, on retombe sur le SPA standard
-      }
+      if (!isProd) return next();
+      const base = baseUrl();
+      const canonical = `${base}${routePath}`;
+      const seoHead = [
+        `<title>${esc(title)}</title>`,
+        `<meta name="description" content="${esc(description)}" />`,
+        `<link rel="canonical" href="${esc(canonical)}" />`,
+        `<meta property="og:type" content="website" />`,
+        `<meta property="og:site_name" content="Naturo Pro" />`,
+        `<meta property="og:locale" content="fr_FR" />`,
+        `<meta property="og:title" content="${esc(title)}" />`,
+        `<meta property="og:description" content="${esc(description)}" />`,
+        `<meta property="og:url" content="${esc(canonical)}" />`,
+        // applySeoHead retire TOUTES les balises og:/twitter: de client/index.html :
+        // sans ces lignes, la page perdrait son image d'aperçu au partage.
+        `<meta property="og:image" content="${esc(base)}/og-image.png" />`,
+        `<meta property="og:image:width" content="1200" />`,
+        `<meta property="og:image:height" content="630" />`,
+        `<meta name="twitter:card" content="summary_large_image" />`,
+        `<meta name="twitter:image" content="${esc(base)}/og-image.png" />`,
+        `<meta name="twitter:title" content="${esc(title)}" />`,
+        `<meta name="twitter:description" content="${esc(description)}" />`,
+      ].join("\n    ");
+      sendHtml(res, applySeoBody(applySeoHead(template(), seoHead), body()));
     });
 
   prerendered("/inscription", REGISTER_TITLE, REGISTER_DESCRIPTION, renderRegisterBody);
   prerendered("/login", LOGIN_TITLE, LOGIN_DESCRIPTION, renderLoginBody);
 
-  // ── Écrans transactionnels — noindex (décision de Julien, 16/09/2026) ───────
-  // Même défaut latent que /login — title et description hérités de
-  // client/index.html, corps vide — mais l'inverse comme correctif : ces deux
-  // écrans ne répondent à aucune requête de recherche, alors que /login capte
-  // les requêtes de marque. Pas de page de contenu à écrire, donc : on les sort
-  // de l'index. Ubersuggest ne les avait pas encore crawlées (hors sitemap, sans
-  // lien entrant) ; elles auraient refait surface au premier lien.
-  const noindexed = (routePath: string) =>
-    app.get(routePath, (_req, res, next) => {
-      if (process.env.NODE_ENV !== "production") return next();
-      try {
-        sendHtml(res, applyNoindex(fs.readFileSync(indexPath, "utf-8")));
-      } catch {
-        next(); // en cas d'erreur, on retombe sur le SPA standard
-      }
-    });
+  /**
+   * Page de l'application avec le <head> de la praticienne, et son texte si demandé.
+   *
+   * Servie IDENTIQUEMENT aux humains et aux robots : plus de détection de user-agent, qui
+   * s'était révélée peu fiable.
+   */
+  const sendProfile = (res: Response, next: NextFunction, p: SeoProfile, bookingPath?: string) => {
+    const canonical = canonicalProfileUrl(baseUrl(), p.slug);
+    // og:url garde l'adresse de réservation : Facebook ouvre celle-là, pas la canonique.
+    const seoHead = buildSeoHead(p, bookingPath ? `${baseUrl()}${bookingPath}` : canonical, canonical, { noindex: !!bookingPath });
+    const seoBody = bookingPath ? "" : renderProfileBody(p);
+    if (!isProd) {
+      // Dev : le HTML doit passer par vite.transformIndexHtml (setupVite, en aval)
+      // pour que le runtime React Refresh soit injecté — sans lui, React ne se
+      // monte pas du tout. On transmet donc via res.locals ; c'est le catch-all
+      // de server/vite.ts qui injecte réellement.
+      res.locals.seoHead = seoHead;
+      res.locals.seoBody = seoBody;
+      return next();
+    }
+    sendHtml(res, applySeoBody(applySeoHead(template(), seoHead), seoBody));
+  };
 
-  noindexed("/forgot-password");
-  noindexed("/book");
-  // "/book/:id" est le même écran, une fois par praticien : sans lui, le noindex
-  // sur "/book" nu ne couvrirait aucune des URL réellement atteignables. Mesuré
-  // le 16/09/2026 : "/book/3" répondait 200 avec le <title> de l'accueil.
-  // Ne touche pas à "/p/:slug", la fiche publique, qui reste indexable.
-  noindexed("/book/:id");
+  /** Base injoignable : « réessayez plus tard », jamais « introuvable », que Google retiendrait. */
+  const sendUnavailable = (req: Request, res: Response, next: NextFunction, e: unknown) => {
+    console.error(`[fiche publique] ${req.path}`, errorSummary(e));
+    if (!isProd) return next(e);
+    res.set("Retry-After", "120");
+    sendHtml(res, template(), 503);
+  };
 
   // ── / — accueil, corps et JSON-LD pré-rendus (A1 + A2 + A6) ─────────────────
   // La landing vit entièrement dans le bundle React : sans cette route, le HTML
   // servi sur `/` ne contient ni texte ni lien, et les pages liées depuis le
   // footer React restent orphelines pour tout crawler qui n'exécute pas le JS.
-  app.get("/", async (_req, res, next) => {
-    if (process.env.NODE_ENV !== "production") return next();
-    try {
-      const profiles = await storage.listPublicProfilesForSeo();
-      const base = baseUrl().replace(/\/$/, "");
-      const head = [
-        `<link rel="canonical" href="${esc(base)}/" />`,
-        `<script type="application/ld+json">${JSON.stringify(buildHomeJsonLd(base)).replace(/</g, "\\u003c")}</script>`,
-      ].join("\n    ");
-      const html = fs.readFileSync(indexPath, "utf-8");
-      const withHead = html.replace(/<\/head>/, `  ${head}\n  </head>`);
-      sendHtml(res, applySeoBody(withHead, renderHomeBody(profiles.filter(isIndexable).length)));
-    } catch {
-      next(); // en cas d'erreur, l'accueil statique habituel
+  // Sur le sous-domaine d'une praticienne, « / » est sa page (canonique : /p/{slug}).
+  app.get("/", async (req: AuthedRequest, res, next) => {
+    if (req.tenantNotFound && isProd) return sendHtml(res, applyNoindex(template()), 404);
+    if (req.tenantSlug) {
+      try {
+        const p = await storage.getSeoProfileBySlug(req.tenantSlug);
+        return p ? sendProfile(res, next, p) : next();
+      } catch (e) {
+        return sendUnavailable(req, res, next, e);
+      }
     }
+    if (!isProd) return next();
+    // L'accueil ne dépend de la base que pour un nombre : il s'affiche sans elle.
+    const count = await storage.listPublicProfilesForSeo().then((l) => l.filter(isIndexable).length, () => 0);
+    const base = baseUrl();
+    const head = [
+      `<link rel="canonical" href="${esc(base)}/" />`,
+      `<script type="application/ld+json">${JSON.stringify(buildHomeJsonLd(base)).replace(/</g, "\\u003c")}</script>`,
+    ].join("\n    ");
+    sendHtml(res, applySeoBody(template().replace(/<\/head>/, () => `  ${head}\n  </head>`), renderHomeBody(count)));
+  });
+
+  // ── /p/:slug/photo — photo importée, à sa propre adresse ────────────────────
+  // Enregistrée en base64 dans le profil : les réseaux sociaux ont besoin d'un lien.
+  app.get("/p/:slug/photo", async (req, res) => {
+    const p = await storage.getSeoProfileBySlug(req.params.slug);
+    const photo = p && decodePhoto(p.photoUrl);
+    if (!photo) return res.sendStatus(404);
+    res.set({
+      "Content-Type": photo.type,
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "public, max-age=86400",
+      // Affichable aussi depuis le sous-domaine de la praticienne (helmet le limite sinon).
+      "Cross-Origin-Resource-Policy": "cross-origin",
+    }).send(photo.bytes);
   });
 
   // ── /p/:slug — fiche praticien, head ET corps pré-rendus (A1) ───────────────
-  // Servi IDENTIQUEMENT aux humains et aux bots : plus de détection de user-agent,
-  // qui s'était révélée peu fiable (un crawler réel recevait le head générique de
-  // la Landing faute de matcher le filtre isCrawler()).
-  app.get("/p/:slug", async (req, res, next) => {
+  // ── /p/:slug/book[/:catId] — réservation : même aperçu au partage, hors index.
+  app.get(["/p/:slug", "/p/:slug/book", "/p/:slug/book/:catId"], async (req: Request<{ slug: string; catId?: string }>, res, next) => {
     try {
-      const p = await storage.getSeoProfileBySlug(req.params.slug);
-      if (!p) return next(); // slug inconnu → 404 par le catch-all (A3)
-
-      const proto = (req.headers["x-forwarded-proto"] as string) || req.protocol;
-      const url = `${proto}://${req.headers.host}/p/${p.slug}`;
-      const canonical = canonicalProfileUrl(baseUrl(), p.slug);
-      const seoHead = buildSeoHead(p, url, canonical);
-      const seoBody = renderProfileBody(p);
-
-      if (process.env.NODE_ENV !== "production") {
-        // Dev : le HTML doit passer par vite.transformIndexHtml (setupVite, en aval)
-        // pour que le runtime React Refresh soit injecté — sans lui, React ne se
-        // monte pas du tout. On transmet donc via res.locals ; c'est le catch-all
-        // de server/vite.ts qui injecte réellement.
-        res.locals.seoHead = seoHead;
-        res.locals.seoBody = seoBody;
-        return next();
-      }
-
-      const html = applySeoBody(applySeoHead(fs.readFileSync(indexPath, "utf-8"), seoHead), seoBody);
-      sendHtml(res, html);
-    } catch {
-      next(); // en cas d'erreur, on retombe sur le SPA standard
+      const { slug, catId } = req.params;
+      const p = await storage.getSeoProfileBySlug(slug);
+      if (!p || (catId && !/^\d+$/.test(catId))) return next(); // adresse inconnue → 404 par le catch-all (A3)
+      const booking = /^\/p\/[^/]+\/book(\/|$)/.test(req.path);
+      const target = `/p/${p.slug}${booking ? "/book" : ""}${catId ? `/${catId}` : ""}`;
+      // Ancienne adresse d'une praticienne qui en a changé, ou casse différente.
+      if (p.slug !== slug) return res.redirect(301, `${target}${queryOf(req)}`);
+      sendProfile(res, next, p, booking ? target : undefined);
+    } catch (e) {
+      sendUnavailable(req, res, next, e);
     }
   });
 }
 
-export function serveStatic(app: Express) {
-  const distPath = path.resolve(__dirname, "public");
-  if (!fs.existsSync(distPath)) {
+const DAY_MS = 24 * 3600 * 1000;
+
+export function serveStatic(app: Express, clientDir = builtClientDir()) {
+  const indexPath = path.resolve(clientDir, "index.html");
+  if (!fs.existsSync(indexPath)) {
     throw new Error(
-      `Could not find the build directory: ${distPath}, make sure to build the client first`,
+      `Could not find the build directory: ${clientDir}, make sure to build the client first`,
     );
   }
-
-  const indexPath = path.resolve(distPath, "index.html");
 
   // Assets Vite (JS/CSS) : le nom de fichier contient un hash de contenu — un
   // changement de contenu produit toujours un nouveau nom. Cache long-terme sûr
   // par construction, monté AVANT le static général pour ne s'appliquer qu'à
-  // /assets. index.html, favicon.svg, naturobot.jpg et les polices n'ont pas de
-  // hash dans leur nom : ils restent sur le comportement par défaut (max-age=0).
-  app.use("/assets", express.static(path.resolve(distPath, "assets"), {
-    maxAge: "1y",
-    immutable: true,
-  }));
+  // /assets.
+  // Les polices n'ont pas de hash, mais une police ne se corrige pas : si elle
+  // change un jour, elle change de nom.
+  for (const dir of ["assets", "fonts"]) {
+    app.use(`/${dir}`, express.static(path.resolve(clientDir, dir), { maxAge: "1y", immutable: true }));
+  }
 
-  app.use(express.static(distPath));
+  // Une seule adresse pour l'accueil.
+  app.get("/index.html", (_req, res) => res.redirect(301, "/"));
+  app.use(express.static(clientDir, { index: false, maxAge: DAY_MS }));
 
   // Catch-all (A3) — une URL connue du SPA est servie en 200, tout le reste en
   // 404 + noindex. Avant cette correction, /inexistant, /annuaire ou
   // /p/slug-qui-nexiste-pas renvoyaient tous 200 avec la même page : autant de
   // soft-404 pour Google, et un budget de crawl dépensé pour rien.
+  // Les écrans de l'application sont en 200 mais hors index (décision de Julien,
+  // 16/09/2026) : ils ne répondent à aucune recherche.
   app.use("/{*path}", (req: Request, res: Response) => {
     const html = fs.readFileSync(indexPath, "utf-8");
-    if (isSpaPath(req.originalUrl)) {
-      return res.status(200).set("Content-Type", "text/html; charset=utf-8").send(html);
-    }
-    res.status(404).set("Content-Type", "text/html; charset=utf-8").send(applyNoindex(html));
+    const clean = cleanPath(req.originalUrl);
+    sendHtml(res, INDEXABLE_PATHS.has(clean) ? html : applyNoindex(html), isSpaPath(clean) ? 200 : 404);
   });
 }

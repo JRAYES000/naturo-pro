@@ -16,28 +16,18 @@
  *
  * Le style est inline à dessein : les classes Tailwind sont purgées à partir des
  * seuls fichiers de client/src, donc une classe écrite ici n'existerait pas dans
- * le CSS livré. Palette identique au thème (cf. CLAUDE.md).
+ * le CSS livré. Polices, couleurs et rayons viennent de `SHELL_CSS` (server/html-shell.ts).
  */
 
 // Normalisation de casse partagée avec le client (A4) : les deux côtés doivent
 // produire exactement le même nom, sinon Google — qui indexe le DOM après
 // exécution du JS — retient la version client, non normalisée.
-import { titleCase } from "@shared/display-name";
+import { atCity, titleCase } from "@shared/display-name";
+import { durationLabel, formatTarif } from "@shared/format";
+import { TRIAL_DAYS } from "@shared/plan-access";
+import { escapeHtml as esc, SHELL_CSS } from "./html-shell";
 
-/**
- * Échappement HTML minimal. Défini ici plutôt qu'importé de static.ts : ce module
- * est le socle du rendu SEO, static.ts en dépend, et l'inverse ferait un cycle
- * d'imports que le bundle CJS n'aime pas.
- */
-export function esc(s: string | null | undefined): string {
-  if (!s) return "";
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+export { esc };
 
 /** Profil praticien tel que les pages SEO en ont besoin. */
 export type SeoProfile = {
@@ -46,7 +36,10 @@ export type SeoProfile = {
   city: string | null;
   address: string | null;
   bio: string | null;
+  /** Vide dans les listes : seule la fiche seule porte la photo. */
   photoUrl: string | null;
+  /** Pays de facturation, en toutes lettres (« France » par défaut en base). */
+  country?: string | null;
   specialties: string[];
   createdAt: number;
   publicPageUpdatedAt: number | null;
@@ -80,14 +73,24 @@ export function citySlug(city: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-// (titleCase est importé en tête de fichier et ré-exporté ici pour les appelants
-// qui l'attendaient dans ce module.)
-export { titleCase };
+/** Phrase unique sur l'essai, la même que sur l'accueil et l'inscription. */
+const TRIAL_SENTENCE = `Essai de ${TRIAL_DAYS} jours avec toutes les fonctions, sans carte bancaire.`;
 
-/** Prix en centimes → "60 €" / "62,50 €". */
-export function formatPrice(cents: number): string {
-  const euros = cents / 100;
-  return Number.isInteger(euros) ? `${euros} €` : `${euros.toFixed(2).replace(".", ",")} €`;
+// Liste fermée : un SVG servi sur le domaine de l'application pourrait exécuter du script.
+const PHOTO_DATA_URL = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/;
+
+/** Photo importée (enregistrée en base64), prête à être servie, ou `null` pour tout autre contenu. */
+export function decodePhoto(photoUrl: string | null): { type: string; bytes: Buffer } | null {
+  const m = photoUrl?.match(PHOTO_DATA_URL);
+  return m ? { type: m[1], bytes: Buffer.from(m[2], "base64") } : null;
+}
+
+/** Adresse publique de la photo d'une fiche. L'image importée a la sienne : /p/:slug/photo. */
+export function profilePhotoUrl(p: SeoProfile, base: string): string | null {
+  if (!p.photoUrl) return null;
+  if (/^https?:\/\//.test(p.photoUrl)) return p.photoUrl;
+  if (!PHOTO_DATA_URL.test(p.photoUrl)) return null;
+  return `${base.replace(/\/$/, "")}/p/${p.slug}/photo?v=${p.publicPageUpdatedAt ?? p.createdAt}`;
 }
 
 /**
@@ -157,36 +160,42 @@ export function groupByCity(profiles: SeoProfile[]): Map<string, { city: string;
 
 // ─── Gabarit commun ───────────────────────────────────────────────────────────
 
-const PAGE_CSS = `
-*{box-sizing:border-box}
-body{margin:0;font-family:'Nunito',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1a1a1a;background:#f7faf9;line-height:1.65}
-a{color:${BRAND.primary}}
-.wrap{max-width:940px;margin:0 auto;padding:0 20px}
-header.site{background:#fff;border-bottom:1px solid rgba(24,103,73,.12)}
-header.site .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:16px;padding-bottom:16px;flex-wrap:wrap}
-.brand{font-weight:800;font-size:19px;color:${BRAND.primary};text-decoration:none}
-nav.site a{margin-left:18px;font-weight:700;font-size:15px;text-decoration:none}
-.hero{background:linear-gradient(180deg,#eaf6f0 0%,#f7faf9 100%);padding:48px 0 36px}
-h1{font-size:2.1rem;line-height:1.15;margin:0 0 14px;color:${BRAND.dark}}
-h2{font-size:1.45rem;margin:36px 0 14px;color:${BRAND.dark}}
-h3{font-size:1.1rem;margin:0 0 6px;color:${BRAND.dark}}
-.lead{font-size:1.09rem;color:#41544d;max-width:660px;margin:0 0 20px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(272px,1fr));gap:16px;margin:22px 0}
-.card{background:#fff;border:1px solid rgba(24,103,73,.12);border-radius:14px;padding:18px;text-decoration:none;color:inherit;display:block}
-.card p{margin:6px 0 0;font-size:14.5px;color:#41544d}
-.tags{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px}
-.tag{background:#eaf6f0;color:${BRAND.primary};border-radius:999px;padding:3px 11px;font-size:12.5px;font-weight:700}
-.cta{display:inline-block;background:${BRAND.primary};color:#fff;font-weight:800;padding:13px 26px;border-radius:12px;text-decoration:none}
-.cities{display:flex;flex-wrap:wrap;gap:9px;margin:16px 0 8px;padding:0;list-style:none}
-.cities a{background:#fff;border:1px solid rgba(24,103,73,.18);border-radius:999px;padding:7px 15px;text-decoration:none;font-weight:700;font-size:14.5px}
-table{width:100%;border-collapse:collapse;margin:14px 0;font-size:15px}
-th,td{text-align:left;padding:9px 12px;border-bottom:1px solid rgba(24,103,73,.12)}
-th{color:${BRAND.dark}}
-details{background:#fff;border:1px solid rgba(24,103,73,.12);border-radius:12px;padding:14px 18px;margin-bottom:10px}
-summary{font-weight:800;cursor:pointer;color:${BRAND.dark}}
-details p{margin:10px 0 0;color:#41544d}
-footer.site{margin-top:52px;padding:26px 0 40px;border-top:1px solid rgba(24,103,73,.12);font-size:14px;color:#5d6f69}
-@media(max-width:600px){h1{font-size:1.65rem}.hero{padding:32px 0 26px}}
+const LOGO = `<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#186749"/><path d="M16 7c-4 5-4 10 0 14 4-4 4-9 0-14z" fill="#17EC9B"/><path d="M16 7v18" stroke="#FAF8F4" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+
+const PAGE_CSS = `${SHELL_CSS}
+.wrap{max-width:960px;padding:0 20px}
+h1{font-size:34px;line-height:1.2;margin:0 0 14px}
+h2{font-size:24px;margin:44px 0 12px}
+h3{font-size:18px;margin:0 0 2px}
+.site{background:var(--card);border-bottom:1px solid var(--line)}
+.site .wrap{display:flex;align-items:center;justify-content:space-between;gap:4px 24px;flex-wrap:wrap;padding-top:10px;padding-bottom:10px}
+.site .brand{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;font-size:18px;text-decoration:none}
+nav a{display:inline-flex;align-items:center;min-height:44px;margin-right:20px;font-weight:700;font-size:15px;text-decoration:none}
+nav a:last-child{margin-right:0}
+a:hover{text-decoration:underline}
+.hero{background:#f3efe8;padding:48px 0 44px}
+.lead{font-size:17px;max-width:68ch;margin:0 0 16px}
+.hero .lead{color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,272px),1fr));gap:16px;margin:20px 0}
+.grid .card{padding:20px;margin:0;text-decoration:none;color:inherit;overflow-wrap:anywhere}
+.grid .card:hover{border-color:var(--field);text-decoration:none}
+.card p{margin:8px 0 0;font-size:15px}
+.card .where{margin:0;font-weight:700;color:var(--primary)}
+.card .specialties{color:var(--muted)}
+.cities{display:flex;flex-wrap:wrap;gap:0 24px;margin:8px 0;padding:0;list-style:none}
+.cities a{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+.btn{margin-top:8px}
+.primary:hover{text-decoration:none}
+table{width:100%;border-collapse:collapse;margin:14px 0}
+th,td{text-align:left;vertical-align:top;padding:14px 24px 14px 0;border-bottom:1px solid var(--line)}
+th{color:var(--heading);width:30%}
+details{border-bottom:1px solid var(--line)}
+summary{font-weight:700;cursor:pointer;color:var(--heading);padding:14px 0}
+details p{max-width:68ch;margin:0 0 16px}
+footer{margin-top:56px;padding:24px 0 36px;border-top:1px solid var(--line);font-size:15px;color:var(--muted)}
+footer nav a{font-weight:400}
+@media(max-width:600px){h1{font-size:28px}.hero{padding:32px 0 28px}h2{font-size:21px;margin-top:36px}
+th,td{display:block;width:auto;padding-right:0}th{border:0;padding-bottom:0}td{padding-top:4px}}
 `.trim();
 
 /**
@@ -226,18 +235,20 @@ export function renderSeoPage(opts: {
 </head>
 <body>
 <header class="site"><div class="wrap">
-  <a class="brand" href="/">Naturo Pro</a>
-  <nav class="site">
+  <a class="brand" href="/">${LOGO}Naturo Pro</a>
+  <nav aria-label="Menu principal">
     <a href="/naturopathes">Annuaire</a>
     <a href="/logiciel-naturopathe">Le logiciel</a>
     <a href="/inscription">Essai gratuit</a>
   </nav>
 </div></header>
+<main>
 ${opts.bodyHtml}
-<footer class="site"><div class="wrap">
-  Naturo Pro — le logiciel des naturopathes. <a href="/">Accueil</a> ·
-  <a href="/naturopathes">Annuaire des naturopathes</a> ·
-  <a href="/logiciel-naturopathe">Logiciel pour naturopathe</a>
+</main>
+<footer><div class="wrap">
+  <p>Naturo Pro, le logiciel des naturopathes.</p>
+  <nav aria-label="Pied de page"><a href="/">Accueil</a> <a href="/naturopathes">Annuaire des naturopathes</a>
+  <a href="/logiciel-naturopathe">Logiciel pour naturopathe</a></nav>
 </div></footer>
 </body>
 </html>`;
@@ -247,15 +258,13 @@ ${opts.bodyHtml}
 
 /** Carte d'un praticien, réutilisée par l'index et par les pages ville. */
 function profileCard(p: SeoProfile): string {
-  const name = titleCase(p.name);
-  const tags = p.specialties.slice(0, 3).map((s) => `<span class="tag">${esc(s)}</span>`).join("");
   const bio = (p.bio || "").trim().replace(/\s+/g, " ");
   const extract = bio.length > 155 ? `${esc(bio.slice(0, 152))}…` : esc(bio);
   return `<a class="card" href="/p/${esc(p.slug)}">
-  <h3>${esc(name)}</h3>
-  <p><strong>Naturopathe${p.city ? ` à ${esc(titleCase(p.city))}` : ""}</strong></p>
+  <h3>${esc(titleCase(p.name))}</h3>
+  <p class="where">Naturopathe${p.city ? ` ${esc(atCity(p.city))}` : ""}</p>
   <p>${extract}</p>
-  ${tags ? `<div class="tags">${tags}</div>` : ""}
+  ${p.specialties.length ? `<p class="specialties">${p.specialties.slice(0, 3).map(esc).join(" · ")}</p>` : ""}
 </a>`;
 }
 
@@ -269,18 +278,19 @@ export function renderDirectoryIndex(base: string, profiles: SeoProfile[]): stri
     .map(([slug, e]) => `<li><a href="/naturopathes/${esc(slug)}">${esc(e.city)} (${e.profiles.length})</a></li>`)
     .join("");
 
+  const lead = total === 0
+    ? "L'annuaire ouvre bientôt. Votre naturopathe vous a donné un lien ? Utilisez-le directement."
+    : `${total} naturopathe${total > 1 ? "s proposent" : " propose"} la réservation en ligne. Consultez leur présentation,
+  leurs spécialités et leurs tarifs, puis choisissez un créneau, sans créer de compte.`;
+
   const body = `<section class="hero"><div class="wrap">
   <h1>Annuaire des naturopathes</h1>
-  <p class="lead">${total} naturopathe${total > 1 ? "s" : ""} ${total > 1 ? "prennent" : "prend"} rendez-vous en ligne
-  sur Naturo Pro. Consultez leur présentation, leurs spécialités et leurs tarifs, puis réservez directement
-  un créneau — sans créer de compte.</p>
+  <p class="lead">${lead}</p>
 </div></section>
 <div class="wrap">
   ${cityList ? `<h2>Par ville</h2><ul class="cities">${cityList}</ul>` : ""}
-  <h2>Tous les praticiens</h2>
-  ${total === 0
-    ? "<p class=\"lead\">Aucune fiche n'est publiée pour le moment.</p>"
-    : `<div class="grid">${indexable.map(profileCard).join("\n")}</div>`}
+  ${total === 0 ? "" : `<h2>Tous les naturopathes</h2>
+  <div class="grid">${indexable.map(profileCard).join("\n")}</div>`}
 
   <h2>Comment choisir un naturopathe</h2>
   <p class="lead">La naturopathie n'est pas un titre protégé en France : la formation et l'expérience varient
@@ -293,21 +303,20 @@ export function renderDirectoryIndex(base: string, profiles: SeoProfile[]): stri
   médical plutôt qu'elle ne s'y substitue.</p>
 
   <h2>Ce que vous trouvez sur chaque fiche</h2>
-  <p class="lead">Chaque fiche de cet annuaire réunit la présentation du praticien, ses spécialités, l'adresse
-  du cabinet quand il en a un, et la liste de ses prestations avec leur durée et leur tarif. Le bouton de
-  réservation ouvre directement les créneaux réellement disponibles dans son agenda : pas de rappel
-  téléphonique ni de délai de réponse, la confirmation arrive par email dès que le créneau est choisi.</p>
+  <p class="lead">Chaque fiche réunit une présentation, les spécialités, l'adresse du cabinet quand il y en a un,
+  et la liste des prestations avec leur durée et leur tarif. Le bouton de réservation montre les créneaux
+  encore libres dans l'agenda : pas de rappel téléphonique, et la réponse arrive par e-mail.</p>
 
-  <h2>Pourquoi certaines fiches n'apparaissent pas encore</h2>
-  <p class="lead">Une fiche n'entre dans cet annuaire, et dans les pages par ville, que si elle est suffisamment
-  complète : ville renseignée, au moins une spécialité, une présentation d'une longueur minimale et au moins
-  une prestation active. Un praticien qui vient de créer son compte peut donc avoir une page de réservation
-  fonctionnelle sans encore apparaître ici — le temps de compléter son profil.</p>
+  <h2>Vous ne trouvez pas votre naturopathe ?</h2>
+  <p class="lead">Toutes les fiches n'apparaissent pas dans cet annuaire. Si votre naturopathe vous a donné un lien
+  de réservation, dans un message, sur son site ou sur ses réseaux, ouvrez-le directement : il fonctionne, même
+  quand la fiche n'est pas listée ici.</p>
 
   <h2>Vous êtes naturopathe ?</h2>
-  <p class="lead">Créez votre page de réservation en ligne, gérez votre agenda, vos dossiers clients et
-  votre facturation depuis un seul outil, pensé pour la naturopathie.</p>
-  <p><a class="cta" href="/logiciel-naturopathe">Découvrir le logiciel</a></p>
+  <p class="lead">Créez votre page de réservation en ligne et gérez votre agenda, vos dossiers clients et votre
+  facturation avec un seul outil. Votre fiche rejoint l'annuaire quand elle est complète : votre ville, une
+  spécialité au moins, une présentation de 300 caractères et une prestation active.</p>
+  <p><a class="btn primary" href="/logiciel-naturopathe">Découvrir le logiciel</a></p>
 </div>`;
 
   const jsonLd = {
@@ -329,7 +338,7 @@ export function renderDirectoryIndex(base: string, profiles: SeoProfile[]): stri
 
   return renderSeoPage({
     title: "Annuaire des naturopathes — rendez-vous en ligne | Naturo Pro",
-    description: `Trouvez un naturopathe et réservez votre consultation en ligne. ${total} praticien${total > 1 ? "s" : ""} avec spécialités, tarifs et disponibilités à jour.`,
+    description: `Trouvez un naturopathe et réservez votre consultation en ligne. ${total ? `${total} naturopathe${total > 1 ? "s" : ""} avec spécialités` : "Spécialités"}, tarifs et disponibilités à jour.`,
     canonical: `${base}/naturopathes`,
     jsonLd,
     bodyHtml: body,
@@ -339,19 +348,44 @@ export function renderDirectoryIndex(base: string, profiles: SeoProfile[]): stri
   });
 }
 
+/**
+ * Ville sans page : trop peu de fiches (MIN_PROFILES_PER_CITY) ou aucune. Servie en 404 et
+ * hors index, avec les fiches qui existent et le chemin vers l'annuaire.
+ */
+export function renderCityMissing(base: string, slug: string, profiles: SeoProfile[]): string {
+  const here = profiles.filter((p) => isIndexable(p) && p.city && citySlug(p.city) === slug);
+  // L'adresse est écrite par n'importe qui : seul un nom plausible est repris à l'écran.
+  const place = here.length ? atCity(here[0].city!) : /^[a-z][a-z-]{1,40}$/.test(slug) ? atCity(slug.replace(/^(les?)-/, "$1 ")) : "dans cette ville";
+  const title = here.length ? `Naturopathe ${place}` : `Pas encore de naturopathe ${place}`;
+  return renderSeoPage({
+    title: fitTitle(title),
+    description: `${title}. Retrouvez les autres fiches dans l'annuaire Naturo Pro.`,
+    canonical: `${base}/naturopathes`,
+    noindex: true,
+    bodyHtml: `<section class="hero"><div class="wrap">
+  <h1>${esc(title)}</h1>
+  <p class="lead">${here.length
+    ? "Consultez la présentation et les tarifs, puis réservez en ligne."
+    : "Aucune fiche n'est publiée ici pour le moment. Votre naturopathe vous a donné un lien ? Utilisez-le directement."}</p>
+  <p><a class="btn ${here.length ? "secondary" : "primary"}" href="/naturopathes">Voir tout l'annuaire</a></p>
+</div></section>
+${here.length ? `<div class="wrap"><div class="grid">${here.map(profileCard).join("\n")}</div></div>` : ""}`,
+  });
+}
+
 export function renderCityPage(base: string, city: string, slug: string, profiles: SeoProfile[]): string {
-  const label = titleCase(city);
+  const place = atCity(city);
   const n = profiles.length;
   const body = `<section class="hero"><div class="wrap">
-  <h1>Naturopathe à ${esc(label)}</h1>
-  <p class="lead">${n} naturopathe${n > 1 ? "s" : ""} à ${esc(label)} ${n > 1 ? "reçoivent" : "reçoit"} sur
+  <h1>Naturopathe ${esc(place)}</h1>
+  <p class="lead">${n} naturopathe${n > 1 ? "s" : ""} ${esc(place)} ${n > 1 ? "reçoivent" : "reçoit"} sur
   rendez-vous et ${n > 1 ? "proposent" : "propose"} la réservation en ligne. Comparez les spécialités et les
   tarifs, puis choisissez votre créneau.</p>
-  <p><a href="/naturopathes">← Tous les naturopathes</a></p>
+  <p><a href="/naturopathes">Tous les naturopathes</a></p>
 </div></section>
 <div class="wrap">
   <div class="grid">${profiles.map(profileCard).join("\n")}</div>
-  <h2>Comment se passe une consultation de naturopathie à ${esc(label)} ?</h2>
+  <h2>Comment se passe une consultation de naturopathie ${esc(place)} ?</h2>
   <p class="lead">La première séance est un bilan de vitalité : le praticien passe en revue votre hygiène de
   vie, votre alimentation, votre sommeil et votre niveau de stress, puis construit avec vous un programme
   d'hygiène de vie personnalisé. Comptez en général une heure à une heure et demie. La naturopathie est une
@@ -361,7 +395,7 @@ export function renderCityPage(base: string, city: string, slug: string, profile
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "CollectionPage",
-    name: `Naturopathe à ${label}`,
+    name: `Naturopathe ${place}`,
     url: `${base}/naturopathes/${slug}`,
     mainEntity: {
       "@type": "ItemList",
@@ -376,8 +410,8 @@ export function renderCityPage(base: string, city: string, slug: string, profile
   };
 
   return renderSeoPage({
-    title: fitTitle(`Naturopathe à ${label} — ${n} praticien${n > 1 ? "s" : ""}`),
-    description: `Trouvez un naturopathe à ${label} : ${n} praticien${n > 1 ? "s" : ""}, spécialités, tarifs et prise de rendez-vous en ligne directe.`,
+    title: fitTitle(`Naturopathe ${place} : ${n} fiche${n > 1 ? "s" : ""}`),
+    description: `Trouvez un naturopathe ${place} : ${n} fiche${n > 1 ? "s" : ""}, spécialités, tarifs et prise de rendez-vous en ligne directe.`,
     canonical: `${base}/naturopathes/${slug}`,
     jsonLd,
     bodyHtml: body,
@@ -393,19 +427,19 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "Combien coûte un logiciel pour naturopathe ?",
-    a: "Le marché français se situe entre 15 et 40 € par mois selon les fonctions incluses. Naturo Pro s'essaie gratuitement, sans carte bancaire, et l'essai donne accès à toutes les fonctions.",
+    a: `Le marché français se situe entre 15 et 40 € par mois selon les fonctions incluses. Naturo Pro s'essaie gratuitement pendant ${TRIAL_DAYS} jours, avec toutes les fonctions et sans carte bancaire.`,
   },
   {
     q: "Peut-on gérer l'anamnèse dans le logiciel ?",
-    a: "Oui. Le questionnaire d'anamnèse est envoyé au client avant la séance, il le remplit en ligne, et ses réponses arrivent directement dans son dossier. Vous n'avez plus à ressaisir un formulaire papier après la consultation.",
+    a: "Oui. Le questionnaire d'anamnèse est envoyé avant la séance, votre cliente le remplit en ligne, et ses réponses arrivent directement dans son dossier. Vous n'avez plus à ressaisir un formulaire papier après la consultation.",
   },
   {
     q: "Mes clients peuvent-ils prendre rendez-vous seuls ?",
-    a: "Oui. Chaque praticien dispose d'une page publique de réservation à son nom, avec ses prestations, ses tarifs et ses disponibilités réelles. Le client choisit son créneau, reçoit sa confirmation par email, et le rendez-vous apparaît dans votre agenda.",
+    a: "Oui. Vous disposez d'une page publique de réservation à votre nom, avec vos prestations, vos tarifs et vos disponibilités réelles. Votre cliente choisit son créneau, reçoit sa confirmation par e-mail, et le rendez-vous apparaît dans votre agenda.",
   },
   {
     q: "Les données de santé de mes clients sont-elles protégées ?",
-    a: "Les données sont hébergées en Europe, l'accès est protégé par mot de passe et chaque praticien ne voit que ses propres dossiers. Vous restez responsable du traitement de vos données clients au sens du RGPD ; le logiciel vous permet d'exporter ou de supprimer un dossier à tout moment.",
+    a: "Les données sont hébergées en Europe, l'accès est protégé par mot de passe, avec une vérification en deux étapes si vous l'activez, et chaque naturopathe ne voit que ses propres dossiers. Vous restez responsable du traitement de vos données clients au sens du RGPD ; le logiciel vous permet d'exporter ou de supprimer un dossier à tout moment.",
   },
   {
     q: "Est-ce que le logiciel gère la facturation et les forfaits ?",
@@ -421,16 +455,17 @@ export function renderSoftwarePage(base: string): string {
   const body = `<section class="hero"><div class="wrap">
   <h1>Logiciel pour naturopathe : agenda, dossiers clients et facturation</h1>
   <p class="lead">Naturo Pro est le logiciel de gestion pensé pour les naturopathes et les praticiens du
-  bien-être. Agenda, réservation en ligne, anamnèse, comptes-rendus de séance, forfaits et facturation —
-  au même endroit, en français, sans engagement.</p>
-  <p><a class="cta" href="/inscription">Démarrer l'essai gratuit</a></p>
+  bien-être. Agenda, réservation en ligne, anamnèse, comptes-rendus de séance, forfaits et facturation :
+  tout est au même endroit, en français, sans engagement.</p>
+  <p><a class="btn primary" href="/inscription">Créer mon compte</a></p>
+  <p class="muted">${TRIAL_SENTENCE}</p>
 </div></section>
 <div class="wrap">
   <h2>Ce que le logiciel prend en charge</h2>
   <table>
-    <tr><th>Agenda et rendez-vous</th><td>Vue jour, semaine et mois, créneaux récurrents, jours bloqués, synchronisation Google Calendar, rappel automatique la veille par email.</td></tr>
-    <tr><th>Réservation en ligne</th><td>Une page publique à votre nom, avec vos prestations, vos tarifs et vos disponibilités réelles. Le client réserve seul, vous recevez le rendez-vous.</td></tr>
-    <tr><th>Dossiers clients</th><td>Fiche par client, historique des séances, documents, comptes-rendus, et questionnaire d'anamnèse rempli en ligne avant la consultation.</td></tr>
+    <tr><th>Agenda et rendez-vous</th><td>Vue jour, semaine et mois, créneaux récurrents, jours bloqués, synchronisation avec Google Agenda, rappel automatique la veille par e-mail.</td></tr>
+    <tr><th>Réservation en ligne</th><td>Une page publique à votre nom, avec vos prestations, vos tarifs et vos disponibilités réelles. Vos clientes réservent seules, vous recevez le rendez-vous.</td></tr>
+    <tr><th>Dossiers clients</th><td>Une fiche par cliente, historique des séances, documents, comptes-rendus, et questionnaire d'anamnèse rempli en ligne avant la consultation.</td></tr>
     <tr><th>Facturation</th><td>Facture PDF à votre en-tête, numérotation continue, forfaits de plusieurs séances, TVA optionnelle, encaissement par Stripe.</td></tr>
     <tr><th>Programmes et conseils</th><td>Programmes d'hygiène de vie réutilisables, base de solutions naturelles, réponses types pour vos échanges courants.</td></tr>
   </table>
@@ -439,19 +474,19 @@ export function renderSoftwarePage(base: string): string {
   <p class="lead">Un agenda généraliste sait poser un rendez-vous, mais il ne connaît ni l'anamnèse, ni le
   bilan de vitalité, ni le suivi d'un programme d'hygiène de vie sur plusieurs semaines. Résultat : le
   dossier client finit dans un tableur à côté, et la facturation dans un troisième outil. Naturo Pro est
-  construit sur le déroulé réel d'un cabinet de naturopathie — du premier contact à la facture.</p>
+  construit sur le déroulé réel d'un cabinet de naturopathie, du premier contact à la facture.</p>
 
-  <h2>Combien ça coûte</h2>
-  <p class="lead">L'essai est gratuit et ne demande pas de carte bancaire. Vous testez toutes les fonctions,
-  y compris la page de réservation en ligne, avant de décider.</p>
-  <p><a class="cta" href="/inscription">Créer mon compte gratuitement</a></p>
+  <h2>Essayer avant de décider</h2>
+  <p class="lead">L'essai dure ${TRIAL_DAYS} jours et ne demande pas de carte bancaire. Vous testez toutes les
+  fonctions, page de réservation en ligne comprise, avec vos vraies prestations et vos vrais horaires.</p>
 
   <h2>Questions fréquentes</h2>
   ${faqHtml}
 
   <h2>Voir un exemple</h2>
-  <p class="lead">Chaque praticien dispose d'une page publique de réservation.
-  <a href="/naturopathes">Parcourez l'annuaire</a> pour voir à quoi elles ressemblent en conditions réelles.</p>
+  <p class="lead">Chaque naturopathe dispose de sa page publique de réservation. Celles qui sont complètes sont
+  réunies dans <a href="/naturopathes">l'annuaire</a>.</p>
+  <p><a class="btn primary" href="/inscription">Créer mon compte</a></p>
 </div>`;
 
   const jsonLd = {
@@ -466,7 +501,6 @@ export function renderSoftwarePage(base: string): string {
         inLanguage: "fr",
         description:
           "Logiciel de gestion pour naturopathes : agenda, réservation en ligne, dossiers clients, anamnèse, forfaits et facturation.",
-        offers: { "@type": "Offer", price: "0", priceCurrency: "EUR", description: "Essai gratuit, sans carte bancaire" },
       },
       {
         "@type": "FAQPage",
@@ -509,7 +543,7 @@ export function renderProfileBody(p: SeoProfile): string {
     ? `<h2 style="font-size:1.2rem;margin:22px 0 8px">Prestations</h2><ul>${p.services
         .map(
           (s) =>
-            `<li><strong>${esc(s.name)}</strong> — ${s.durationMinutes} min · ${formatPrice(s.priceCents)}${
+            `<li><strong>${esc(s.name)}</strong> — ${durationLabel(s.durationMinutes)} · ${formatTarif(s.priceCents)}${
               s.description ? ` — ${esc(s.description.trim())}` : ""
             }</li>`,
         )
@@ -518,7 +552,7 @@ export function renderProfileBody(p: SeoProfile): string {
 
   return `<div style="max-width:760px;margin:0 auto;padding:28px 20px;font-family:'Nunito',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1a1a1a;line-height:1.65">
   <h1 style="font-size:1.9rem;margin:0 0 4px;color:${BRAND.dark}">${esc(name)}</h1>
-  <p style="margin:0 0 14px;font-weight:700;color:${BRAND.primary}">Naturopathe${p.city ? ` à ${esc(titleCase(p.city))}` : ""}</p>
+  <p style="margin:0 0 14px;font-weight:700;color:${BRAND.primary}">Naturopathe${p.city ? ` ${esc(atCity(p.city))}` : ""}</p>
   ${where ? `<p>${esc(where)}</p>` : ""}
   ${bio ? `<p>${esc(bio)}</p>` : ""}
   ${specialties}
@@ -527,129 +561,109 @@ export function renderProfileBody(p: SeoProfile): string {
 </div>`;
 }
 
+const BOOT_LOGO = LOGO.replace('width="32" height="32"', 'width="56" height="56"');
+
 /**
- * Corps pré-rendu de l'ACCUEIL (A1 + A2).
+ * Corps pré-rendu de l'accueil, de l'inscription et de la connexion (A1). Il existe pour les
+ * robots qui n'exécutent pas le JavaScript ; React l'écrase au montage.
  *
- * Sans lui, le HTML servi sur `/` se réduit à `<div id="root"></div>` : la landing
- * entière vit dans le bundle React. Conséquence relevée par le script de
- * vérification — les liens vers l'annuaire et la page produit n'existent que dans
- * le JS, donc aucun crawler sans rendu (tous les crawlers IA) ne les suit, et les
- * pages liées restent orphelines malgré le maillage ajouté côté React.
- *
- * Comme pour /p/:slug, React écrase ce bloc au montage.
+ * « / » est aussi l'adresse de tout ce qui vit derrière le hash (l'agenda, un lien de
+ * rendez-vous) : sans l'écran d'attente placé devant, ce texte brut s'affichait un instant à
+ * chaque ouverture de l'application. Il reste lisible dessous, rien n'est masqué aux moteurs.
  */
-export function renderHomeBody(profileCount: number): string {
-  return `<div style="max-width:760px;margin:0 auto;padding:28px 20px;font-family:'Nunito',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1a1a1a;line-height:1.65">
-  <h1 style="font-size:1.9rem;margin:0 0 10px;color:${BRAND.dark}">Naturo Pro — le logiciel des naturopathes</h1>
-  <p>Naturo Pro est un logiciel de gestion pensé pour les naturopathes, les sophrologues et, plus largement,
-  les praticiens du bien-être qui reçoivent des clients sur rendez-vous. Il réunit dans un seul outil ce qui,
-  dans beaucoup de cabinets, reste réparti entre un agenda papier, un tableur de suivi et un logiciel de
-  facturation séparé — avec la double saisie et les oublis que cette dispersion entraîne au quotidien.</p>
-  <p>Le cœur du logiciel tient en quatre briques : l'agenda avec ses rappels automatiques la veille du
-  rendez-vous, une page de réservation en ligne à votre nom pour que vos clients choisissent seuls leur
-  créneau, un dossier par client avec l'historique des séances et le questionnaire d'anamnèse rempli en ligne
-  avant la consultation, et enfin la facturation avec forfaits de plusieurs séances et encaissement en ligne
-  par Stripe si vous l'activez. Les programmes d'hygiène de vie réutilisables et la base de solutions
-  naturelles viennent compléter le suivi entre deux rendez-vous.</p>
-  <p>Chaque praticien dispose de sa propre page publique de réservation, consultable par ses clients sans
-  qu'ils aient besoin de créer de compte. Cette page reprend vos spécialités, vos prestations avec leur durée
-  et leur tarif, et vos disponibilités réelles, mises à jour automatiquement au fil de vos rendez-vous et de
-  vos jours bloqués.</p>
-  <p>L'interface est entièrement en français, et l'essai est gratuit : vous testez toutes les fonctions avant
-  de décider, sans carte bancaire à renseigner. La création d'un compte prend moins d'une minute.</p>
-  <p>Naturo Pro s'adresse aussi bien à un praticien qui démarre son activité, sans historique à reprendre,
-  qu'à un cabinet déjà installé qui cherche à sortir d'un agenda papier ou d'un tableur devenu difficile à
-  tenir à jour. Le passage d'un outil à l'autre se fait à votre rythme : rien n'oblige à tout basculer le
-  même jour, l'agenda et les dossiers clients peuvent être renseignés progressivement au fil des semaines.</p>
-  <ul>
-    <li><a href="/logiciel-naturopathe">Le logiciel pour naturopathe en détail : fonctions, tarifs et questions fréquentes</a></li>
-    <li><a href="/naturopathes">Annuaire des naturopathes${profileCount > 0 ? ` — ${profileCount} praticien${profileCount > 1 ? "s" : ""}` : ""}</a>, pour voir des pages de réservation publiées avec Naturo Pro</li>
-    <li><a href="/inscription">Créer un compte et démarrer l'essai gratuit</a></li>
-  </ul>
+function prerenderedBody(title: string, html: string): string {
+  return `<div aria-hidden="true" style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#faf8f4">${BOOT_LOGO}</div>
+<div style="max-width:720px;margin:0 auto;padding:28px 20px;line-height:1.65">
+  <h1 style="font-size:1.75rem;margin:0 0 12px">${title}</h1>
+  ${html}
 </div>`;
+}
+
+export function renderHomeBody(profileCount: number): string {
+  return prerenderedBody("Le logiciel des naturopathes, tout votre cabinet au même endroit", `
+  <p>Fini les fichiers éparpillés. Naturo Pro réunit votre agenda, vos dossiers clients, vos anamnèses, vos
+  comptes-rendus, votre facturation et votre réservation en ligne. Il s'adresse aux naturopathes et, plus
+  largement, aux praticiens du bien-être qui reçoivent sur rendez-vous.</p>
+  <p>Côté agenda, vous retrouvez vos rendez-vous par jour, par semaine ou par mois, avec les séances récurrentes,
+  les jours bloqués et la synchronisation avec Google Agenda. Un rappel part automatiquement par e-mail la veille
+  de chaque séance, et un lien Google Meet peut être créé pour vos rendez-vous à distance.</p>
+  <p>Votre page publique de réservation porte votre nom, votre présentation, vos spécialités et vos prestations
+  avec leur durée et leur tarif. Vos clientes y choisissent seules un créneau libre, sans créer de compte, puis
+  peuvent déplacer ou annuler leur rendez-vous depuis le lien reçu par e-mail. Vous pouvez demander un acompte
+  par Stripe pour limiter les absences.</p>
+  <p>Le dossier de chaque cliente rassemble ses coordonnées, ses antécédents, les comptes-rendus de séance, ses
+  documents et le questionnaire d'anamnèse qu'elle a rempli en ligne avant de venir. Les programmes d'hygiène de
+  vie et la bibliothèque de solutions naturelles servent d'une cliente à l'autre.</p>
+  <p>La facturation suit : factures en PDF à votre en-tête, numérotation automatique, forfaits de plusieurs
+  séances, suivi des règlements et export du journal des recettes pour votre comptable. Le Studio contenu vous
+  aide à préparer vos publications Instagram et Facebook, dans le ton que vous choisissez.</p>
+  <p>L'interface est entièrement en français. ${TRIAL_SENTENCE} Vous pouvez commencer par l'agenda, puis reprendre
+  vos dossiers au fil des semaines : rien n'oblige à tout basculer le même jour. Le logiciel s'ouvre dans
+  le navigateur, sur ordinateur, tablette ou téléphone.</p>
+  <ul>
+    <li><a href="/logiciel-naturopathe">Le logiciel pour naturopathe en détail : fonctions et questions fréquentes</a></li>
+    <li><a href="/naturopathes">Annuaire des naturopathes${profileCount > 0 ? ` (${profileCount} fiche${profileCount > 1 ? "s" : ""})` : ""}</a></li>
+    <li><a href="/inscription">Créer mon compte</a></li>
+    <li><a href="/login">Se connecter</a></li>
+  </ul>`);
 }
 
 /** Titre et description de /inscription — distincts de ceux de l'accueil (A10). */
 export const REGISTER_TITLE = "Créer un compte gratuit | Naturo Pro";
 export const REGISTER_DESCRIPTION =
-  "Créez votre compte Naturo Pro en une minute : essai gratuit, sans carte bancaire, accès complet à l'agenda, à la réservation en ligne et à la facturation.";
+  `Créez votre compte Naturo Pro en une minute : ${TRIAL_DAYS} jours d'essai avec toutes les fonctions, agenda, réservation en ligne et facturation, sans carte bancaire.`;
 
-/**
- * Corps pré-rendu de /inscription (défaut Ubersuggest du 15/09/2026 : la route
- * était servie par le catch-all SPA, donc sans H1 ni texte réel).
- *
- * Même principe que renderHomeBody : styles inline uniquement (Tailwind est purgé
- * à partir de client/src, une classe écrite ici n'existerait pas dans le CSS
- * livré), React écrase ce bloc au montage.
- */
 export function renderRegisterBody(): string {
-  return `<div style="max-width:760px;margin:0 auto;padding:28px 20px;font-family:'Nunito',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1a1a1a;line-height:1.65">
-  <h1 style="font-size:1.9rem;margin:0 0 10px;color:${BRAND.dark}">Créer un compte Naturo Pro</h1>
-  <p>Naturo Pro est le logiciel de gestion pensé pour les naturopathes et les praticiens du bien-être. Créer un
-  compte prend moins d'une minute et donne un accès complet à l'agenda, à la réservation en ligne, aux
-  dossiers clients et à la facturation, sans carte bancaire à saisir.</p>
-  <p>Le formulaire d'inscription demande seulement votre nom, votre adresse email et un mot de passe. Une fois le
-  compte créé, un email de confirmation est envoyé et vous êtes redirigé vers un court parcours de mise en
-  route : renseigner votre ville et vos spécialités, ajouter vos premières prestations avec leur durée et leur
-  tarif, puis choisir vos disponibilités. Ce parcours peut être repris plus tard, à tout moment, depuis les
-  réglages du compte.</p>
-  <p>Pendant l'essai, toutes les fonctions du logiciel sont accessibles : l'agenda avec ses vues jour, semaine
-  et mois, la page publique de réservation en ligne à votre nom, le dossier client avec l'historique des
-  séances et le questionnaire d'anamnèse rempli en ligne avant la consultation, ainsi que la facturation avec
-  numérotation continue et forfaits de plusieurs séances. Aucune fonction n'est réservée à une offre payante
-  pendant la période d'essai.</p>
-  <p>Les données de votre cabinet et de vos clients sont hébergées en Europe. Chaque praticien ne voit que ses
+  return prerenderedBody("Créer mon compte", `
+  <p>Naturo Pro est le logiciel de gestion pensé pour les naturopathes et les praticiens du bien-être. Le formulaire
+  demande votre nom, votre adresse e-mail et un mot de passe : il se remplit en une minute.</p>
+  <p>Un e-mail de confirmation part aussitôt, puis trois étapes courtes préparent votre cabinet : vos coordonnées
+  et une présentation, vos spécialités, votre première prestation avec sa durée et son prix. Vous pouvez passer
+  ces étapes et tout compléter plus tard, depuis vos paramètres et l'éditeur de votre page publique.</p>
+  <p>Pour que votre page de réservation fonctionne dès le premier jour, des horaires sont déjà enregistrés : du
+  lundi au vendredi, de 9 h à 12 h et de 14 h à 18 h. Vous les ajustez ensuite dans la rubrique Disponibilités, où
+  vous bloquez aussi vos congés. Quelques prestations d'exemple sont créées de la même façon, à renommer ou à
+  désactiver.</p>
+  <p>L'essai dure ${TRIAL_DAYS} jours. Toutes les fonctions sont ouvertes : l'agenda, la page publique de réservation à
+  votre nom, le dossier de chaque cliente avec l'historique des séances, le questionnaire d'anamnèse rempli en
+  ligne avant la consultation, la facturation et les forfaits de plusieurs séances. Aucune carte bancaire n'est
+  demandée, et rien n'est prélevé à la fin de l'essai.</p>
+  <p>Les données de votre cabinet et de vos clients sont hébergées en Europe. Chaque naturopathe ne voit que ses
   propres dossiers, protégés par mot de passe. Vous restez responsable du traitement de vos données clients au
-  sens du RGPD ; le compte permet à tout moment d'exporter ou de supprimer un dossier. Un compte gratuit resté
-  inactif pendant douze mois est supprimé automatiquement, avec l'ensemble de ses données.</p>
-  <p>Vous hésitez encore entre plusieurs outils ? Consultez d'abord <a href="/logiciel-naturopathe">la
-  présentation détaillée du logiciel</a> : elle liste précisément ce que couvre chaque fonction, avec les
-  questions les plus fréquentes. Vous pouvez aussi <a href="/naturopathes">parcourir l'annuaire</a> pour voir
-  à quoi ressemble une page de réservation en conditions réelles, publiée par un autre praticien.</p>
-  <p>Vous avez déjà un compte ? <a href="/login">Connectez-vous</a> plutôt que d'en créer un second.</p>
-</div>`;
+  sens du RGPD ; vous pouvez exporter vos données ou supprimer un dossier à tout moment. Un compte gratuit
+  inactif pendant 12 mois est supprimé automatiquement, avec toutes ses données.</p>
+  <p>Vous hésitez encore ? <a href="/logiciel-naturopathe">La présentation du logiciel</a> détaille chaque fonction et
+  répond aux questions les plus fréquentes. Les fiches déjà publiées sont dans
+  <a href="/naturopathes">l'annuaire des naturopathes</a>.</p>
+  <p>Vous avez déjà un compte ? <a href="/login">Se connecter</a></p>`);
 }
 
 /** Titre et description de /login — distincts de ceux de l'accueil et de /inscription. */
 export const LOGIN_TITLE = "Connexion à votre espace | Naturo Pro";
 export const LOGIN_DESCRIPTION =
-  "Connectez-vous à Naturo Pro pour retrouver votre agenda, vos dossiers clients et vos factures. Mot de passe oublié : réinitialisation par email en une minute.";
+  "Connectez-vous à Naturo Pro pour retrouver votre agenda, vos dossiers clients et vos factures. Mot de passe oublié : un nouveau lien arrive par e-mail.";
 
-/**
- * Corps pré-rendu de /login (défaut Ubersuggest du 16/09/2026 : la route tombait
- * sur le catch-all SPA, elle servait donc le title et la meta description de
- * l'accueil — doublons signalés sur les deux pages — pour un corps à zéro mot).
- *
- * Même principe que renderRegisterBody : styles inline uniquement, React écrase
- * ce bloc au montage. Aucun paragraphe recopié des autres pages : c'est ce qui
- * avait créé le défaut à l'origine.
- */
 export function renderLoginBody(): string {
-  return `<div style="max-width:760px;margin:0 auto;padding:28px 20px;font-family:'Nunito',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1a1a1a;line-height:1.65">
-  <h1 style="font-size:1.9rem;margin:0 0 10px;color:${BRAND.dark}">Connexion à Naturo Pro</h1>
-  <p>Cette page ouvre l'espace de travail des praticiens abonnés à Naturo Pro. L'identifiant est l'adresse email
-  saisie à la création du compte, accompagnée du mot de passe choisi à ce moment-là. Aucun code envoyé par SMS
-  n'est demandé, et il n'existe pas de connexion par réseau social : l'email et le mot de passe suffisent.</p>
-  <p>Une fois connecté, le praticien arrive sur son agenda du jour. Depuis cet écran, il consulte les rendez-vous
-  à venir, ouvre le dossier d'un consultant avant la séance, enregistre le compte rendu qui suit, édite une
-  facture ou un forfait, et met à jour les créneaux proposés sur sa page publique de réservation. Les
-  modifications d'horaires sont visibles immédiatement par les personnes qui réservent en ligne.</p>
-  <p>Mot de passe oublié : le lien situé sous le formulaire déclenche l'envoi d'un email de réinitialisation,
-  valable une heure. Si cet email n'arrive pas, il faut d'abord vérifier le dossier des indésirables, puis que
-  l'adresse saisie est bien celle du compte — un praticien qui utilise plusieurs adresses professionnelles se
-  trompe souvent d'email plutôt que de mot de passe. En cas d'échec répété, l'assistance répond depuis la page
-  de contact du logiciel.</p>
-  <p>La session reste ouverte sur l'appareil utilisé jusqu'à déconnexion explicite, ce qui évite de ressaisir
-  ses identifiants à chaque consultation. Sur un ordinateur partagé au cabinet, il vaut mieux se déconnecter en
-  fin de journée depuis le menu du compte. Les mots de passe sont stockés sous forme chiffrée, jamais en clair,
-  et l'équipe de Naturo Pro n'y a pas accès : elle ne peut que déclencher une réinitialisation.</p>
-  <p>L'espace s'ouvre aussi bien depuis un ordinateur que depuis un téléphone. L'application peut être ajoutée à
-  l'écran d'accueil d'un mobile et s'ouvre alors comme une application installée, avec les mêmes identifiants —
-  utile pour consulter son planning entre deux rendez-vous ou en déplacement.</p>
-  <p>Pas encore de compte ? <a href="/inscription">L'inscription est gratuite</a> et ne demande pas de carte
-  bancaire. Pour savoir ce que couvre exactement le logiciel avant de vous engager, la page
-  <a href="/logiciel-naturopathe">présentation du logiciel</a> détaille chaque fonction.</p>
-</div>`;
+  return prerenderedBody("Se connecter à Naturo Pro", `
+  <p>Cette page ouvre votre espace de travail. Votre identifiant est l'adresse e-mail saisie à la création du
+  compte, avec le mot de passe choisi ce jour-là. Si vous avez activé la vérification en deux étapes dans vos
+  paramètres, un code à 6 chiffres vous est demandé ensuite : il s'affiche dans votre application
+  d'authentification. Un code de secours peut le remplacer si vous n'avez pas votre téléphone.</p>
+  <p>Une fois la connexion faite, vous arrivez sur votre tableau de bord : les prochains rendez-vous, ce qui attend
+  une réponse et les chiffres du mois. De là, vous ouvrez le dossier d'une cliente avant la séance, vous rédigez le
+  compte-rendu qui suit, vous préparez une facture ou vous modifiez les créneaux proposés sur votre page de
+  réservation. Un changement d'horaires est visible tout de suite par les personnes qui réservent en ligne.</p>
+  <p>Mot de passe oublié : le lien situé sous le formulaire vous envoie un e-mail pour en choisir un nouveau. Il
+  est valable une heure. S'il n'arrive pas, regardez d'abord dans les indésirables, puis vérifiez que l'adresse
+  saisie est bien celle du compte : avec plusieurs adresses professionnelles, l'erreur vient souvent de là.</p>
+  <p>La session reste ouverte trente jours sur l'appareil utilisé, ce qui évite de se reconnecter avant chaque
+  consultation. Sur un ordinateur partagé au cabinet, déconnectez-vous en fin de journée depuis le menu. Les mots
+  de passe ne sont jamais enregistrés en clair : personne chez Naturo Pro ne peut lire le vôtre.</p>
+  <p>L'espace s'ouvre aussi bien sur un ordinateur que sur un téléphone. Vous pouvez l'ajouter à l'écran d'accueil de
+  votre mobile : il s'ouvre alors comme une application, pratique pour consulter votre planning entre deux
+  rendez-vous ou en déplacement.</p>
+  <p>Pas encore de compte ? <a href="/inscription">L'inscription est gratuite</a>. Pour savoir ce que couvre le logiciel
+  avant de vous lancer, lisez <a href="/logiciel-naturopathe">sa présentation</a>.</p>`);
 }
 
 /** JSON-LD de l'accueil (A6) : l'éditeur et le produit. */
@@ -662,7 +676,7 @@ export function buildHomeJsonLd(base: string): unknown {
         name: "Naturo Pro",
         url: base,
         description: "Éditeur du logiciel de gestion Naturo Pro, destiné aux naturopathes et praticiens du bien-être.",
-availableLanguage: "fr",
+        logo: `${base}/icon-512.png`,
       },
       {
         "@type": "SoftwareApplication",
@@ -671,15 +685,27 @@ availableLanguage: "fr",
         operatingSystem: "Web",
         url: base,
         inLanguage: "fr",
-        offers: { "@type": "Offer", price: "0", priceCurrency: "EUR", description: "Essai gratuit, sans carte bancaire" },
+        description: "Le logiciel tout-en-un pour naturopathes : agenda, dossiers clients, page publique de réservation, et gestion en ligne.",
       },
     ],
   };
 }
 
+const COUNTRY_CODES: Record<string, string> = { belgique: "BE", suisse: "CH", canada: "CA", luxembourg: "LU" };
+
+/**
+ * Pays du cabinet, seulement s'il est sûr : « France » est la valeur par défaut du compte, elle
+ * ne prouve rien. Un code postal à 5 chiffres dans l'adresse, si.
+ */
+function countryCode(p: SeoProfile): string | undefined {
+  const abroad = COUNTRY_CODES[(p.country ?? "").trim().toLowerCase()];
+  return abroad ?? (/\b\d{5}\b/.test(`${p.address ?? ""} ${p.city ?? ""}`) ? "FR" : undefined);
+}
+
 /** JSON-LD d'une page praticien (A6) : Person, plus LocalBusiness si adresse connue. */
 export function buildProfileJsonLd(p: SeoProfile, url: string): unknown {
   const name = titleCase(p.name);
+  const image = profilePhotoUrl(p, new URL(url).origin) ?? undefined;
   const person: Record<string, unknown> = {
     "@type": "Person",
     name,
@@ -687,7 +713,7 @@ export function buildProfileJsonLd(p: SeoProfile, url: string): unknown {
     url,
     knowsAbout: p.specialties.length ? p.specialties : undefined,
     description: (p.bio || "").trim().slice(0, 500) || undefined,
-    image: p.photoUrl && /^https?:\/\//.test(p.photoUrl) ? p.photoUrl : undefined,
+    image,
   };
 
   const graph: Record<string, unknown>[] = [
@@ -705,9 +731,9 @@ export function buildProfileJsonLd(p: SeoProfile, url: string): unknown {
         "@type": "PostalAddress",
         streetAddress: p.address || undefined,
         addressLocality: titleCase(p.city),
-        addressCountry: "FR",
+        addressCountry: countryCode(p),
       },
-      image: p.photoUrl && /^https?:\/\//.test(p.photoUrl) ? p.photoUrl : undefined,
+      image,
       makesOffer: p.services.map((s) => ({
         "@type": "Offer",
         name: s.name,
