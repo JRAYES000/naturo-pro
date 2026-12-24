@@ -8,7 +8,7 @@
  */
 import { stripMarkdown } from "@shared/markdown";
 import { appUrl } from "./app-url";
-import { streamCompletion, LLM_MODEL } from "./mistral";
+import { streamCompletion, providerPrivacy, LLM_MODEL } from "./mistral";
 
 export type Channel = "instagram" | "facebook";
 export type ContentFormat = "carrousel" | "reel" | "story" | "post_groupe" | "legende";
@@ -176,6 +176,7 @@ export async function suggestContentAngles(themes: string[], voice: { name: stri
         messages: [{ role: "user", content: buildAnglesPrompt(themes, voice) }],
         max_tokens: 500, temperature: 0.5,
         response_format: { type: "json_object" },
+        ...providerPrivacy(),
       }),
       // `fetch` (Node) n'a aucun timeout par défaut.
       signal: AbortSignal.timeout(60_000),
@@ -355,6 +356,7 @@ export async function structureCarouselSlides(text: string): Promise<CarouselDec
         messages: [{ role: "user", content: buildSlideStructuringPrompt(text) }],
         max_tokens: 2000, temperature: 0.1,
         response_format: { type: "json_object" },
+        ...providerPrivacy(),
       }),
       // `fetch` (Node) n'a aucun timeout par défaut.
       signal: AbortSignal.timeout(60_000),

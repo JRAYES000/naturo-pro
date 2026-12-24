@@ -72,6 +72,7 @@ test("streamNaturoAssistant : modèle du chat et arrêt transmis à OpenRouter",
     assert.equal(out, "Bonjour");
     assert.equal(body.model, CHAT_MODEL);
     assert.equal(body.model, "deepseek/deepseek-v4.1-flash-1017");
+    assert.deepEqual(body.provider, { data_collection: "deny" }, "la fiche d'une cliente ne va que chez un hébergeur qui ne garde rien");
     ctrl.abort();
     assert.equal(signal?.aborted, true);
   } finally {

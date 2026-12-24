@@ -9,12 +9,23 @@ seule clé, `OPENROUTER_API_KEY`) :
 
 | Usage | Modèle | Où dans le code |
 |---|---|---|
-| Naturobot (chat), Studio contenu, titres/thèmes, génération de programme (action 15) | `deepseek/deepseek-v4-flash` | `server/mistral.ts` (`LLM_MODEL`), `server/social-content.ts` |
+| Naturobot (chat) | `deepseek/deepseek-v4.1-flash-1017` | `server/mistral.ts` (`CHAT_MODEL`) |
+| Studio contenu, titres/thèmes, génération de programme (action 15) | `deepseek/deepseek-v4-flash` | `server/mistral.ts` (`LLM_MODEL`), `server/social-content.ts` |
 | Embeddings RAG (base de connaissances) | `mistralai/mistral-embed-2312` (1024 dim) | `server/rag.ts` (`EMBED_MODEL`) |
 
 Le fichier s'appelle `mistral.ts` pour des raisons historiques (bascule vers
 OpenRouter au commit a323ffc) ; seul l'ESPACE VECTORIEL des embeddings reste
 celui de Mistral, routé lui aussi via OpenRouter.
+
+## Conservation des données
+
+Une demande peut porter le prénom, l'âge, les traitements, les allergies et les antécédents d'une
+cliente. Chaque appel de texte et de recherche demande donc à OpenRouter un hébergeur qui ne conserve
+rien (`provider.data_collection = "deny"`, `providerPrivacy()` dans `server/mistral.ts`). Essai réel du
+24/12/2026, 18 appels sur 18 servis : Cohere, DeepInfra, Venice, Mistral. **Changer de modèle : refaire
+l'essai**, un modèle sans hébergeur d'accord refuse la demande. Levée d'urgence :
+`OPENROUTER_DATA_COLLECTION=allow`. Les images du Studio ne passent pas par cette règle : seul
+le sujet du post y part.
 
 ## Coût au token (tarif OpenRouter relevé le 11/08/2026)
 

@@ -46,12 +46,13 @@ function openrouterHeaders(apiKey: string, stream = false): Record<string, strin
 }
 
 /**
- * `OPENROUTER_DATA_COLLECTION=deny` : OpenRouter n'envoie la demande qu'à un hébergeur qui ne conserve
- * pas les données. À activer seulement après un appel réel par modèle : si aucun hébergeur du modèle
- * n'accepte, OpenRouter refuse et l'IA tombe en panne.
+ * Une demande peut contenir le prénom, les traitements et les antécédents d'une cliente : OpenRouter
+ * ne la confie qu'à un hébergeur qui ne conserve pas les données. Essayé en réel sur chaque modèle
+ * (24/12/2026) ; à refaire avant d'en changer, car sans hébergeur d'accord la demande est refusée.
+ * `OPENROUTER_DATA_COLLECTION=allow` lève la règle en cas de panne.
  */
 export function providerPrivacy(): { provider?: { data_collection: "deny" } } {
-  return process.env.OPENROUTER_DATA_COLLECTION === "deny" ? { provider: { data_collection: "deny" } } : {};
+  return process.env.OPENROUTER_DATA_COLLECTION === "allow" ? {} : { provider: { data_collection: "deny" } };
 }
 
 /** Panne du fournisseur : `message` va au journal, jamais à l'écran. */
