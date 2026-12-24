@@ -68,7 +68,7 @@ export function completeness(draft: any): {
   const checks: Array<[boolean, CompletenessField, string]> = [
     [!!draft.name?.trim(), "name", "Nom"],
     [!!draft.photoUrl?.trim(), "photoUrl", "Photo"],
-    [(draft.bio?.trim().length || 0) >= BIO_RECOMMENDED, "bio", `Bio (${BIO_RECOMMENDED} caractères)`],
+    [(draft.bio?.trim().length || 0) >= BIO_RECOMMENDED, "bio", `Présentation (${BIO_RECOMMENDED} caractères)`],
     [!!draft.city?.trim(), "city", "Ville"],
     [(draft.specialties?.length || 0) > 0, "specialties", "Spécialités"],
   ];

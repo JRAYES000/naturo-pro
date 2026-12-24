@@ -624,7 +624,7 @@ export default function PublicPageEditor() {
                     type="color"
                     value={draft.primaryColor}
                     onChange={(e) => set("primaryColor", e.target.value)}
-                    className="h-9 w-12 rounded-sm border border-input cursor-pointer bg-transparent"
+                    className="h-9 w-12 cursor-pointer rounded-sm border border-input bg-transparent tactile:h-11"
                     data-testid="input-primary-color"
                   />
                   <span>Couleur principale</span>
@@ -634,7 +634,7 @@ export default function PublicPageEditor() {
                     type="color"
                     value={draft.accentColor}
                     onChange={(e) => set("accentColor", e.target.value)}
-                    className="h-9 w-12 rounded-sm border border-input cursor-pointer bg-transparent"
+                    className="h-9 w-12 cursor-pointer rounded-sm border border-input bg-transparent tactile:h-11"
                     data-testid="input-accent-color"
                   />
                   <span>Couleur d'accent</span>

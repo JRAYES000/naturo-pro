@@ -304,7 +304,7 @@ export default function BookingManage() {
             <ChevronLeft aria-hidden="true" /> Mon rendez-vous
           </Button>
           <h1 className="text-2xl text-heading">Choisissez un nouveau créneau</h1>
-          <p className="mb-6 mt-1 text-muted-foreground">Aujourd'hui prévu le {date}, {durationLabel(appt.duration)}.</p>
+          <p className="mb-6 mt-1 text-muted-foreground">Rendez-vous actuel : {date}, {durationLabel(appt.duration)}.</p>
           <ManageSlotPicker token={token} horizonDays={data.maxDaysAhead || 365} onSelect={setSlotMs} />
         </main>
 
