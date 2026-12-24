@@ -7,6 +7,7 @@ import {
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
 import { PageHeader } from "@/components/PageHeader";
+import { Link } from "wouter";
 import { ExampleNotice } from "@/components/ExampleNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -288,7 +289,7 @@ export default function PublicPageEditor() {
               <strong>Votre envoi d'emails n'est pas configuré.</strong> Les rappels J-1 à vos clientes sont{" "}
               <strong>inactifs</strong>, et les confirmations de réservation partent (au mieux) avec l'expéditeur
               générique Naturo Pro. Configurez votre clé Resend et votre adresse expéditeur dans{" "}
-              <a href="/?section=rappels#/app/settings" className="underline font-semibold">Paramètres → E-mails et rappels</a>.
+              <Link href="/app/settings?section=rappels" className="underline font-semibold">Paramètres → E-mails et rappels</Link>.
             </span>
           </div>
         )}
