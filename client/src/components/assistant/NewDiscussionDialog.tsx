@@ -1,36 +1,47 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ClientCombobox } from "@/components/ClientCombobox";
+import { Field } from "@/components/Field";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ASSISTANT_THEMES, THEME_OTHER } from "@shared/assistant-themes";
 import type { Client, AiDiscussion } from "@shared/schema";
 
+const MODES = [
+  { id: "theme", label: "Thématique" },
+  { id: "client", label: "Pour une cliente" },
+] as const;
+
 export function NewDiscussionDialog({
   open, onOpenChange, onCreated,
 }: { open: boolean; onOpenChange: (v: boolean) => void; onCreated: (d: AiDiscussion) => void }) {
+  const { toast } = useToast();
   const [mode, setMode] = useState<"client" | "theme">("theme");
   const [clientId, setClientId] = useState<string>("");
   const [theme, setTheme] = useState<string>(ASSISTANT_THEMES[0]);
   const [customTheme, setCustomTheme] = useState("");
-  const { data: clients = [] } = useQuery<Client[]>({ queryKey: ["/api/clients"], enabled: open });
+  const { data: clients = [], isError: clientsFailed } = useQuery<Client[]>({ queryKey: ["/api/clients"], enabled: open });
 
   const createMut = useMutation({
-    mutationFn: (body: any) => apiRequest("POST", "/api/discussions", body),
-    onSuccess: async (res) => {
-      const d = (await res.json()) as AiDiscussion;
-      await queryClient.invalidateQueries({ queryKey: ["/api/discussions"] });
+    mutationFn: async (body: { clientId: number } | { theme: string | null }): Promise<AiDiscussion> =>
+      (await apiRequest("POST", "/api/discussions", body)).json(),
+    onSuccess: (d) => {
+      queryClient.setQueryData<AiDiscussion[]>(["/api/discussions"], (old = []) => [d, ...old.filter((x) => x.id !== d.id)]);
+      queryClient.invalidateQueries({ queryKey: ["/api/discussions"], exact: true });
       onOpenChange(false);
       onCreated(d);
     },
+    onError: (e: Error) => toast({ title: "La discussion n'a pas été créée", description: e.message, variant: "destructive" }),
   });
 
-  function submit() {
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (createMut.isPending) return;
     if (mode === "client") {
-      if (!clientId) return;
-      createMut.mutate({ clientId: Number(clientId) });
+      if (clientId) createMut.mutate({ clientId: Number(clientId) });
     } else {
       const t = theme === THEME_OTHER ? customTheme.trim() : theme;
       createMut.mutate({ theme: t || null });
@@ -40,33 +51,51 @@ export function NewDiscussionDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Nouvelle discussion</DialogTitle></DialogHeader>
-        <div className="flex gap-2 mb-4">
-          <Button variant={mode === "theme" ? "default" : "secondary"} onClick={() => setMode("theme")} className="flex-1">Thématique</Button>
-          <Button variant={mode === "client" ? "default" : "secondary"} onClick={() => setMode("client")} className="flex-1">Pour une cliente</Button>
-        </div>
-        {mode === "client" ? (
-          <div>
-            <Label>Cliente</Label>
-            <select value={clientId} onChange={(e) => setClientId(e.target.value)} className="w-full border border-border rounded-lg h-10 px-3 mt-1" data-testid="select-client">
-              <option value="">Choisir…</option>
-              {clients.filter((c) => !c.archivedAt).map((c) => <option key={c.id} value={c.id}>{c.firstName} {c.lastName}</option>)}
-            </select>
+        <DialogHeader>
+          <DialogTitle>Nouvelle discussion</DialogTitle>
+          <DialogDescription>Pour une cliente, Naturobot tient compte de sa fiche.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4">
+          <div className="flex gap-2" role="group" aria-label="Sujet de la discussion">
+            {MODES.map((m) => (
+              <Button
+                key={m.id}
+                type="button"
+                variant="outline"
+                aria-pressed={mode === m.id}
+                onClick={() => setMode(m.id)}
+                className={`flex-1 ${mode === m.id ? "border-primary/40 bg-secondary text-primary" : ""}`}
+                data-testid={`button-discussion-mode-${m.id}`}
+              >
+                {m.label}
+              </Button>
+            ))}
           </div>
-        ) : (
-          <div className="space-y-2">
-            <Label>Thématique</Label>
-            <select value={theme} onChange={(e) => setTheme(e.target.value)} className="w-full border border-border rounded-lg h-10 px-3" data-testid="select-theme">
-              {ASSISTANT_THEMES.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-            {theme === THEME_OTHER && (
-              <Input value={customTheme} onChange={(e) => setCustomTheme(e.target.value)} placeholder="Précise la thématique" data-testid="input-custom-theme" />
-            )}
-          </div>
-        )}
-        <div className="mt-4 flex justify-end">
-          <Button onClick={submit} disabled={createMut.isPending} data-testid="button-create-discussion">Créer</Button>
-        </div>
+          {mode === "client" ? (
+            <Field label="Cliente" help={clientId || clientsFailed ? undefined : "Choisissez une cliente pour créer la discussion."} error={clientsFailed && "La liste des clientes n'a pas pu être chargée."}>
+              <ClientCombobox clients={clients} value={clientId} onChange={setClientId} emptyLabel="Choisissez une cliente" />
+            </Field>
+          ) : (
+            <>
+              <Field label="Thématique">
+                <select value={theme} onChange={(e) => setTheme(e.target.value)} className="h-9 w-full rounded-md border border-border bg-card px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 tactile:text-base" data-testid="select-theme">
+                  {ASSISTANT_THEMES.map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </Field>
+              {theme === THEME_OTHER && (
+                <Field label="Votre thématique" optional>
+                  <Input value={customTheme} maxLength={120} onChange={(e) => setCustomTheme(e.target.value)} placeholder="Précisez la thématique" data-testid="input-custom-theme" />
+                </Field>
+              )}
+            </>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} data-testid="button-cancel-discussion">Annuler</Button>
+            <Button type="submit" disabled={createMut.isPending || (mode === "client" && !clientId)} data-testid="button-create-discussion">
+              {createMut.isPending ? "Création…" : "Créer"}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

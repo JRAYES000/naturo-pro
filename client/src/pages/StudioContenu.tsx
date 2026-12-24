@@ -1,37 +1,41 @@
 import { useState, useEffect, useMemo, useRef, useDeferredValue, memo, type ReactNode } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useIsMutating } from "@tanstack/react-query";
 import {
   Sparkles, Copy, Check, Save, Send, Loader2, Trash2, Image as ImageIcon, Download, Instagram, Facebook,
   Layers, Film, Smartphone, Users, Hash, Shuffle, RotateCcw, Pencil, Search, CircleStop, ArrowRight, Repeat,
-  Lightbulb, CalendarDays, List, ChevronLeft, ChevronRight, Undo2, type LucideIcon,
+  Lightbulb, CalendarDays, List, ChevronLeft, ChevronRight, Undo2, MoreHorizontal, TriangleAlert, type LucideIcon,
 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
+import { EmptyState } from "@/components/EmptyState";
+import { Field } from "@/components/Field";
+import { LoadError } from "@/components/LoadError";
+import { Loading } from "@/components/Loading";
 import { NaturobotTabs } from "@/components/assistant/NaturobotTabs";
 import { StudioIntroBanner } from "@/components/assistant/StudioIntroBanner";
+import { EMPTY_RESULT, patchDraft, readDraft, snapshot, useStudioDraft, type TopicType } from "@/components/assistant/studio-draft";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useCopy } from "@/hooks/use-copy";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { renderCarouselSlides, buildCaptionFile, type CarouselDeck, type RenderedSlide } from "@/lib/slide-canvas";
+import { renderCarouselSlides, buildCaptionFile, compressBackground, type CarouselDeck, type RenderedSlide } from "@/lib/slide-canvas";
 import { createZip, triggerDownload, type ZipEntry } from "@/lib/zip";
 import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";
+import { stripMarkdown } from "@shared/markdown";
 import {
-  filterContentPosts, countByStatus, captionLength, countHashtags, slugify, pickRandom,
-  toDateInputValue, fromDateInputValue, buildMonthGrid, groupPostsByDay, dayKey,
+  filterContentPosts, countByStatus, captionLength, countHashtags, slugify, pickRandom, isPlausibleDate, isOverdue, truncatedNotice,
+  toDateInputValue, fromDateInputValue, buildMonthGrid, groupPostsByDay, dayKey, type ContentFormat, type StudioChannel as Channel,
 } from "@/lib/studio-content";
 
-type Channel = "instagram" | "facebook";
-type ContentFormat = "carrousel" | "reel" | "story" | "post_groupe" | "legende";
-type TopicType = "client_theme" | "theme" | "libre";
 type StudioTab = "creer" | "bibliotheque";
 interface IdeaSources { clientThemes: { theme: string; count: number }[]; predefinedThemes: string[]; }
 interface Angle { title: string; hook: string; suggestedFormat: ContentFormat; }
@@ -67,125 +71,152 @@ const REWRITES: { id: RewriteAction; label: string }[] = [
   { id: "cta", label: "Appel à l'action renforcé" },
 ];
 interface AiUsage { today: number; dailyLimit: number; }
+const POSTS_KEY = ["/api/content/posts"];
 const refreshUsage = () => queryClient.invalidateQueries({ queryKey: ["/api/ai-usage"] });
 
 const isFormat = (f: string): f is ContentFormat => f in FORMAT_LABELS;
 const isChannel = (c: string): c is Channel => c === "instagram" || c === "facebook";
 const formatDate = (ms: number) => new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+const NOT_AUTOMATIC = "Rien n'est publié automatiquement : c'est vous qui publiez.";
+const CHIP = "rounded-md px-3 py-1 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 tactile:min-h-11";
+const LINK = "rounded-sm text-xs font-semibold text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11";
+
+async function saveZip(slides: RenderedSlide[], deck: CarouselDeck, filename: string) {
+  const entries: ZipEntry[] = [];
+  for (const r of slides) entries.push({ name: `slide-${r.index + 1}.png`, data: new Uint8Array(await r.blob.arrayBuffer()) });
+  entries.push({ name: "legende.txt", data: new TextEncoder().encode(buildCaptionFile(deck)) });
+  triggerDownload(createZip(entries), filename);
+}
+
+// Rédaction en cours. Hors du composant : « Arrêter » agit encore après un passage par une autre page.
+let writing: AbortController | null = null;
+
+/**
+ * Lance une rédaction et l'affiche au fil de l'eau. Arrêtée ou en échec avant le premier mot, elle rend
+ * l'écran tel qu'il était ; après, le texte reçu est gardé.
+ */
+async function write(path: string, body: unknown, begin: () => void, before = readDraft()): Promise<void> {
+  const ctrl = new AbortController();
+  writing = ctrl;
+  begin();
+  let text = "";
+  try {
+    const res = await apiRequest("POST", path, body, { signal: ctrl.signal });
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += dec.decode(value, { stream: true });
+      if (text.trim()) patchDraft({ text });
+    }
+    if (!text.trim()) throw new Error("La rédaction a échoué, réessayez dans un instant.");
+  } catch (e) {
+    if (!text.trim()) {
+      const { text: shown, meta, postId, saved, deck, deckSource, background, previous } = before;
+      patchDraft({ text: shown, meta, postId, saved, deck, deckSource, background, previous });
+    }
+    if (ctrl.signal.aborted) return;
+    throw text.trim() ? new Error("La rédaction s'est interrompue avant la fin. Le texte reçu est affiché, il est incomplet.") : e;
+  } finally {
+    writing = null;
+    if (text.trim()) patchDraft({ text: stripMarkdown(text) });
+  }
+}
 
 function StepTitle({ n, children }: { n: number; children: ReactNode }) {
   return (
-    <p className="text-sm font-bold mb-2 flex items-center gap-2">
+    <h2 className="mb-2 flex items-center gap-2 text-sm">
       <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs">{n}</span>
       {children}
-    </p>
+    </h2>
   );
 }
 
 function StudioContenu() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const confirm = useConfirm();
+  const copyText = useCopy();
   const [tab, setTab] = useState<StudioTab>("creer");
-  const [channel, setChannel] = useState<Channel>("instagram");
-  const [format, setFormat] = useState<ContentFormat>("carrousel");
-  const [topic, setTopic] = useState("");
-  const [topicType, setTopicType] = useState<TopicType>("theme");
-  const [streamText, setStreamText] = useState("");
+  const draft = useStudioDraft();
+  const { channel, format, topic, topicType, text, deck, background, previous } = draft;
   const [editing, setEditing] = useState(false);
-  const [savedId, setSavedId] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
-  const [deck, setDeck] = useState<CarouselDeck | null>(null);
-  const [background, setBackground] = useState<string | null>(null);
   const [rendered, setRendered] = useState<RenderedSlide[]>([]);
-  // Format et canal du contenu affiché (peuvent différer des réglages si on les change après coup).
-  const [resultMeta, setResultMeta] = useState<{ channel: Channel; format: ContentFormat; topic: string } | null>(null);
-  const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
-  function clearVisuals() {
-    setRendered((prev) => { prev.forEach((r) => URL.revokeObjectURL(r.url)); return []; });
-    setDeck(null);
-    setBackground(null);
-  }
-  // Libère les images de slides au démontage de la page.
-  const renderedRef = useRef(rendered);
-  renderedRef.current = rendered;
-  useEffect(() => () => renderedRef.current.forEach((r) => URL.revokeObjectURL(r.url)), []);
+  // Slides dessinées dans le navigateur à partir du carrousel gardé, puis libérées.
+  useEffect(() => {
+    if (!deck) return setRendered([]);
+    let gone = false;
+    let slides: RenderedSlide[] = [];
+    renderCarouselSlides(deck, { background, practitionerName: user?.name || "" }).then((r) => {
+      slides = r;
+      if (gone) r.forEach((s) => URL.revokeObjectURL(s.url)); else setRendered(r);
+    }, () => { if (!gone) toast({ title: "Les visuels n'ont pas pu être dessinés", variant: "destructive" }); });
+    return () => { gone = true; slides.forEach((s) => URL.revokeObjectURL(s.url)); };
+  }, [deck, background, user?.name, toast]);
 
-  const { data: sources } = useQuery<IdeaSources>({ queryKey: ["/api/content/idea-sources"], staleTime: 5 * 60_000 });
+  // Changer de page garde le contenu ; fermer ou recharger l'onglet le perd.
+  const unsaved = !!text && !draft.saved;
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+
+  const { data: sources, isError: sourcesFailed, refetch: refetchSources } = useQuery<IdeaSources>({ queryKey: ["/api/content/idea-sources"], staleTime: 5 * 60_000 });
   const { data: usage } = useQuery<AiUsage>({ queryKey: ["/api/ai-usage"] });
   const remaining = usage ? Math.max(0, usage.dailyLimit - usage.today) : null;
-  const { data: posts = [], isLoading: postsLoading } = useQuery<ContentPost[]>({ queryKey: ["/api/content/posts"] });
+  const postsQuery = useQuery<ContentPost[]>({ queryKey: POSTS_KEY });
+  const posts = postsQuery.data ?? [];
 
   const { data: voice } = useQuery<{ marketingTone: string | null; marketingAudience: string | null }>({ queryKey: ["/api/content/profile"] });
   const [tone, setTone] = useState("");
   const [audience, setAudience] = useState("");
   useEffect(() => {
     if (voice) { setTone(voice.marketingTone ?? ""); setAudience(voice.marketingAudience ?? ""); }
-  }, [voice]);
+  }, [voice?.marketingTone, voice?.marketingAudience]);
   const voiceDirty = !!voice && (tone !== (voice.marketingTone ?? "") || audience !== (voice.marketingAudience ?? ""));
   const voiceMut = useMutation({
     mutationFn: async () => apiRequest("PUT", "/api/content/profile", { marketingTone: tone || null, marketingAudience: audience || null }),
-    onSuccess: async () => { toast({ title: "Voix enregistrée", description: "Elle sera utilisée pour tes prochaines générations." }); await queryClient.invalidateQueries({ queryKey: ["/api/content/profile"] }); },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "Échec.", variant: "destructive" }),
+    onSuccess: async () => { toast({ title: "Voix enregistrée", description: "Elle sera utilisée pour vos prochaines générations.", variant: "success" }); await queryClient.invalidateQueries({ queryKey: ["/api/content/profile"] }); },
+    onError: (e: Error) => toast({ title: "Votre voix n'a pas été enregistrée", description: e.message, variant: "destructive" }),
   });
 
-  // Lit une réponse texte streamée et l'affiche au fil de l'eau.
-  async function readStream(res: Response): Promise<string> {
-    const reader = res.body!.getReader();
-    readerRef.current = reader;
-    const dec = new TextDecoder();
-    let acc = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        acc += dec.decode(value, { stream: true });
-        setStreamText(acc);
-      }
-    } finally { readerRef.current = null; }
-    return acc;
-  }
-
   const genMut = useMutation({
+    mutationKey: ["studio", "text"],
     mutationFn: async () => {
-      setStreamText("");
       setEditing(false);
-      setSavedId(null);
-      clearVisuals();
-      setResultMeta({ channel, format, topic: topic.trim() });
       resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      setPrevText(null);
-      const res = await apiRequest("POST", "/api/content/generate", { channel, format, topicType, topic });
-      return readStream(res);
+      await write("/api/content/generate", { channel, format, topicType, topic }, () =>
+        patchDraft({ ...EMPTY_RESULT, meta: { channel, format, topic: topic.trim() }, previous: snapshot(false) ?? previous }));
     },
     onSettled: refreshUsage,
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "La génération a échoué.", variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Génération interrompue", description: e.message, variant: "destructive" }),
   });
 
   // Retouche rapide : réécrit le contenu affiché ; la version précédente reste récupérable.
-  const [prevText, setPrevText] = useState<string | null>(null);
   const rewriteMut = useMutation({
+    mutationKey: ["studio", "text"],
     mutationFn: async (action: RewriteAction) => {
-      const before = streamText;
       setEditing(false);
-      setSavedId(null);
-      const res = await apiRequest("POST", "/api/content/rewrite", { channel: meta.channel, format: meta.format, action, text: before });
-      setPrevText(before);
-      const out = await readStream(res);
-      if (!out.trim()) { setStreamText(before); setPrevText(null); }
-      return out;
+      // Le texte actuel reste affiché jusqu'au premier mot de la nouvelle version.
+      await write("/api/content/rewrite", { channel: meta.channel, format: meta.format, action, text }, () =>
+        patchDraft({ previous: snapshot(true), saved: false }));
     },
     onSettled: refreshUsage,
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "La retouche a échoué.", variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Retouche interrompue", description: e.message, variant: "destructive" }),
   });
-  function undoRewrite() {
-    if (prevText === null) return;
-    setStreamText(prevText);
-    setPrevText(null);
-    setSavedId(null);
+  function restorePrevious() {
+    if (!previous) return;
+    const { rewrite, ...before } = previous;
+    // Après une retouche, c'est toujours la même fiche ; après « Autre version », celle d'avant.
+    patchDraft({ ...before, ...(rewrite ? { postId: draft.postId, saved: false } : {}), previous: null });
+    setEditing(false);
   }
-  function stopGeneration() { readerRef.current?.cancel().catch(() => {}); }
 
   const suggestMut = useMutation({
     mutationFn: async (themes: string[]) => {
@@ -193,128 +224,164 @@ function StudioContenu() {
       return (await res.json()).angles as Angle[];
     },
     onSettled: refreshUsage,
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "Impossible de proposer des idées.", variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Aucune idée proposée", description: e.message, variant: "destructive" }),
   });
 
-  const meta = resultMeta ?? { channel, format, topic: topic.trim() };
+  const meta = draft.meta ?? { channel, format, topic: topic.trim() };
+  // Texte retouché après la création des images : elles ne vont plus ensemble.
+  const visualsStale = !!deck && draft.deckSource !== text;
   const saveMut = useMutation({
     mutationFn: async () => {
       const title = meta.topic ? `${FORMAT_LABELS[meta.format]} · ${meta.topic}` : FORMAT_LABELS[meta.format];
-      const payload: Record<string, unknown> = { channel: meta.channel, format: meta.format, theme: meta.topic || null, title: title.slice(0, 255), body: streamText };
-      if (meta.format === "carrousel" && deck) {
-        payload.slidesJson = JSON.stringify(deck);
-        payload.backgroundImage = background ?? null;
+      const visuals = deck && !visualsStale
+        ? { slidesJson: JSON.stringify(deck), backgroundImage: background }
+        : { slidesJson: null, backgroundImage: null };
+      if (draft.postId != null) {
+        try {
+          await apiRequest("PATCH", `/api/content/posts/${draft.postId}`, { body: text, ...visuals });
+          return { id: draft.postId, text };
+        } catch (e) {
+          if ((e as { status?: number }).status !== 404) throw e; // supprimé entre-temps : on le recrée
+        }
       }
-      const res = await apiRequest("POST", "/api/content/posts", payload);
-      return res.json() as Promise<ContentPost>;
+      const res = await apiRequest("POST", "/api/content/posts", {
+        channel: meta.channel, format: meta.format, theme: meta.topic || null, title: title.slice(0, 255), body: text, ...visuals,
+      });
+      return { id: ((await res.json()) as ContentPost).id, text };
     },
-    onSuccess: async (post) => {
-      setSavedId(post.id);
+    onSuccess: async ({ id, text: savedText }) => {
+      patchDraft({ postId: id, saved: readDraft().text === savedText });
       setEditing(false);
-      toast({ title: "Enregistré", description: "Contenu ajouté à « Mes contenus »." });
-      await queryClient.invalidateQueries({ queryKey: ["/api/content/posts"] });
+      toast({
+        title: "Contenu enregistré",
+        description: visualsStale ? "Sans les visuels, qui ne correspondent plus au texte." : "Retrouvez-le dans « Mes contenus ».",
+        variant: "success",
+      });
+      await queryClient.invalidateQueries({ queryKey: POSTS_KEY });
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "Échec de l'enregistrement.", variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Le contenu n'a pas été enregistré", description: e.message, variant: "destructive" }),
   });
 
   const slidesMut = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/content/slides", { channel: meta.channel, format: "carrousel", topic: meta.topic || "carrousel", text: streamText });
-      return res.json() as Promise<{ slides: CarouselDeck["slides"]; caption: string; hashtags: string[]; background: string | null }>;
+    mutationKey: ["studio", "slides"],
+    mutationFn: async (source: string) => {
+      const res = await apiRequest("POST", "/api/content/slides", { channel: meta.channel, format: "carrousel", topic: (meta.topic || "carrousel").slice(0, 200), text: source });
+      const data = (await res.json()) as CarouselDeck & { background: string | null };
+      return { ...data, background: data.background && await compressBackground(data.background) };
     },
-    onSuccess: async (data) => {
-      const d: CarouselDeck = { slides: data.slides, caption: data.caption, hashtags: data.hashtags };
-      setDeck(d);
-      setBackground(data.background);
-      setSavedId(null); // les visuels sont nouveaux : on peut ré-enregistrer avec eux.
-      setRendered((prev) => { prev.forEach((r) => URL.revokeObjectURL(r.url)); return []; });
-      const r = await renderCarouselSlides(d, { background: data.background, practitionerName: user?.name || "" });
-      setRendered(r);
+    onSuccess: ({ slides, caption, hashtags, background: image }, source) => {
+      patchDraft({ deck: { slides, caption, hashtags }, deckSource: source, background: image, saved: false });
+      if (!image) toast({ title: "Fond illustré indisponible", description: "Le fond aux couleurs de Naturo Pro a été utilisé." });
     },
     onSettled: refreshUsage,
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "Échec de la génération des visuels.", variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Les visuels n'ont pas été créés", description: e.message, variant: "destructive" }),
   });
 
-  async function downloadAllZip() {
-    if (!deck || !rendered.length) return;
-    const entries: ZipEntry[] = [];
-    for (const r of rendered) entries.push({ name: `slide-${r.index + 1}.png`, data: new Uint8Array(await r.blob.arrayBuffer()) });
-    entries.push({ name: "legende.txt", data: new TextEncoder().encode(buildCaptionFile(deck)) });
-    triggerDownload(createZip(entries), `carrousel-${slugify(meta.topic, "carrousel")}.zip`);
-  }
+  const streaming = useIsMutating({ mutationKey: ["studio", "text"] }) > 0;
+  // Une rédaction lancée pendant la création des images les attacherait au mauvais texte.
+  const drawing = useIsMutating({ mutationKey: ["studio", "slides"] }) > 0;
+  const quotaReached = remaining === 0;
+  const canGenerate = !!topic.trim() && !streaming && !drawing && !quotaReached;
 
-  const busyAi = genMut.isPending || rewriteMut.isPending;
-  const canGenerate = !!topic.trim() && !busyAi && remaining !== 0;
-  function generate() { if (canGenerate) genMut.mutate(); }
-  // Ctrl/Cmd + Entrée lance la génération depuis l'onglet Créer.
+  const confirmReplace = async () => !unsaved || confirm({
+    title: "Remplacer le contenu affiché ?",
+    description: "Il n'est pas enregistré. « Version précédente » permet d'y revenir, tant que vous n'en lancez pas une autre.",
+    confirmLabel: "Remplacer",
+  });
+  async function generate() {
+    if (canGenerate && await confirmReplace()) genMut.mutate();
+  }
+  // Ctrl/Cmd + Entrée lance la génération depuis l'onglet Créer, sauf pendant une correction du texte.
   const generateRef = useRef(generate);
   generateRef.current = generate;
   useEffect(() => {
-    if (tab !== "creer") return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); generateRef.current(); } };
+    if (tab !== "creer" || editing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || document.querySelector('[role="alertdialog"]')) return;
+      e.preventDefault();
+      void generateRef.current();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tab]);
+  }, [tab, editing]);
 
-  function pickTheme(t: string, type: "client_theme" | "theme") { setTopic(t); setTopicType(type); }
-  function pickAngle(a: Angle) { setTopic(a.title); setTopicType("client_theme"); if (isFormat(a.suggestedFormat)) setFormat(a.suggestedFormat); }
+  const setChannel = (c: Channel) => patchDraft({ channel: c });
+  const setFormat = (f: ContentFormat) => patchDraft({ format: f });
+  const setTopic = (t: string, type: TopicType) => patchDraft({ topic: t.slice(0, 200), topicType: type });
+  function pickAngle(a: Angle) { setTopic(a.title, "client_theme"); if (isFormat(a.suggestedFormat)) setFormat(a.suggestedFormat); }
   function surprise() {
     const pool = [...(sources?.clientThemes.map((t) => t.theme) ?? []), ...(sources?.predefinedThemes ?? [])];
     const t = pickRandom(pool, topic);
-    if (t) pickTheme(t, sources?.clientThemes.some((c) => c.theme === t) ? "client_theme" : "theme");
+    if (t) setTopic(t, sources?.clientThemes.some((c) => c.theme === t) ? "client_theme" : "theme");
   }
-  function copyOut() {
-    navigator.clipboard.writeText(streamText)
-      .then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })
-      .catch(() => toast({ title: "Erreur", description: "Copie impossible.", variant: "destructive" }));
+  async function copyOut() {
+    if (!(await copyText(plain, "Contenu copié", "Collez-le dans votre publication."))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   }
   function reuse(p: ContentPost) {
-    setTopic(p.theme || p.title);
-    setTopicType("libre");
+    setTopic(p.theme || p.title, "libre");
     if (isChannel(p.channel)) setChannel(p.channel);
     if (isFormat(p.format)) setFormat(p.format);
     setTab("creer");
-    toast({ title: "Sujet repris", description: "Change le format ou le canal si tu veux une déclinaison, puis clique sur « Générer »." });
+    toast({ title: "Sujet repris", description: "Changez le format ou le canal pour une déclinaison, puis cliquez sur « Générer »." });
+  }
+  /** Rouvre une fiche de « Mes contenus » ici, pour lui créer des visuels. */
+  async function reopen(p: ContentPost) {
+    if (streaming || drawing || !isChannel(p.channel) || !isFormat(p.format) || !(await confirmReplace())) return;
+    patchDraft({
+      ...EMPTY_RESULT, text: p.body, postId: p.id, saved: true, previous: snapshot(false) ?? previous,
+      meta: { channel: p.channel, format: p.format, topic: (p.theme || p.title).slice(0, 200) },
+    });
+    setEditing(false);
+    setTab("creer");
   }
 
-  const length = streamText ? captionLength(streamText, meta.channel) : null;
-  const hashtags = streamText ? countHashtags(streamText) : 0;
-  const streaming = busyAi;
+  // Ce que la praticienne colle : le texte sans marqueurs de mise en forme.
+  const plain = stripMarkdown(text);
+  const length = text ? captionLength(plain, meta.channel) : null;
+  const hashtags = countHashtags(plain);
+  const cutNotice = visualsStale ? null : truncatedNotice(rendered);
 
   return (
     <AppLayout>
       <NaturobotTabs />
-      <PageHeader title="Naturobot" subtitle="Crée des contenus prêts à publier pour attirer des clientes." icon={Sparkles} />
+      <PageHeader title="Studio contenu" subtitle="Créez des contenus prêts à publier pour attirer des clientes." icon={Sparkles} />
       <Tabs value={tab} onValueChange={(v) => setTab(v as StudioTab)}>
-        <TabsList className="rounded-lg">
+        <TabsList>
           <TabsTrigger value="creer" data-testid="tab-studio-creer">Créer</TabsTrigger>
           <TabsTrigger value="bibliotheque" data-testid="tab-studio-bibliotheque">
-            Mes contenus{posts.length ? <span className="ml-1.5 text-xs opacity-70" data-testid="text-posts-count">({posts.length})</span> : null}
+            Mes contenus{posts.length ? <span className="ml-1.5 text-xs font-normal" data-testid="text-posts-count">({posts.length})</span> : null}
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="creer">
+        <TabsContent value="creer" className="mt-4">
           <StudioIntroBanner />
-          <div className="grid gap-4 md:grid-cols-[360px_1fr] items-start">
+          <div className="grid items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
             {/* Réglages */}
-            <div className="card-naturo space-y-5">
+            <div className="card-naturo min-w-0 space-y-5 p-4 sm:p-6">
               <div>
-                <div className="flex items-center justify-between gap-2">
-                  <StepTitle n={1}>Choisis un sujet</StepTitle>
-                  <Button variant="ghost" size="sm" className="h-7 px-2 text-xs -mt-2" onClick={surprise}
+                <div className="flex items-start justify-between gap-2">
+                  <StepTitle n={1}>Choisissez un sujet</StepTitle>
+                  <Button variant="ghost" size="sm" className="-mt-1.5 px-2" onClick={surprise}
                     disabled={!sources} data-testid="button-surprise-topic">
-                    <Shuffle className="h-3.5 w-3.5" /> Au hasard
+                    <Shuffle /> Au hasard
                   </Button>
                 </div>
 
-                <p className="text-xs font-semibold text-muted-foreground mb-1.5">Inspiré de tes clientes</p>
-                {sources?.clientThemes?.length ? (
+                <p className="mb-1.5 text-xs font-semibold text-muted-foreground">Inspiré de vos clientes</p>
+                {sourcesFailed ? (
+                  <p className="text-xs text-destructive" role="alert">
+                    Les thèmes n'ont pas pu être chargés.{" "}
+                    <button type="button" className={LINK} onClick={() => void refetchSources()}>Réessayer</button>
+                  </p>
+                ) : sources?.clientThemes?.length ? (
                   <>
-                    <div className="flex flex-wrap gap-2 mb-2">
+                    <div className="mb-2 flex flex-wrap gap-2">
                       {sources.clientThemes.map((t) => (
-                        <button key={t.theme} type="button" onClick={() => pickTheme(t.theme, "client_theme")}
+                        <button key={t.theme} type="button" onClick={() => setTopic(t.theme, "client_theme")}
                           aria-pressed={topicType === "client_theme" && topic === t.theme}
-                          className={`px-3 py-1 rounded-full text-xs font-semibold transition ${
+                          className={`${CHIP} ${
                             topicType === "client_theme" && topic === t.theme
                               ? "bg-primary text-primary-foreground"
                               : "bg-secondary text-primary hover:bg-secondary/70"
@@ -324,16 +391,16 @@ function StudioContenu() {
                         </button>
                       ))}
                     </div>
-                    <Button variant="outline" size="sm" disabled={suggestMut.isPending}
-                      onClick={() => suggestMut.mutate(sources.clientThemes.map((t) => t.theme))}
+                    <Button variant="outline" size="sm" disabled={suggestMut.isPending || quotaReached}
+                      onClick={() => suggestMut.mutate(sources.clientThemes.map((t) => t.theme).slice(0, 10))}
                       data-testid="button-suggest-angles">
                       {suggestMut.isPending ? <Loader2 className="animate-spin" /> : <Lightbulb />}
-                      {suggestMut.data?.length ? "Autres idées" : "Propose-moi 5 idées"}
+                      {suggestMut.data?.length ? "Autres idées" : "Proposez-moi 5 idées"}
                     </Button>
                   </>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Quand tu auras quelques échanges clientes, je te dirai tes sujets phares. En attendant, choisis un thème ci-dessous.
+                    Vos sujets les plus fréquents s'afficheront ici après quelques discussions avec Naturobot. En attendant, choisissez un thème ci-dessous.
                   </p>
                 )}
                 {suggestMut.data?.length ? (
@@ -342,12 +409,12 @@ function StudioContenu() {
                       const active = topic === a.title;
                       return (
                         <button key={i} type="button" onClick={() => pickAngle(a)} aria-pressed={active}
-                          className={`block w-full text-left p-2 rounded-md border transition ${active ? "border-primary bg-secondary/40" : "border-border hover:border-primary"}`}
+                          className={`block w-full rounded-md border p-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-primary bg-secondary/40" : "border-border hover:border-primary"}`}
                           data-testid={`angle-${i}`}>
                           <span className="text-sm font-semibold">{a.title}</span>
                           <span className="block text-xs text-muted-foreground">{a.hook}</span>
                           {isFormat(a.suggestedFormat) ? (
-                            <span className="mt-1 inline-block text-[11px] px-1.5 py-0.5 rounded-sm bg-secondary text-primary">{FORMAT_LABELS[a.suggestedFormat]}</span>
+                            <span className="mt-1 inline-block rounded-sm bg-secondary px-1.5 py-0.5 text-xs text-primary">{FORMAT_LABELS[a.suggestedFormat]}</span>
                           ) : null}
                         </button>
                       );
@@ -357,8 +424,8 @@ function StudioContenu() {
 
                 <div className="mt-3">
                   <label className="text-xs font-semibold text-muted-foreground" htmlFor="studio-theme">Thème</label>
-                  <Select value={topicType === "theme" ? topic : ""} onValueChange={(v) => pickTheme(v, "theme")}>
-                    <SelectTrigger id="studio-theme" data-testid="select-theme"><SelectValue placeholder="Choisir un thème" /></SelectTrigger>
+                  <Select value={topicType === "theme" ? topic : ""} onValueChange={(v) => setTopic(v, "theme")}>
+                    <SelectTrigger id="studio-theme" disabled={!sources} data-testid="select-theme"><SelectValue placeholder="Choisir un thème" /></SelectTrigger>
                     <SelectContent>
                       {sources?.predefinedThemes?.map((t) => (<SelectItem key={t} value={t}>{t}</SelectItem>))}
                     </SelectContent>
@@ -366,72 +433,77 @@ function StudioContenu() {
                 </div>
 
                 <div className="mt-3">
-                  <label className="text-xs font-semibold text-muted-foreground" htmlFor="studio-topic">…ou un sujet libre</label>
+                  <label className="text-xs font-semibold text-muted-foreground" htmlFor="studio-topic">Ou un sujet libre</label>
                   <Input id="studio-topic" value={topicType === "libre" ? topic : ""} maxLength={200}
-                    onChange={(e) => { setTopic(e.target.value); setTopicType("libre"); }}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); generate(); } }}
+                    onChange={(e) => setTopic(e.target.value, "libre")}
+                    onKeyDown={(e) => { if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); void generate(); } }}
                     placeholder="Ex. magnésium, jeûne intermittent…" data-testid="input-topic" />
                 </div>
               </div>
 
               <div>
-                <StepTitle n={2}>Choisis le canal et le format</StepTitle>
-                <div className="grid grid-cols-2 gap-2 mb-3" role="radiogroup" aria-label="Canal">
+                <StepTitle n={2}>Choisissez le canal et le format</StepTitle>
+                <div className="mb-3 grid grid-cols-2 gap-2" role="group" aria-label="Canal">
                   {CHANNELS.map((c) => (
-                    <button key={c.id} type="button" role="radio" aria-checked={channel === c.id} onClick={() => setChannel(c.id)}
-                      className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm font-semibold transition ${
-                        channel === c.id ? "border-primary bg-primary text-primary-foreground" : "border-border hover:border-primary"
+                    <button key={c.id} type="button" aria-pressed={channel === c.id} onClick={() => setChannel(c.id)}
+                      className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11 ${
+                        channel === c.id ? "border-primary bg-secondary text-primary" : "border-border hover:border-primary"
                       }`}
                       data-testid={`button-channel-${c.id}`}>
-                      <c.icon className="h-4 w-4" /> {c.label}
+                      <c.icon className="h-4 w-4" aria-hidden="true" /> {c.label}
                     </button>
                   ))}
                 </div>
-                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Format">
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Format">
                   {FORMATS.map((f) => (
-                    <button key={f.id} type="button" role="radio" aria-checked={format === f.id} onClick={() => setFormat(f.id)}
-                      className={`text-left rounded-md border p-2 transition ${
-                        format === f.id ? "border-primary bg-secondary/50" : "border-border hover:border-primary"
+                    <button key={f.id} type="button" aria-pressed={format === f.id} onClick={() => setFormat(f.id)}
+                      className={`rounded-md border p-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                        format === f.id ? "border-primary bg-secondary" : "border-border hover:border-primary"
                       } ${f.id === "legende" ? "col-span-2" : ""}`}
                       data-testid={`button-format-${f.id}`}>
                       <span className="flex items-center gap-1.5 text-sm font-semibold">
-                        <f.icon className="h-4 w-4 text-primary" /> {f.label}
+                        <f.icon className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" /> {f.label}
                       </span>
-                      <span className="block text-[11px] leading-tight text-muted-foreground mt-0.5">{f.hint}</span>
+                      <span className="mt-0.5 block text-xs leading-tight text-muted-foreground">{f.hint}</span>
                     </button>
                   ))}
                 </div>
               </div>
 
               <div>
-                <StepTitle n={3}>Génère</StepTitle>
+                <StepTitle n={3}>Générez</StepTitle>
                 {topic.trim() ? (
-                  <p className="text-xs text-muted-foreground mb-2" data-testid="text-selected-topic">
+                  <p className="mb-2 break-words text-xs text-muted-foreground" data-testid="text-selected-topic">
                     Sujet : <span className="font-semibold text-foreground">{topic}</span> · {FORMAT_LABELS[format]} · {channel === "instagram" ? "Instagram" : "Facebook"}
                   </p>
                 ) : (
-                  <p className="text-xs text-muted-foreground mb-2">Choisis d'abord un sujet à l'étape 1.</p>
+                  <p className="mb-2 text-xs text-muted-foreground">Choisissez d'abord un sujet à l'étape 1.</p>
                 )}
                 <Button size="lg" className="w-full" disabled={!canGenerate}
-                  onClick={generate} data-testid="button-generate-content">
+                  onClick={() => void generate()} data-testid="button-generate-content">
                   {streaming ? <Loader2 className="animate-spin" /> : <Send />}
-                  {genMut.isPending ? "Rédaction en cours…" : "Générer"}
+                  {streaming ? "Rédaction en cours…" : "Générer"}
                 </Button>
-                <p className="text-[11px] text-muted-foreground text-center mt-1" data-testid="text-ai-quota">
-                  {remaining === null ? "Raccourci : Ctrl + Entrée"
-                    : remaining === 0 ? <span className="text-destructive font-semibold">Limite du jour atteinte ({usage!.dailyLimit} générations). Reviens demain.</span>
-                    : <>Il te reste <strong className="text-foreground">{remaining}</strong> génération{remaining > 1 ? "s" : ""} aujourd'hui · Ctrl + Entrée</>}
+                <p className="mt-1 text-center text-xs text-muted-foreground" data-testid="text-ai-quota">
+                  {remaining === null ? null
+                    : quotaReached ? <span className="font-semibold text-destructive">Limite du jour atteinte ({usage!.dailyLimit} demandes à l'IA). Elle se remet à zéro demain.</span>
+                    : <>Il vous reste <strong className="text-foreground">{remaining}</strong> demande{remaining > 1 ? "s" : ""} à l'IA aujourd'hui</>}
+                  <span className="hidden lg:inline">{remaining === null || quotaReached ? "" : " · "}{quotaReached ? "" : "Ctrl + Entrée"}</span>
                 </p>
               </div>
 
-              <details className="pt-3 border-t border-border">
-                <summary className="text-sm font-bold cursor-pointer">
-                  Ma voix {voice?.marketingTone || voice?.marketingAudience ? <span className="text-xs font-normal text-muted-foreground">· réglée</span> : <span className="text-xs font-normal text-muted-foreground">(optionnel)</span>}
+              <details className="border-t border-border pt-3">
+                <summary className="cursor-pointer rounded-sm text-sm font-bold tactile:py-3">
+                  Ma voix <span className="text-xs font-normal text-muted-foreground">{voice?.marketingTone || voice?.marketingAudience ? "(réglée)" : "(facultatif)"}</span>
                 </summary>
-                <div className="space-y-2 mt-2">
-                  <p className="text-xs text-muted-foreground">Ton style et ta cible, pris en compte à chaque génération.</p>
-                  <Input value={tone} onChange={(e) => setTone(e.target.value)} maxLength={64} placeholder="Ton (ex. chaleureux & complice)" data-testid="input-tone" />
-                  <Input value={audience} onChange={(e) => setAudience(e.target.value)} maxLength={255} placeholder="Audience (ex. femmes 30-50, fatigue & stress)" data-testid="input-audience" />
+                <div className="mt-2 space-y-3">
+                  <p className="text-xs text-muted-foreground">Votre style et votre public, pris en compte à chaque génération.</p>
+                  <Field label="Ton">
+                    <Input value={tone} onChange={(e) => setTone(e.target.value)} maxLength={64} placeholder="Ex. chaleureux et complice" data-testid="input-tone" />
+                  </Field>
+                  <Field label="Public">
+                    <Input value={audience} onChange={(e) => setAudience(e.target.value)} maxLength={255} placeholder="Ex. femmes de 30 à 50 ans, fatigue et stress" data-testid="input-audience" />
+                  </Field>
                   <Button variant="outline" size="sm" disabled={voiceMut.isPending || !voiceDirty} onClick={() => voiceMut.mutate()} data-testid="button-save-voice">
                     {voiceMut.isPending ? <Loader2 className="animate-spin" /> : null}
                     {voiceDirty ? "Enregistrer ma voix" : "Voix à jour"}
@@ -441,37 +513,38 @@ function StudioContenu() {
             </div>
 
             {/* Résultat */}
-            <div ref={resultRef} className="card-naturo min-h-[300px] scroll-mt-4" aria-live="polite" aria-busy={streaming}>
-              {streamText || streaming ? (
+            <div ref={resultRef} className="card-naturo min-h-[300px] min-w-0 scroll-mt-20 p-4 sm:p-6 md:scroll-mt-4" aria-busy={streaming}>
+              <p className="sr-only" role="status">{streaming ? "Rédaction en cours" : text ? "Contenu affiché" : ""}</p>
+              {text || streaming ? (
                 <>
-                  <div className="flex items-start justify-between gap-2 mb-3 flex-wrap">
-                    <div className="min-w-0 flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="px-2 py-0.5 rounded-sm bg-secondary text-primary font-semibold">{FORMAT_LABELS[meta.format]}</span>
-                      <span className="px-2 py-0.5 rounded-sm bg-secondary text-primary">{meta.channel === "instagram" ? "Instagram" : "Facebook"}</span>
-                      {meta.topic ? <span className="text-muted-foreground truncate max-w-[240px]">· {meta.topic}</span> : null}
+                  <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 text-xs">
+                      <span className="rounded-sm bg-secondary px-2 py-0.5 font-semibold text-primary">{FORMAT_LABELS[meta.format]}</span>
+                      <span className="rounded-sm bg-secondary px-2 py-0.5 text-primary">{meta.channel === "instagram" ? "Instagram" : "Facebook"}</span>
+                      {meta.topic ? <span className="max-w-full truncate text-muted-foreground sm:max-w-[240px]" title={meta.topic}>{meta.topic}</span> : null}
                     </div>
-                    <div className="flex gap-2 flex-wrap">
+                    <div className="flex flex-wrap gap-2">
                       {streaming ? (
-                        <Button variant="outline" size="sm" onClick={stopGeneration} data-testid="button-stop-generation">
+                        <Button variant="outline" size="sm" onClick={() => writing?.abort()} data-testid="button-stop-generation">
                           <CircleStop /> Arrêter
                         </Button>
                       ) : (
                         <>
-                          <Button variant="outline" size="sm" aria-label="Copier le contenu" onClick={copyOut} data-testid="button-copy-content">
-                            {copied ? <Check /> : <Copy />}
+                          <Button variant="outline" size="sm" onClick={() => void copyOut()} data-testid="button-copy-content">
+                            {copied ? <Check /> : <Copy />} {copied ? "Copié" : "Copier"}
                           </Button>
                           <Button variant="outline" size="sm" onClick={() => setEditing((v) => !v)} aria-pressed={editing} data-testid="button-edit-result">
                             <Pencil /> {editing ? "Aperçu" : "Modifier"}
                           </Button>
-                          <Button variant="outline" size="sm" disabled={!canGenerate} onClick={generate} data-testid="button-regenerate">
+                          <Button variant="outline" size="sm" disabled={!canGenerate} onClick={() => void generate()} data-testid="button-regenerate">
                             <RotateCcw /> Autre version
                           </Button>
-                          {savedId ? (
-                            <Button size="sm" onClick={() => setTab("bibliotheque")} data-testid="button-goto-library">
-                              <Check /> Enregistré · Voir <ArrowRight />
+                          {draft.saved ? (
+                            <Button size="sm" variant="outline" onClick={() => setTab("bibliotheque")} data-testid="button-goto-library">
+                              <Check /> Enregistré, voir <ArrowRight />
                             </Button>
                           ) : (
-                            <Button size="sm" disabled={saveMut.isPending || !streamText.trim()} onClick={() => saveMut.mutate()} data-testid="button-save-content">
+                            <Button size="sm" disabled={saveMut.isPending || !text.trim()} onClick={() => saveMut.mutate()} data-testid="button-save-content">
                               {saveMut.isPending ? <Loader2 className="animate-spin" /> : <Save />} Enregistrer
                             </Button>
                           )}
@@ -480,75 +553,77 @@ function StudioContenu() {
                     </div>
                   </div>
 
-                  {streaming && !streamText ? (
+                  {streaming && !text ? (
                     <div className="space-y-2" data-testid="skeleton-generation">
                       <Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" /><Skeleton className="h-4 w-1/2" />
                     </div>
                   ) : editing ? (
-                    <Textarea value={streamText} onChange={(e) => { setStreamText(e.target.value); setSavedId(null); }}
-                      rows={18} className="font-mono text-sm" data-testid="textarea-edit-result" />
+                    <Textarea value={text} onChange={(e) => patchDraft({ text: e.target.value, saved: false })}
+                      rows={18} aria-label="Texte du contenu" data-testid="textarea-edit-result" />
                   ) : (
-                    <div className="prose prose-sm max-w-none">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{streamText}</ReactMarkdown>
-                    </div>
+                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed" data-testid="text-result">{plain}</p>
                   )}
 
                   {length && !streaming ? (
-                    <p className={`mt-3 text-xs ${length.over ? "text-destructive font-semibold" : "text-muted-foreground"}`} data-testid="text-caption-length">
+                    <p className={`mt-3 text-xs ${length.over ? "font-semibold text-destructive" : "text-muted-foreground"}`} data-testid="text-caption-length">
                       {length.count.toLocaleString("fr-FR")} caractères
-                      {meta.channel === "instagram" ? ` / ${length.limit.toLocaleString("fr-FR")} max sur Instagram` : ""}
+                      {meta.channel === "instagram" ? `, ${length.limit.toLocaleString("fr-FR")} au maximum sur Instagram` : ""}
                       {hashtags ? ` · ${hashtags} hashtag${hashtags > 1 ? "s" : ""}` : ""}
-                      {length.over ? " — raccourcis avant de publier." : ""}
+                      {length.over ? ". Raccourcissez avant de publier." : ""}
                     </p>
                   ) : null}
 
-                  {streamText && !streaming ? (
-                    <div className="mt-3 pt-3 border-t border-border" data-testid="rewrite-bar">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1"><Sparkles className="h-3.5 w-3.5" /> Retoucher :</span>
-                        {REWRITES.map((r) => (
-                          <button key={r.id} type="button" disabled={remaining === 0} onClick={() => rewriteMut.mutate(r.id)}
-                            className="px-2.5 py-1 rounded-full text-xs font-semibold bg-secondary text-primary hover:bg-secondary/70 transition disabled:opacity-50"
-                            data-testid={`button-rewrite-${r.id}`}>
-                            {r.label}
-                          </button>
-                        ))}
-                        {prevText !== null ? (
-                          <button type="button" onClick={undoRewrite} className="px-2.5 py-1 rounded-full text-xs font-semibold border border-border hover:border-primary transition inline-flex items-center gap-1" data-testid="button-undo-rewrite">
-                            <Undo2 className="h-3.5 w-3.5" /> Version précédente
-                          </button>
-                        ) : null}
-                      </div>
+                  {!streaming && (text || previous) ? (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3" data-testid="rewrite-bar">
+                      <span className="flex items-center gap-1 text-xs font-semibold text-muted-foreground"><Sparkles className="h-3.5 w-3.5" aria-hidden="true" /> Retoucher :</span>
+                      {REWRITES.map((r) => (
+                        <button key={r.id} type="button" disabled={quotaReached || drawing || !text.trim()} onClick={() => rewriteMut.mutate(r.id)}
+                          className={`${CHIP} bg-secondary text-primary hover:bg-secondary/70`}
+                          data-testid={`button-rewrite-${r.id}`}>
+                          {r.label}
+                        </button>
+                      ))}
+                      {previous ? (
+                        <button type="button" onClick={restorePrevious} disabled={drawing} className={`${CHIP} inline-flex items-center gap-1 border border-border hover:border-primary`} data-testid="button-undo-rewrite">
+                          <Undo2 className="h-3.5 w-3.5" aria-hidden="true" /> Version précédente
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
 
-                  {meta.format === "carrousel" && streamText && !streaming ? (
-                    <div className="mt-4 pt-3 border-t border-border">
-                      <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
-                        <p className="text-sm font-bold">Visuels du carrousel</p>
-                        <div className="flex gap-2">
-                          <Button size="sm" variant="outline" disabled={slidesMut.isPending}
-                            onClick={() => slidesMut.mutate()} data-testid="button-generate-visuals">
-                            {slidesMut.isPending ? <Loader2 className="animate-spin" /> : <ImageIcon />}
-                            {slidesMut.isPending ? "Création des images…" : rendered.length ? "Regénérer les visuels" : "Générer les visuels"}
+                  {meta.format === "carrousel" && text && !streaming ? (
+                    <div className="mt-4 border-t border-border pt-3">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm">Visuels du carrousel</h2>
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" variant="outline" disabled={drawing || quotaReached}
+                            onClick={() => slidesMut.mutate(text)} data-testid="button-generate-visuals">
+                            {drawing ? <Loader2 className="animate-spin" /> : <ImageIcon />}
+                            {drawing ? "Création des images…" : deck ? "Régénérer les visuels" : "Générer les visuels"}
                           </Button>
-                          {rendered.length ? (
-                            <Button size="sm" onClick={downloadAllZip} data-testid="button-download-zip">
+                          {deck && rendered.length ? (
+                            <Button size="sm" variant="outline" disabled={visualsStale} onClick={() => void saveZip(rendered, deck, `carrousel-${slugify(meta.topic, "carrousel")}.zip`)} data-testid="button-download-zip">
                               <Download /> Tout télécharger (.zip)
                             </Button>
                           ) : null}
                         </div>
                       </div>
-                      {slidesMut.isPending && !rendered.length ? (
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      {visualsStale || cutNotice ? (
+                        <p className="mb-3 flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300" role="status" data-testid="text-visuals-notice">
+                          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                          {visualsStale ? "Le texte a changé depuis la création des visuels. Régénérez-les pour les télécharger ou les enregistrer." : cutNotice}
+                        </p>
+                      ) : null}
+                      {drawing && !deck ? (
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                           {[0, 1, 2].map((i) => <Skeleton key={i} className="aspect-[4/5] w-full rounded-lg" />)}
                         </div>
                       ) : rendered.length ? (
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                           {rendered.map((r) => (
                             <div key={r.index} className="space-y-1">
-                              <img src={r.url} alt={`Slide ${r.index + 1}`} loading="lazy" className="rounded-lg border border-border w-full" data-testid={`img-slide-${r.index}`} />
-                              <Button variant="outline" size="sm" className="w-full" aria-label={`Télécharger la slide ${r.index + 1}`}
+                              <img src={r.url} alt={`Slide ${r.index + 1}`} loading="lazy" className="w-full rounded-lg border border-border" data-testid={`img-slide-${r.index}`} />
+                              <Button variant="outline" size="sm" className="w-full" aria-label={`Télécharger la slide ${r.index + 1}`} disabled={visualsStale}
                                 onClick={() => triggerDownload(r.blob, `slide-${r.index + 1}.png`)} data-testid={`button-download-slide-${r.index}`}>
                                 <Download /> Slide {r.index + 1}
                               </Button>
@@ -557,25 +632,21 @@ function StudioContenu() {
                         </div>
                       ) : (
                         <p className="text-xs text-muted-foreground">
-                          Transforme ton carrousel en images prêtes à poster : texte net + fond généré. Téléchargeables une par une ou en .zip.
-                          {savedId ? " Pense à ré-enregistrer après pour garder les visuels." : ""}
+                          Transformez votre carrousel en images prêtes à poster : texte net et fond généré, à télécharger une par une ou en .zip.
+                          {draft.saved ? " Enregistrez de nouveau ensuite pour garder les visuels." : ""}
                         </p>
                       )}
                     </div>
                   ) : null}
                 </>
               ) : (
-                <div className="h-full flex flex-col items-center justify-center text-center py-10 px-4" data-testid="empty-result">
-                  <Sparkles className="h-8 w-8 text-primary mb-3" />
-                  <p className="font-bold mb-1">Ton contenu apparaîtra ici</p>
-                  <ol className="text-sm text-muted-foreground space-y-1 mb-4">
-                    <li>1. Choisis un sujet (ou « Au hasard »)</li>
-                    <li>2. Choisis le canal et le format</li>
-                    <li>3. Clique sur « Générer », ajuste, enregistre</li>
-                  </ol>
+                <div className="flex h-full flex-col items-center justify-center px-4 py-10 text-center" data-testid="empty-result">
+                  <Sparkles className="mb-3 h-8 w-8 text-primary" aria-hidden="true" />
+                  <p className="mb-1 font-bold text-heading">Votre contenu apparaîtra ici</p>
+                  <p className="mb-4 max-w-sm text-sm text-muted-foreground">Choisissez un sujet et un format, puis cliquez sur « Générer ». Vous pourrez l'ajuster avant de l'enregistrer.</p>
                   {posts.length ? (
                     <Button variant="outline" size="sm" onClick={() => setTab("bibliotheque")} data-testid="button-open-library">
-                      Voir mes {posts.length} contenu{posts.length > 1 ? "s" : ""} <ArrowRight />
+                      {posts.length > 1 ? `Voir mes ${posts.length} contenus` : "Voir mon contenu"} <ArrowRight />
                     </Button>
                   ) : null}
                 </div>
@@ -584,19 +655,67 @@ function StudioContenu() {
           </div>
         </TabsContent>
 
-        <TabsContent value="bibliotheque">
-          <ContentLibrary posts={posts} loading={postsLoading} onReuse={reuse} onCreate={() => setTab("creer")} />
+        <TabsContent value="bibliotheque" className="mt-4">
+          {postsQuery.isError ? <LoadError what="vos contenus" error={postsQuery.error} onRetry={postsQuery.refetch} /> : (
+            <ContentLibrary posts={posts} loading={postsQuery.isLoading} onReuse={reuse} onReopen={(p) => void reopen(p)} onCreate={() => setTab("creer")} />
+          )}
         </TabsContent>
       </Tabs>
     </AppLayout>
   );
 }
 
-type PostPatch = { body?: string; title?: string; status?: string; publishedAt?: number | null };
+type PostPatch = { body?: string; title?: string; status?: string; publishedAt?: number | null; slidesJson?: null; backgroundImage?: null };
 const WEEKDAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
-const STATUS_DOT: Record<string, string> = { brouillon: "bg-muted-foreground/50", a_publier: "bg-amber-500", publie: "bg-primary" };
+const STATUS_DOT: Record<string, string> = { brouillon: "bg-muted-foreground/60", a_publier: "bg-amber-500", publie: "bg-primary" };
+const StatusDot = ({ status }: { status: string }) => <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[status] || STATUS_DOT.brouillon}`} aria-hidden="true" />;
 
-function ContentLibrary({ posts, loading, onReuse, onCreate }: { posts: ContentPost[]; loading: boolean; onReuse: (p: ContentPost) => void; onCreate: () => void }) {
+/**
+ * Date de publication. La saisie reste locale jusqu'à ce qu'elle soit finie (sortie du champ, Entrée,
+ * ou une seconde et demie sans frappe) : au clavier, « 15 » passe d'abord par le 1er du mois.
+ */
+function PlanDate({ value, onCommit, max, ...input }: { value: number | null; onCommit: (ms: number | null) => void; max?: string; id?: string; "aria-label"?: string; "data-testid": string }) {
+  const { toast } = useToast();
+  const saved = toDateInputValue(value);
+  const [draft, setDraft] = useState(saved);
+  const ref = useRef<HTMLInputElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const sent = useRef(saved);
+  useEffect(() => {
+    sent.current = saved;
+    if (document.activeElement !== ref.current) setDraft(saved);
+  }, [saved]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  function commit(v: string, leaving: boolean) {
+    clearTimeout(timer.current);
+    if (v === sent.current) return;
+    // Champ vide : effacé pour de bon, ou date à moitié tapée ?
+    if (!v && leaving && !ref.current?.validity.badInput) { sent.current = v; onCommit(null); return; }
+    if (isPlausibleDate(v) && (!max || v <= max)) { sent.current = v; onCommit(fromDateInputValue(v)); return; }
+    if (!leaving) return;
+    if (max && v > max) toast({ title: "Date à venir", description: "Un contenu publié ne peut pas porter une date à venir.", variant: "destructive" });
+    // Remise en place par l'élément lui-même : une date à moitié tapée ne change pas l'état React.
+    if (ref.current) ref.current.value = saved;
+    setDraft(saved);
+  }
+  return (
+    <Input
+      ref={ref} type="date" min="2000-01-01" max={max ?? "2100-12-31"} value={draft} {...input}
+      className="h-8 w-[150px] text-xs"
+      onChange={(e) => {
+        const v = e.target.value;
+        setDraft(v);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => commit(v, false), 1500);
+      }}
+      onBlur={(e) => commit(e.target.value, true)}
+      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(e.currentTarget.value, true); } }}
+    />
+  );
+}
+
+function ContentLibrary({ posts, loading, onReuse, onReopen, onCreate }: { posts: ContentPost[]; loading: boolean; onReuse: (p: ContentPost) => void; onReopen: (p: ContentPost) => void; onCreate: () => void }) {
   const { toast } = useToast();
   const { user } = useAuth();
   const confirm = useConfirm();
@@ -607,6 +726,8 @@ function ContentLibrary({ posts, loading, onReuse, onCreate }: { posts: ContentP
   const deferredQuery = useDeferredValue(query);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [focusId, setFocusId] = useState<number | null>(null);
+  // Date refusée par le serveur : le champ repart de la valeur enregistrée.
+  const [dateReset, setDateReset] = useState(0);
 
   const counts = useMemo(() => countByStatus(posts), [posts]);
   const filtered = useMemo(
@@ -617,25 +738,47 @@ function ContentLibrary({ posts, loading, onReuse, onCreate }: { posts: ContentP
   const patchMut = useMutation({
     mutationFn: async (v: PostPatch & { id: number }) => {
       const { id, ...patch } = v;
-      const res = await apiRequest("PATCH", `/api/content/posts/${id}`, patch);
-      return res.json();
+      return (await apiRequest("PATCH", `/api/content/posts/${id}`, patch)).json() as Promise<ContentPost>;
     },
-    onSuccess: async (_d, v) => {
-      if (v.body !== undefined || v.title !== undefined) { setEditingId(null); toast({ title: "Modifications enregistrées" }); }
-      else if (v.status) toast({ title: `Statut : ${STATUS_LABELS[v.status]}` });
-      else if (v.publishedAt !== undefined) toast({ title: v.publishedAt ? `Prévu le ${formatDate(v.publishedAt)}` : "Date retirée" });
-      await queryClient.invalidateQueries({ queryKey: ["/api/content/posts"] });
+    onSuccess: async (post, v) => {
+      if (v.body !== undefined || v.title !== undefined) { setEditingId(null); toast({ title: "Modifications enregistrées", variant: "success" }); }
+      else if (v.status) toast({ title: `Statut : ${STATUS_LABELS[v.status]}`, description: v.status === "a_publier" ? NOT_AUTOMATIC : undefined, variant: "success" });
+      else if (v.publishedAt !== undefined) toast(v.publishedAt
+        ? { title: `${post.status === "publie" ? "Publié" : "À publier vous-même"} le ${formatDate(v.publishedAt)}`, description: post.status === "publie" ? undefined : NOT_AUTOMATIC, variant: "success" }
+        : { title: "Date retirée", variant: "success" });
+      // Le même contenu est peut-être ouvert dans « Créer » : il suit la correction.
+      if (v.body !== undefined && readDraft().postId === v.id) patchDraft({ ...EMPTY_RESULT, meta: readDraft().meta, text: v.body, postId: v.id, saved: true, previous: null });
+      await queryClient.invalidateQueries({ queryKey: POSTS_KEY });
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "Échec.", variant: "destructive" }),
+    onError: (e: Error) => {
+      toast({ title: "La modification n'a pas été enregistrée", description: e.message, variant: "destructive" });
+      setDateReset((n) => n + 1);
+      queryClient.invalidateQueries({ queryKey: POSTS_KEY });
+    },
   });
   const delMut = useMutation({
     mutationFn: async (id: number) => apiRequest("DELETE", `/api/content/posts/${id}`),
-    onSuccess: async () => { setEditingId(null); toast({ title: "Contenu supprimé" }); await queryClient.invalidateQueries({ queryKey: ["/api/content/posts"] }); },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message || "Échec.", variant: "destructive" }),
+    onSuccess: async (_r, id) => {
+      setEditingId(null);
+      if (readDraft().postId === id) patchDraft({ postId: null, saved: false });
+      toast({ title: "Contenu supprimé", variant: "success" });
+      await queryClient.invalidateQueries({ queryKey: POSTS_KEY });
+    },
+    onError: (e: Error) => toast({ title: "Le contenu n'a pas été supprimé", description: e.message, variant: "destructive" }),
   });
 
   async function remove(id: number) {
-    if (await confirm({ title: "Supprimer ce contenu ?", description: "Cette action est définitive.", destructive: true })) delMut.mutate(id);
+    if (await confirm({ title: "Supprimer ce contenu ?", description: "Cette action est définitive.", confirmLabel: "Supprimer", destructive: true })) delMut.mutate(id);
+  }
+  // Les slides sont tirées de l'ancien texte : les garder ferait publier la faute corrigée.
+  async function saveEdit(p: ContentPost, patch: PostPatch) {
+    const dropVisuals = patch.body !== undefined && !!p.slidesJson;
+    if (dropVisuals && !(await confirm({
+      title: "Enregistrer sans les visuels ?",
+      description: "Ils reprennent l'ancien texte et seront retirés. Vous pourrez en créer de nouveaux ensuite.",
+      confirmLabel: "Enregistrer et retirer les visuels",
+    }))) return;
+    patchMut.mutate({ id: p.id, ...patch, ...(dropVisuals ? { slidesJson: null, backgroundImage: null } : {}) });
   }
 
   // Depuis le calendrier : ouvre le contenu dans la liste et le met en évidence.
@@ -652,41 +795,38 @@ function ContentLibrary({ posts, loading, onReuse, onCreate }: { posts: ContentP
     return () => clearTimeout(t);
   }, [view, focusId]);
 
-  if (loading) {
-    return <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-32 w-full rounded-lg" />)}</div>;
-  }
+  if (loading) return <Loading variant="list" />;
 
   if (!posts.length) {
     return (
-      <div className="card-naturo text-center py-10" data-testid="empty-library">
-        <Sparkles className="h-8 w-8 text-primary mx-auto mb-3" />
-        <p className="font-bold mb-1">Aucun contenu enregistré pour l'instant</p>
-        <p className="text-sm text-muted-foreground mb-4">Génère un premier post, puis clique sur « Enregistrer » : il arrivera ici, prêt à être planifié.</p>
-        <Button onClick={onCreate} data-testid="button-create-first">
-          <Send /> Créer mon premier contenu
-        </Button>
-      </div>
+      <EmptyState
+        icon={Sparkles}
+        title="Aucun contenu enregistré pour l'instant"
+        description="Générez un premier post, puis enregistrez-le : il arrivera ici, avec une date si vous voulez planifier."
+        action={<Button onClick={onCreate} data-testid="button-create-first"><Send /> Créer mon premier contenu</Button>}
+        testid="empty-library"
+      />
     );
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-2 flex-wrap items-center">
-        <div className="inline-flex rounded-md border border-border p-0.5" role="tablist" aria-label="Affichage">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-md border border-border p-0.5" role="group" aria-label="Affichage">
           {([["liste", "Liste", List], ["calendrier", "Calendrier", CalendarDays]] as const).map(([id, label, Icon]) => (
-            <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}
-              className={`inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-semibold transition ${view === id ? "bg-primary text-primary-foreground" : "text-primary hover:bg-secondary/60"}`}
+            <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}
+              className={`inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11 ${view === id ? "bg-secondary text-primary" : "text-muted-foreground hover:bg-secondary/60"}`}
               data-testid={`button-view-${id}`}>
-              <Icon className="h-3.5 w-3.5" /> {label}
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {label}
             </button>
           ))}
         </div>
-        <div className="relative flex-1 min-w-[200px] max-w-sm">
-          <Search className="h-4 w-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <div className="relative min-w-[200px] max-w-sm flex-1">
+          <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Rechercher un contenu…" className="pl-8" aria-label="Rechercher un contenu" data-testid="input-search-content" />
         </div>
         <Select value={channelFilter} onValueChange={setChannelFilter}>
-          <SelectTrigger className="w-[160px]" data-testid="select-filter-channel"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="w-full sm:w-[160px]" aria-label="Canal" data-testid="select-filter-channel"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Tous les canaux</SelectItem>
             <SelectItem value="instagram">Instagram</SelectItem>
@@ -694,10 +834,10 @@ function ContentLibrary({ posts, loading, onReuse, onCreate }: { posts: ContentP
           </SelectContent>
         </Select>
       </div>
-      <div className="flex gap-2 flex-wrap">
+      <div className="flex flex-wrap gap-2">
         {(["all", ...STATUS_ORDER] as const).map((s) => (
           <button key={s} type="button" onClick={() => setStatusFilter(s)} aria-pressed={statusFilter === s}
-            className={`px-3 py-1 rounded-full text-xs font-semibold transition ${statusFilter === s ? "bg-primary text-primary-foreground" : "bg-secondary text-primary hover:bg-secondary/70"}`}
+            className={`${CHIP} ${statusFilter === s ? "bg-primary text-primary-foreground" : "bg-secondary text-primary hover:bg-secondary/70"}`}
             data-testid={`filter-${s}`}>
             {s === "all" ? "Tous" : STATUS_LABELS[s]} ({counts[s]})
           </button>
@@ -705,22 +845,22 @@ function ContentLibrary({ posts, loading, onReuse, onCreate }: { posts: ContentP
       </div>
 
       {view === "calendrier" ? (
-        <EditorialCalendar posts={filtered} onOpen={openPost} onPlan={(id, ms) => patchMut.mutate({ id, publishedAt: ms })} />
+        <EditorialCalendar key={dateReset} posts={filtered} onOpen={openPost} onPlan={(id, ms) => patchMut.mutate({ id, publishedAt: ms })} />
       ) : filtered.length === 0 ? (
-        <div className="text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           Aucun contenu ne correspond.{" "}
-          <button type="button" className="underline text-primary" onClick={() => { setQuery(""); setStatusFilter("all"); setChannelFilter("all"); }} data-testid="button-reset-filters">
+          <button type="button" className={LINK} onClick={() => { setQuery(""); setStatusFilter("all"); setChannelFilter("all"); }} data-testid="button-reset-filters">
             Réinitialiser les filtres
           </button>
-        </div>
+        </p>
       ) : filtered.map((p) => (
-        <PostCard key={p.id} post={p} practitionerName={user?.name || ""} highlighted={focusId === p.id}
+        <PostCard key={p.id} post={p} dateReset={dateReset} practitionerName={user?.name || ""} highlighted={focusId === p.id}
           editing={editingId === p.id} saving={patchMut.isPending && patchMut.variables?.id === p.id}
           onEdit={() => setEditingId(p.id)} onCancelEdit={() => setEditingId(null)}
-          onSaveEdit={(patch) => patchMut.mutate({ id: p.id, ...patch })}
+          onSaveEdit={(patch) => void saveEdit(p, patch)}
           onStatus={(status) => patchMut.mutate({ id: p.id, status })}
           onDate={(ms) => patchMut.mutate({ id: p.id, publishedAt: ms })}
-          onDelete={() => remove(p.id)} onReuse={() => onReuse(p)} />
+          onDelete={() => void remove(p.id)} onReuse={() => onReuse(p)} onReopen={() => onReopen(p)} />
       ))}
     </div>
   );
@@ -729,73 +869,97 @@ function ContentLibrary({ posts, loading, onReuse, onCreate }: { posts: ContentP
 // Calendrier éditorial : chaque contenu est placé à sa date de publication (prévue ou réelle).
 function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; onOpen: (id: number) => void; onPlan: (id: number, ms: number | null) => void }) {
   const now = new Date();
+  const phone = useIsMobile();
   const [cursor, setCursor] = useState({ y: now.getFullYear(), m: now.getMonth() });
+  const [day, setDay] = useState(() => dayKey(now));
   const weeks = useMemo(() => buildMonthGrid(cursor.y, cursor.m), [cursor]);
   const { byDay, undated } = useMemo(() => groupPostsByDay(posts), [posts]);
   const todayKey = dayKey(now);
   const monthLabel = new Date(cursor.y, cursor.m, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
   const move = (delta: number) => setCursor((c) => { const d = new Date(c.y, c.m + delta, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
+  const dayPosts = byDay.get(day) ?? [];
+  const dateLabel = (k: string) => new Date(fromDateInputValue(k)!).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+
+  const postButton = (p: ContentPost) => (
+    <button key={p.id} type="button" onClick={() => onOpen(p.id)} title={`${p.title} · ${STATUS_LABELS[p.status] || p.status}`}
+      className={`flex w-full items-center gap-1.5 rounded-sm bg-secondary/60 px-1.5 text-left leading-tight hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${phone ? "min-h-11 px-3 text-sm" : "py-0.5 text-xs"}`}
+      data-testid={`calendar-post-${p.id}`}>
+      <StatusDot status={p.status} />
+      <span className={phone ? "min-w-0 flex-1 break-words py-1" : "truncate"}>{p.theme || p.title}</span>
+      {phone ? <span className="shrink-0 text-xs text-muted-foreground">{STATUS_LABELS[p.status]}</span> : null}
+    </button>
+  );
 
   return (
     <div className="space-y-4" data-testid="editorial-calendar">
       <div className="card-naturo p-3 sm:p-4">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <Button variant="outline" size="sm" aria-label="Mois précédent" onClick={() => move(-1)} data-testid="button-month-prev"><ChevronLeft /></Button>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <Button variant="outline" size="icon" aria-label="Mois précédent" onClick={() => move(-1)} data-testid="button-month-prev"><ChevronLeft /></Button>
           <div className="text-center">
-            <p className="font-bold capitalize" data-testid="text-calendar-month">{monthLabel}</p>
+            <h2 className="text-base first-letter:uppercase" data-testid="text-calendar-month">{monthLabel}</h2>
             {cursor.y !== now.getFullYear() || cursor.m !== now.getMonth() ? (
-              <button type="button" className="text-xs text-primary underline" onClick={() => setCursor({ y: now.getFullYear(), m: now.getMonth() })}>Aujourd'hui</button>
+              <button type="button" className={LINK} onClick={() => { setCursor({ y: now.getFullYear(), m: now.getMonth() }); setDay(todayKey); }}>Aujourd'hui</button>
             ) : null}
           </div>
-          <Button variant="outline" size="sm" aria-label="Mois suivant" onClick={() => move(1)} data-testid="button-month-next"><ChevronRight /></Button>
+          <Button variant="outline" size="icon" aria-label="Mois suivant" onClick={() => move(1)} data-testid="button-month-next"><ChevronRight /></Button>
         </div>
-        <div className="grid grid-cols-7 gap-px rounded-md overflow-hidden border border-border bg-border text-xs">
-          {WEEKDAYS.map((d) => <div key={d} className="bg-secondary/50 px-1 py-1 text-center font-semibold text-muted-foreground">{d}</div>)}
+        <div className="grid grid-cols-7 gap-px overflow-hidden rounded-md border border-border bg-border text-xs">
+          {WEEKDAYS.map((d) => <div key={d} className="bg-secondary px-1 py-1 text-center font-semibold text-muted-foreground">{d}</div>)}
           {weeks.flat().map((d) => {
             const k = dayKey(d);
             const items = byDay.get(k) ?? [];
             const outside = d.getMonth() !== cursor.m;
-            return (
-              <div key={k} className={`min-h-[64px] sm:min-h-[92px] p-1 ${outside ? "bg-muted text-muted-foreground/60" : "bg-background"}`} data-testid={`calendar-day-${k}`}>
-                <div className={`text-[11px] mb-0.5 ${k === todayKey ? "inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground font-bold" : "text-muted-foreground"}`}>{d.getDate()}</div>
+            const number = (
+              <span className={`text-xs ${k === todayKey ? "inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary font-bold text-primary-foreground" : outside ? "text-muted-foreground" : "text-foreground"}`}>{d.getDate()}</span>
+            );
+            // Au téléphone, une case ne tient pas un titre : des pastilles, et la liste du jour dessous.
+            return phone ? (
+              <button key={k} type="button" onClick={() => setDay(k)} aria-pressed={k === day}
+                aria-label={`${dateLabel(k)}, ${items.length ? `${items.length} contenu${items.length > 1 ? "s" : ""} : ${items.map((p) => `${p.theme || p.title} (${STATUS_LABELS[p.status]})`).join(", ")}` : "aucun contenu"}`}
+                className={`flex min-h-12 flex-col items-center gap-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${k === day ? "bg-secondary" : outside ? "bg-muted" : "bg-card"}`}
+                data-testid={`calendar-day-${k}`}>
+                {number}
+                <span className="flex gap-0.5">{items.slice(0, 3).map((p) => <StatusDot key={p.id} status={p.status} />)}</span>
+              </button>
+            ) : (
+              <div key={k} className={`min-h-[92px] min-w-0 p-1 ${outside ? "bg-muted" : "bg-card"}`} data-testid={`calendar-day-${k}`}>
+                <div className="mb-0.5">{number}</div>
                 <div className="space-y-0.5">
-                  {items.slice(0, 3).map((p) => (
-                    <button key={p.id} type="button" onClick={() => onOpen(p.id)} title={`${p.title} · ${STATUS_LABELS[p.status] || p.status}`}
-                      className="w-full text-left flex items-center gap-1 rounded-sm px-1 py-0.5 bg-secondary/60 hover:bg-secondary text-[11px] leading-tight"
-                      data-testid={`calendar-post-${p.id}`}>
-                      <span className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${STATUS_DOT[p.status] || STATUS_DOT.brouillon}`} />
-                      <span className="truncate">{p.theme || p.title}</span>
-                    </button>
-                  ))}
-                  {items.length > 3 ? <p className="text-[10px] text-muted-foreground px-1">+{items.length - 3} autre{items.length - 3 > 1 ? "s" : ""}</p> : null}
+                  {items.slice(0, 3).map(postButton)}
+                  {items.length > 3 ? <p className="px-1 text-xs text-muted-foreground">+{items.length - 3} autre{items.length - 3 > 1 ? "s" : ""}</p> : null}
                 </div>
               </div>
             );
           })}
         </div>
-        <div className="flex gap-3 flex-wrap mt-2 text-[11px] text-muted-foreground">
-          {STATUS_ORDER.map((s) => <span key={s} className="inline-flex items-center gap-1"><span className={`h-2 w-2 rounded-full ${STATUS_DOT[s]}`} />{STATUS_LABELS[s]}</span>)}
+        <div className="mt-2 flex flex-wrap gap-3 text-xs text-muted-foreground">
+          {STATUS_ORDER.map((s) => <span key={s} className="inline-flex items-center gap-1"><StatusDot status={s} />{STATUS_LABELS[s]}</span>)}
         </div>
+        {phone ? (
+          <div className="mt-3 space-y-2 border-t border-border pt-3" aria-live="polite" data-testid="calendar-day-list">
+            <h3 className="text-sm first-letter:uppercase">{dateLabel(day)}</h3>
+            {dayPosts.length ? dayPosts.map(postButton) : <p className="text-sm text-muted-foreground">Aucun contenu ce jour-là.</p>}
+          </div>
+        ) : null}
       </div>
 
-      <div className="card-naturo" data-testid="calendar-undated">
-        <p className="text-sm font-bold mb-1">À planifier ({undated.length})</p>
+      <div className="card-naturo p-4 sm:p-6" data-testid="calendar-undated">
+        <h2 className="mb-1 text-sm">Sans date ({undated.length})</h2>
         {undated.length ? (
           <>
-            <p className="text-xs text-muted-foreground mb-2">Choisis une date pour placer chaque contenu dans ton calendrier.</p>
+            <p className="mb-2 text-xs text-muted-foreground">Choisissez une date pour placer chaque contenu dans votre calendrier. {NOT_AUTOMATIC}</p>
             <div className="space-y-2">
               {undated.map((p) => (
-                <div key={p.id} className="flex items-center gap-2 flex-wrap">
-                  <button type="button" className="text-sm text-left flex-1 min-w-[160px] truncate hover:text-primary" onClick={() => onOpen(p.id)}>{p.title}</button>
-                  <Input type="date" className="h-8 w-[150px] text-xs" aria-label={`Date de publication de ${p.title}`}
-                    onChange={(e) => { const ms = fromDateInputValue(e.target.value); if (ms) onPlan(p.id, ms); }}
-                    data-testid={`input-plan-${p.id}`} />
+                <div key={p.id} className="flex flex-wrap items-center gap-2">
+                  <button type="button" className="min-w-[160px] flex-1 truncate rounded-sm text-left text-sm hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11" onClick={() => onOpen(p.id)}>{p.title}</button>
+                  <PlanDate value={null} onCommit={(ms) => { if (ms) onPlan(p.id, ms); }} max={p.status === "publie" ? todayKey : undefined}
+                    aria-label={`Date de publication de ${p.title}`} data-testid={`input-plan-${p.id}`} />
                 </div>
               ))}
             </div>
           </>
         ) : (
-          <p className="text-xs text-muted-foreground">Tout est planifié.</p>
+          <p className="text-xs text-muted-foreground">Tous vos contenus ont une date.</p>
         )}
       </div>
     </div>
@@ -803,92 +967,100 @@ function EditorialCalendar({ posts, onOpen, onPlan }: { posts: ContentPost[]; on
 }
 
 interface PostCardProps {
-  post: ContentPost; practitionerName: string; editing: boolean; saving: boolean; highlighted: boolean;
+  post: ContentPost; dateReset: number; practitionerName: string; editing: boolean; saving: boolean; highlighted: boolean;
   onEdit: () => void; onCancelEdit: () => void; onSaveEdit: (patch: { title?: string; body?: string }) => void;
-  onStatus: (s: string) => void; onDate: (ms: number | null) => void; onDelete: () => void; onReuse: () => void;
+  onStatus: (s: string) => void; onDate: (ms: number | null) => void; onDelete: () => void; onReuse: () => void; onReopen: () => void;
 }
-const PostCard = memo(function PostCard({ post: p, practitionerName, editing, saving, highlighted, onEdit, onCancelEdit, onSaveEdit, onStatus, onDate, onDelete, onReuse }: PostCardProps) {
-  const { toast } = useToast();
+const PostCard = memo(function PostCard({ post: p, dateReset, practitionerName, editing, saving, highlighted, onEdit, onCancelEdit, onSaveEdit, onStatus, onDate, onDelete, onReuse, onReopen }: PostCardProps) {
+  const copyText = useCopy();
   const [expanded, setExpanded] = useState(false);
   const [editBody, setEditBody] = useState(p.body);
   const [editTitle, setEditTitle] = useState(p.title);
   useEffect(() => { if (editing) { setEditBody(p.body); setEditTitle(p.title); } }, [editing, p.body, p.title]);
-  const long = p.body.length > 420 || p.body.split("\n").length > 7;
+  const plain = stripMarkdown(p.body);
+  const long = plain.length > 420 || plain.split("\n").length > 7;
   const ChannelIcon = p.channel === "facebook" ? Facebook : Instagram;
   const changed = editBody !== p.body || editTitle.trim() !== p.title;
+  const published = p.status === "publie";
+  const overdue = isOverdue(p);
 
   return (
-    <div className={`card-naturo transition-colors ${highlighted ? "border-primary bg-secondary/30" : ""}`} data-testid={`content-post-${p.id}`}>
-      <div className="flex items-start justify-between gap-2 mb-2 flex-wrap">
-        <div className="min-w-0">
-          <p className="font-bold flex items-center gap-1.5"><ChannelIcon className="h-4 w-4 text-primary flex-shrink-0" />{p.title}</p>
-          <p className="text-xs text-muted-foreground mt-0.5" data-testid={`text-post-date-${p.id}`}>
+    <div className={`card-naturo p-4 transition-colors sm:p-6 ${highlighted ? "border-primary bg-secondary/30" : ""}`} data-testid={`content-post-${p.id}`}>
+      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 max-w-full">
+          <h2 className="flex items-start gap-1.5 text-base"><ChannelIcon className="mt-1 h-4 w-4 shrink-0 text-primary" aria-label={p.channel === "facebook" ? "Facebook" : "Instagram"} /><span className="min-w-0 break-words">{p.title}</span></h2>
+          <p className="mt-0.5 text-xs text-muted-foreground" data-testid={`text-post-date-${p.id}`}>
             Créé le {formatDate(p.createdAt)}
             {p.slidesJson ? (
-              <span className="ml-2 px-1.5 py-0.5 rounded-sm bg-primary/10 text-primary inline-flex items-center gap-1" data-testid={`badge-visuals-${p.id}`}>
-                <ImageIcon className="h-3 w-3" /> Visuels
+              <span className="ml-2 inline-flex items-center gap-1 rounded-sm bg-primary/10 px-1.5 py-0.5 text-primary" data-testid={`badge-visuals-${p.id}`}>
+                <ImageIcon className="h-3 w-3" aria-hidden="true" /> Visuels
               </span>
             ) : null}
           </p>
         </div>
-        <div className="flex gap-2 flex-wrap items-center">
+        <div className="flex flex-wrap items-center gap-2">
           <Select value={p.status} onValueChange={onStatus}>
-            <SelectTrigger className="h-8 w-[130px] text-xs" aria-label="Statut" data-testid={`select-status-${p.id}`}><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-8 w-[130px] text-xs tactile:h-11" aria-label="Statut" data-testid={`select-status-${p.id}`}><SelectValue /></SelectTrigger>
             <SelectContent>
               {STATUS_ORDER.map((s) => <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>)}
             </SelectContent>
           </Select>
-          <Button variant="outline" size="sm" aria-label="Copier le contenu"
-            onClick={() => navigator.clipboard.writeText(p.body)
-              .then(() => toast({ title: "Copié" }))
-              .catch(() => toast({ title: "Erreur", description: "Copie impossible.", variant: "destructive" }))}
-            data-testid={`button-copy-${p.id}`}>
-            <Copy />
+          <Button variant="outline" size="sm" onClick={() => void copyText(plain, "Contenu copié", "Collez-le dans votre publication.")} data-testid={`button-copy-${p.id}`}>
+            <Copy /> Copier
           </Button>
-          <Button variant="outline" size="sm" aria-label="Décliner ce sujet" title="Décliner ce sujet dans un autre format" onClick={onReuse} data-testid={`button-reuse-${p.id}`}>
-            <Repeat />
-          </Button>
-          <Button variant="outline" size="sm" aria-label="Modifier le contenu" onClick={onEdit} data-testid={`button-edit-${p.id}`}>
-            <Pencil />
-          </Button>
-          <Button variant="destructive" size="sm" aria-label="Supprimer le contenu" onClick={onDelete} data-testid={`button-delete-${p.id}`}>
-            <Trash2 />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Plus d'actions" data-testid={`button-more-${p.id}`}><MoreHorizontal /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuItem onSelect={onEdit} data-testid={`button-edit-${p.id}`}><Pencil /> Modifier</DropdownMenuItem>
+              <DropdownMenuItem onSelect={onReuse} data-testid={`button-reuse-${p.id}`}><Repeat /> Décliner dans un autre format</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive" data-testid={`button-delete-${p.id}`}><Trash2 /> Supprimer</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
-      <div className="flex items-center gap-2 mb-2 text-xs">
-        <CalendarDays className="h-3.5 w-3.5 text-primary" />
-        <label htmlFor={`date-${p.id}`} className="text-muted-foreground">{p.status === "publie" ? "Publié le" : "Publication prévue le"}</label>
-        <Input id={`date-${p.id}`} type="date" className="h-7 w-[140px] text-xs" value={toDateInputValue(p.publishedAt)}
-          onChange={(e) => { const v = e.target.value; if (!v) onDate(null); else { const ms = fromDateInputValue(v); if (ms) onDate(ms); } }}
-          data-testid={`input-date-${p.id}`} />
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+        <label htmlFor={`date-${p.id}`} className={`flex items-center gap-1.5 ${overdue ? "font-semibold text-amber-800 dark:text-amber-300" : "text-muted-foreground"}`} data-testid={`text-plan-${p.id}`}>
+          <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {published ? "Publié le" : overdue ? `Prévu le ${formatDate(p.publishedAt!)}, pas encore publié` : "À publier vous-même le"}
+        </label>
+        <PlanDate key={dateReset} id={`date-${p.id}`} value={p.publishedAt} onCommit={onDate} max={published ? dayKey(new Date()) : undefined} data-testid={`input-date-${p.id}`} />
       </div>
       {editing ? (
-        <div className="space-y-2">
-          <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} maxLength={255} aria-label="Titre" data-testid={`input-edit-title-${p.id}`} />
-          <Textarea value={editBody} onChange={(e) => setEditBody(e.target.value)} rows={10} data-testid={`textarea-edit-${p.id}`} />
+        <form className="space-y-3" onSubmit={(e) => {
+          e.preventDefault();
+          onSaveEdit({ ...(editBody !== p.body ? { body: editBody } : {}), ...(editTitle.trim() !== p.title ? { title: editTitle.trim() } : {}) });
+        }}>
+          <Field label="Titre">
+            <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} maxLength={255} data-testid={`input-edit-title-${p.id}`} />
+          </Field>
+          <Field label="Texte">
+            <Textarea value={editBody} onChange={(e) => setEditBody(e.target.value)} rows={10} data-testid={`textarea-edit-${p.id}`} />
+          </Field>
           <div className="flex gap-2">
-            <Button size="sm" disabled={saving || !editBody.trim() || !editTitle.trim() || !changed}
-              onClick={() => onSaveEdit({ ...(editBody !== p.body ? { body: editBody } : {}), ...(editTitle.trim() !== p.title ? { title: editTitle.trim() } : {}) })}
-              data-testid={`button-save-edit-${p.id}`}>
+            <Button type="submit" size="sm" disabled={saving || !editBody.trim() || !editTitle.trim() || !changed} data-testid={`button-save-edit-${p.id}`}>
               {saving ? <Loader2 className="animate-spin" /> : null} Enregistrer
             </Button>
-            <Button size="sm" variant="outline" onClick={onCancelEdit}>Annuler</Button>
+            <Button type="button" size="sm" variant="outline" onClick={onCancelEdit}>Annuler</Button>
           </div>
-        </div>
+        </form>
       ) : (
         <>
-          <div className={`prose prose-sm max-w-none ${long && !expanded ? "max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]" : ""}`} data-testid={`text-post-body-${p.id}`}>
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{p.body}</ReactMarkdown>
-          </div>
+          <p className={`max-w-prose whitespace-pre-wrap break-words text-sm leading-relaxed ${long && !expanded ? "max-h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,black_70%,transparent)]" : ""}`} data-testid={`text-post-body-${p.id}`}>{plain}</p>
           {long ? (
-            <button type="button" className="text-xs font-semibold text-primary mt-1" onClick={() => setExpanded((v) => !v)} data-testid={`button-expand-${p.id}`}>
+            <button type="button" className={`${LINK} mt-1`} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} data-testid={`button-expand-${p.id}`}>
               {expanded ? "Réduire" : "Lire tout"}
             </button>
           ) : null}
+          {p.slidesJson ? <PostVisuals key={p.slidesJson} post={p} practitionerName={practitionerName} /> : p.format === "carrousel" ? (
+            <div className="mt-2">
+              <Button variant="outline" size="sm" onClick={onReopen} data-testid={`button-visuals-create-${p.id}`}><ImageIcon /> Créer les visuels</Button>
+            </div>
+          ) : null}
         </>
       )}
-      {p.slidesJson ? <PostVisuals post={p} practitionerName={practitionerName} /> : null}
     </div>
   );
 });
@@ -899,6 +1071,9 @@ function PostVisuals({ post, practitionerName }: { post: ContentPost; practition
   const [slides, setSlides] = useState<RenderedSlide[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [fond, setFond] = useState<string | null | undefined>(undefined);
+  const slidesRef = useRef(slides);
+  slidesRef.current = slides;
+  useEffect(() => () => slidesRef.current?.forEach((s) => URL.revokeObjectURL(s.url)), []);
 
   let deck: CarouselDeck | null = null;
   try { deck = post.slidesJson ? (JSON.parse(post.slidesJson) as CarouselDeck) : null; } catch { deck = null; }
@@ -909,55 +1084,44 @@ function PostVisuals({ post, practitionerName }: { post: ContentPost; practition
   // on le récupère au premier rendu de visuels, puis on le garde en mémoire.
   async function chargerFond(): Promise<string | null> {
     if (fond !== undefined) return fond;
-    try {
-      const r = await apiRequest("GET", `/api/content/posts/${post.id}/background`);
-      const j = await r.json();
-      setFond(j.backgroundImage ?? null);
-      return j.backgroundImage ?? null;
-    } catch {
-      setFond(null);
-      return null;
-    }
+    const { backgroundImage } = await (await apiRequest("GET", `/api/content/posts/${post.id}/background`)).json();
+    setFond(backgroundImage ?? null);
+    return backgroundImage ?? null;
   }
+  const render = async () => renderCarouselSlides(safeDeck, { background: await chargerFond(), practitionerName });
 
-  async function toggle() {
+  async function run(action: () => Promise<void>, failed: string) {
+    setBusy(true);
+    try { await action(); } catch (e) {
+      toast({ title: failed, description: (e as Error).message, variant: "destructive" });
+    } finally { setBusy(false); }
+  }
+  function toggle() {
     if (slides) { slides.forEach((s) => URL.revokeObjectURL(s.url)); setSlides(null); return; }
-    setBusy(true);
-    try {
-      setSlides(await renderCarouselSlides(safeDeck, { background: await chargerFond(), practitionerName }));
-    } catch {
-      toast({ title: "Erreur", description: "Rendu des visuels impossible.", variant: "destructive" });
-    } finally { setBusy(false); }
+    void run(async () => setSlides(await render()), "Les visuels n'ont pas pu être affichés");
   }
-
-  async function zip() {
-    setBusy(true);
-    try {
-      const r = slides ?? await renderCarouselSlides(safeDeck, { background: await chargerFond(), practitionerName });
-      const entries: ZipEntry[] = [];
-      for (const s of r) entries.push({ name: `slide-${s.index + 1}.png`, data: new Uint8Array(await s.blob.arrayBuffer()) });
-      entries.push({ name: "legende.txt", data: new TextEncoder().encode(buildCaptionFile(safeDeck)) });
-      triggerDownload(createZip(entries), `carrousel-${post.id}.zip`);
-      if (!slides) r.forEach((s) => URL.revokeObjectURL(s.url));
-    } catch {
-      toast({ title: "Erreur", description: "Téléchargement impossible.", variant: "destructive" });
-    } finally { setBusy(false); }
-  }
+  const zip = () => run(async () => {
+    const r = slides ?? await render();
+    await saveZip(r, safeDeck, `carrousel-${post.id}.zip`);
+    if (!slides) r.forEach((s) => URL.revokeObjectURL(s.url));
+  }, "Les visuels n'ont pas pu être téléchargés");
+  const cutNotice = slides && truncatedNotice(slides);
 
   return (
     <div className="mt-2">
-      <div className="flex gap-2 flex-wrap">
+      <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" disabled={busy} onClick={toggle} data-testid={`button-visuals-toggle-${post.id}`}>
           <ImageIcon /> {slides ? "Masquer les visuels" : "Aperçu des visuels"}
         </Button>
-        <Button size="sm" disabled={busy} onClick={zip} data-testid={`button-visuals-zip-${post.id}`}>
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => void zip()} data-testid={`button-visuals-zip-${post.id}`}>
           {busy ? <Loader2 className="animate-spin" /> : <Download />} Télécharger (.zip)
         </Button>
       </div>
+      {cutNotice ? <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">{cutNotice}</p> : null}
       {slides ? (
-        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mt-2">
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {slides.map((s) => (
-            <img key={s.index} src={s.url} alt={`Slide ${s.index + 1}`} className="rounded-md border border-border w-full" />
+            <img key={s.index} src={s.url} alt={`Slide ${s.index + 1}`} className="w-full rounded-md border border-border" />
           ))}
         </div>
       ) : null}

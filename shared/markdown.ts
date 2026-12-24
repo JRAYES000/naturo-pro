@@ -11,6 +11,8 @@ export function stripMarkdown(s: string): string {
     .replace(/(^|\s)_(.+?)_(?=\s|$)/g, "$1$2") // _italique_ (pas les snake_case)
     .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")  // # titres, pas les #hashtags
     .replace(/^[ \t]*(?:-{3,}|\*{3,})[ \t]*$/gm, "") // filets de séparation
+    .replace(/^[ \t]*\|[ \t:|-]*-[ \t:|-]*\|[ \t]*(?:\n|$)/gm, "") // filet d'un tableau
+    .replace(/^[ \t]*\|(.+)\|[ \t]*$/gm, (_m, cells: string) => cells.split("|").map((c) => c.trim()).filter(Boolean).join(" · "))
     .replace(/[*_`]{2,}/g, "")            // marqueurs restés seuls
     .trim();
 }

@@ -24,3 +24,10 @@ test("stripMarkdown : liens en clair, filets retirés", () => {
   assert.equal(stripMarkdown("[Réserver](https://exemple.fr/p/marie)"), "Réserver : https://exemple.fr/p/marie");
   assert.equal(stripMarkdown("un\n\n---\n\ndeux"), "un\n\n\n\ndeux");
 });
+
+test("stripMarkdown : un tableau devient des lignes lisibles", () => {
+  assert.equal(
+    stripMarkdown("| Plante | Moment |\n| --- | :---: |\n| Mélisse | Soir |\n\nFin"),
+    "Plante · Moment\nMélisse · Soir\n\nFin",
+  );
+});

@@ -245,6 +245,7 @@ test("Studio : « Publié » garde la date prévue passée, sinon prend aujourd'
   await call("PATCH", `/api/content/posts/${b.id}`, { status: "a_publier", publishedAt: Date.now() + 3 * 86_400_000 });
   const { publishedAt } = await (await call("PATCH", `/api/content/posts/${b.id}`, { status: "publie" })).json();
   assert.ok(Math.abs(publishedAt - Date.now()) < 5000);
+  assert.equal((await call("PATCH", `/api/content/posts/${b.id}`, { publishedAt: Date.now() + 3 * 86_400_000 })).status, 400);
 });
 
 test("supports de cours : un support en cours d'indexation n'est pas cherché, un cache périmé n'est pas gardé", async () => {

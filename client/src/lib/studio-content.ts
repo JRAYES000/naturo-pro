@@ -1,6 +1,9 @@
 // Logique pure du Studio contenu (filtres de la bibliothèque, compteurs, limites de longueur).
 
+import { normalizeText } from "@shared/solutions";
+
 export type StudioChannel = "instagram" | "facebook";
+export type ContentFormat = "carrousel" | "reel" | "story" | "post_groupe" | "legende";
 export type StudioStatus = "brouillon" | "a_publier" | "publie";
 
 export interface StudioPostLike {
@@ -20,10 +23,6 @@ export interface StudioPostFilter {
 
 // Limite officielle d'une légende de publication.
 export const CAPTION_LIMITS: Record<StudioChannel, number> = { instagram: 2200, facebook: 63206 };
-
-export function normalizeText(s: string | null | undefined): string {
-  return (s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
-}
 
 export function filterContentPosts<T extends StudioPostLike>(posts: T[], f: StudioPostFilter): T[] {
   const words = normalizeText(f.query).split(" ").filter(Boolean);
@@ -80,6 +79,26 @@ export function fromDateInputValue(v: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
   if (!m) return null;
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0).getTime();
+}
+
+/** Date saisie en entier et plausible : en tapant l'année, le champ passe par « 0002 ». */
+export function isPlausibleDate(v: string): boolean {
+  const year = Number(/^(\d{4})-\d{2}-\d{2}$/.exec(v)?.[1]);
+  return year >= 2000 && year <= 2100;
+}
+
+/** Date de planning passée, contenu toujours pas publié. Compare des jours, à l'heure du poste. */
+export function isOverdue(p: { status: string; publishedAt: number | null }, now = new Date()): boolean {
+  return p.status !== "publie" && !!p.publishedAt && dayKey(new Date(p.publishedAt)) < dayKey(now);
+}
+
+/** « Texte trop long sur la slide 3… », ou `null` si tout tient. */
+export function truncatedNotice(slides: { index: number; truncated: boolean }[]): string | null {
+  const cut = slides.filter((s) => s.truncated).map((s) => s.index + 1);
+  if (!cut.length) return null;
+  return cut.length === 1
+    ? `Texte trop long sur la slide ${cut[0]} : raccourcissez-le, puis régénérez les visuels.`
+    : `Texte trop long sur les slides ${cut.slice(0, -1).join(", ")} et ${cut[cut.length - 1]} : raccourcissez-le, puis régénérez les visuels.`;
 }
 
 /** Semaines (lundi → dimanche) couvrant le mois donné (month : 0-11). */

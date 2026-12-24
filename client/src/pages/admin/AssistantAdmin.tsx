@@ -7,15 +7,17 @@
 
 import { useState, useRef, useEffect, useMemo, type ChangeEvent } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Sparkles, Trash2, FileText, AlertCircle, Loader2, Folder } from "lucide-react";
+import { Sparkles, Trash2, FileText, AlertCircle, Loader2, Folder, Upload } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
 import { Loading } from "@/components/Loading";
+import { LoadError } from "@/components/LoadError";
+import { Field } from "@/components/Field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { FeedbackReview } from "@/components/assistant/FeedbackReview";
@@ -32,6 +34,9 @@ interface KbDoc {
 }
 
 const UNCLASSIFIED = "Non classé";
+const INSTRUCTIONS_KEY = ["/api/admin/assistant/instructions"];
+const DOCUMENTS_KEY = ["/api/admin/assistant/documents"];
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 /** Rang d'un dossier pour l'ordre d'affichage : on suit la numérotation de
  *  l'arborescence Google Drive (« 1. … », « 3. … »), les non-classés en dernier. */
@@ -46,27 +51,25 @@ export default function AssistantAdmin() {
   const confirm = useConfirm();
 
   // ── Instructions globales ──────────────────────────────────────────────────
-  const { data: instrData, isLoading: instrLoading } = useQuery<{ instructions: string }>({
-    queryKey: ["/api/admin/assistant/instructions"],
-  });
+  const instrQuery = useQuery<{ instructions: string }>({ queryKey: INSTRUCTIONS_KEY });
+  const instrData = instrQuery.data;
   const [instructions, setInstructions] = useState("");
   useEffect(() => {
     if (instrData) setInstructions(instrData.instructions || "");
   }, [instrData]);
+  useUnsavedGuard(!!instrData && instructions !== (instrData.instructions || ""));
+  // Vide : réinitialise le cadrage global. Le cache suit aussitôt, sinon la page rouverte montrait
+  // l'ancienne version, qu'un nouvel enregistrement remettait en place.
   const saveInstr = useMutation({
-    mutationFn: () => apiRequest("PUT", "/api/admin/assistant/instructions", { instructions }),
-    onSuccess: () => toast({ title: "Instructions enregistrées", variant: "success" }),
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message, variant: "destructive" }),
-  });
-  // Réinitialise (purge) le cadrage global : vide la valeur en base.
-  const resetInstr = useMutation({
-    mutationFn: () => apiRequest("PUT", "/api/admin/assistant/instructions", { instructions: "" }),
-    onSuccess: async () => {
-      setInstructions("");
-      await queryClient.invalidateQueries({ queryKey: ["/api/admin/assistant/instructions"] });
-      toast({ title: "Instructions réinitialisées", variant: "success" });
+    mutationFn: async (next: string) => {
+      await apiRequest("PUT", "/api/admin/assistant/instructions", { instructions: next });
+      return next;
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message, variant: "destructive" }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(INSTRUCTIONS_KEY, { instructions: next });
+      toast({ title: next ? "Instructions enregistrées" : "Instructions réinitialisées", variant: "success" });
+    },
+    onError: (e: Error) => toast({ title: "Les instructions n'ont pas été enregistrées", description: e.message, variant: "destructive" }),
   });
   async function onResetInstructions() {
     const ok = await confirm({
@@ -75,13 +78,12 @@ export default function AssistantAdmin() {
       confirmLabel: "Réinitialiser",
       destructive: true,
     });
-    if (ok) resetInstr.mutate();
+    if (ok) { setInstructions(""); saveInstr.mutate(""); }
   }
 
   // ── Supports de cours ───────────────────────────────────────────────────────
-  const { data: docs = [], isLoading: docsLoading } = useQuery<KbDoc[]>({
-    queryKey: ["/api/admin/assistant/documents"],
-  });
+  const docsQuery = useQuery<KbDoc[]>({ queryKey: DOCUMENTS_KEY });
+  const docs = docsQuery.data ?? [];
   const [title, setTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
@@ -102,34 +104,42 @@ export default function AssistantAdmin() {
       list.sort((x, y) => x.title.localeCompare(y.title, "fr", { numeric: true }));
     }
     return ordered;
-  }, [docs]);
+  }, [docsQuery.data]);
 
   const uploadMut = useMutation({
     mutationFn: (body: any) => apiRequest("POST", "/api/admin/assistant/documents", body),
     onSuccess: async () => {
       setTitle("");
       setPasteText("");
-      if (fileRef.current) fileRef.current.value = "";
-      await queryClient.invalidateQueries({ queryKey: ["/api/admin/assistant/documents"] });
+      await queryClient.invalidateQueries({ queryKey: DOCUMENTS_KEY });
       toast({ title: "Support ajouté et indexé", variant: "success" });
     },
-    onError: (e: any) =>
-      toast({ title: "Échec", description: e?.message || "Impossible d'ajouter le support.", variant: "destructive" }),
+    onError: (e: Error) => {
+      // Un support refusé apparaît dans la liste, avec la raison.
+      queryClient.invalidateQueries({ queryKey: DOCUMENTS_KEY });
+      toast({ title: "Le support n'a pas été ajouté", description: e.message, variant: "destructive" });
+    },
   });
 
   const delMut = useMutation({
     mutationFn: (id: number) => apiRequest("DELETE", `/api/admin/assistant/documents/${id}`),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["/api/admin/assistant/documents"] });
+      await queryClient.invalidateQueries({ queryKey: DOCUMENTS_KEY });
       toast({ title: "Support supprimé", variant: "success" });
     },
-    onError: () => toast({ title: "Erreur", description: "Suppression impossible.", variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Le support n'a pas été supprimé", description: e.message, variant: "destructive" }),
   });
 
   function onFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = ""; // choisir de nouveau le même fichier doit relancer l'ajout
     if (!file) return;
+    if (file.size > MAX_FILE_BYTES) {
+      toast({ title: "Fichier trop volumineux", description: "20 Mo au maximum. Découpez le cours en plusieurs fichiers.", variant: "destructive" });
+      return;
+    }
     const reader = new FileReader();
+    reader.onerror = () => toast({ title: "Fichier illisible", description: "Choisissez-le de nouveau.", variant: "destructive" });
     reader.onload = () => {
       const dataUrl = String(reader.result);
       const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
@@ -159,24 +169,28 @@ export default function AssistantAdmin() {
   return (
     <AppLayout>
       <PageHeader
-        title="Naturobot — Base de connaissances"
+        title="Naturobot, base de connaissances"
         subtitle="Instructions et supports de cours utilisés par Naturobot (réservé à l'admin)."
         icon={Sparkles}
       />
 
       <div className="card-naturo mb-6">
-        <h2 className="font-bold text-heading mb-2">Instructions globales</h2>
-        <p className="text-sm text-muted-foreground mb-3">
-          Cadrage appliqué à toutes les réponses (ton, approche, ce qu'il faut privilégier ou éviter).
-        </p>
-        {instrLoading ? (
+        <h2 className="mb-2 text-lg">Instructions globales</h2>
+        {instrQuery.isError ? (
+          <LoadError what="les instructions" error={instrQuery.error} onRetry={instrQuery.refetch} card={false} />
+        ) : instrQuery.isLoading ? (
           <Loading />
         ) : (
           <>
+            <p id="instructions-help" className="mb-3 text-sm text-muted-foreground">
+              Cadrage appliqué à toutes les réponses (ton, approche, ce qu'il faut privilégier ou éviter).
+            </p>
             <Textarea
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
               rows={6}
+              aria-label="Instructions globales"
+              aria-describedby="instructions-help"
               placeholder="Ex. : Privilégie une approche douce et progressive ; mentionne toujours les contre-indications ; reste fidèle à la méthode enseignée à l'École Naturo."
               data-testid="input-instructions"
             />
@@ -184,13 +198,13 @@ export default function AssistantAdmin() {
               <Button
                 variant="ghost"
                 onClick={onResetInstructions}
-                disabled={resetInstr.isPending || saveInstr.isPending}
+                disabled={saveInstr.isPending || (!instructions && !instrData?.instructions)}
                 className="text-muted-foreground hover:text-destructive"
                 data-testid="button-reset-instructions"
               >
                 Réinitialiser
               </Button>
-              <Button onClick={() => saveInstr.mutate()} disabled={saveInstr.isPending} data-testid="button-save-instructions">
+              <Button onClick={() => saveInstr.mutate(instructions)} disabled={saveInstr.isPending} data-testid="button-save-instructions">
                 Enregistrer
               </Button>
             </div>
@@ -201,34 +215,35 @@ export default function AssistantAdmin() {
       <FeedbackReview />
 
       <div className="card-naturo mb-6">
-        <h2 className="font-bold text-heading mb-2">Ajouter un support de cours</h2>
-        <div className="space-y-3">
-          <div>
-            <Label>Titre</Label>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex. : Module 3 — Le foie en naturopathie" data-testid="input-doc-title" />
-          </div>
-          <div className="flex flex-wrap gap-3 items-center">
+        <h2 className="mb-3 text-lg">Ajouter un support de cours</h2>
+        <div className="space-y-4">
+          <Field label="Titre" help="Facultatif pour un fichier : son nom sera repris.">
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={255} placeholder="Ex. : Module 3, le foie en naturopathie" data-testid="input-doc-title" />
+          </Field>
+          <div className="flex flex-wrap items-center gap-3">
             <input
               ref={fileRef}
               type="file"
               accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain"
               onChange={onFile}
-              className="text-sm"
+              className="hidden"
               data-testid="input-doc-file"
             />
-            <span className="text-xs text-muted-foreground">PDF, .txt ou .md (max 20 Mo)</span>
+            <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={uploadMut.isPending} data-testid="button-choose-file">
+              <Upload /> Choisir un fichier
+            </Button>
+            <span className="text-xs text-muted-foreground">PDF, .txt ou .md, 20 Mo au maximum</span>
           </div>
-          <div>
-            <Label>… ou coller du texte</Label>
-            <Textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={4} placeholder="Colle ici le contenu d'un cours." data-testid="input-doc-text" />
-            <div className="mt-2 flex justify-end">
-              <Button variant="secondary" onClick={submitText} disabled={uploadMut.isPending} data-testid="button-add-text">
-                Ajouter le texte
-              </Button>
-            </div>
+          <Field label="Ou collez du texte">
+            <Textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={4} placeholder="Collez ici le contenu d'un cours." data-testid="input-doc-text" />
+          </Field>
+          <div className="flex justify-end">
+            <Button variant="outline" onClick={submitText} disabled={uploadMut.isPending} data-testid="button-add-text">
+              Ajouter le texte
+            </Button>
           </div>
           {uploadMut.isPending && (
-            <p className="text-sm text-muted-foreground flex items-center gap-2">
+            <p className="text-sm text-muted-foreground flex items-center gap-2" role="status">
               <Loader2 className="h-4 w-4 animate-spin" /> Extraction et indexation en cours…
             </p>
           )}
@@ -236,15 +251,17 @@ export default function AssistantAdmin() {
       </div>
 
       <div className="card-naturo">
-        <div className="flex items-baseline justify-between mb-3">
-          <h2 className="font-bold text-heading">Supports indexés</h2>
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
+          <h2 className="text-lg">Supports indexés</h2>
           {docs.length > 0 && (
             <span className="text-xs text-muted-foreground" data-testid="text-docs-total">
               {docs.length.toLocaleString("fr-FR")} support{docs.length > 1 ? "s" : ""} · {groupedDocs.length} dossier{groupedDocs.length > 1 ? "s" : ""}
             </span>
           )}
         </div>
-        {docsLoading ? (
+        {docsQuery.isError ? (
+          <LoadError what="les supports" error={docsQuery.error} onRetry={docsQuery.refetch} card={false} />
+        ) : docsQuery.isLoading ? (
           <Loading />
         ) : docs.length === 0 ? (
           <p className="text-sm text-muted-foreground">Aucun support pour l'instant.</p>
@@ -254,7 +271,7 @@ export default function AssistantAdmin() {
               <div key={folder} data-testid={`folder-group-${folder}`}>
                 <div className="flex items-center gap-2 mb-1 pb-1 border-b border-border">
                   <Folder className="h-4 w-4 text-primary shrink-0" />
-                  <h3 className="text-sm font-bold text-heading truncate">{folder}</h3>
+                  <h3 className="text-sm truncate">{folder}</h3>
                   <span className="text-xs text-muted-foreground shrink-0">({list.length})</span>
                 </div>
                 <ul className="divide-y divide-border">
@@ -266,6 +283,11 @@ export default function AssistantAdmin() {
                         <p className="text-xs text-muted-foreground">
                           {(d.charCount || 0).toLocaleString("fr-FR")} caractères{d.filename ? ` · ${d.filename}` : ""}
                         </p>
+                        {d.status === "processing" && (
+                          <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> Indexation en cours, pas encore utilisé par Naturobot
+                          </p>
+                        )}
                         {d.status === "error" && (
                           <p className="text-xs text-destructive flex items-center gap-1">
                             <AlertCircle className="h-3 w-3" /> {d.error || "Erreur d'indexation"}
@@ -274,7 +296,8 @@ export default function AssistantAdmin() {
                       </div>
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="icon"
+                        aria-label={`Supprimer ${d.title}`}
                         onClick={() => del(d)}
                         className="text-muted-foreground hover:text-destructive"
                         data-testid={`button-delete-doc-${d.id}`}

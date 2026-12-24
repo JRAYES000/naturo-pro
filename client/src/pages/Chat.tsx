@@ -7,25 +7,32 @@
  * /api/discussions/:id/messages. Les réponses de l'assistant sont rendues en Markdown.
  */
 
-import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useParams, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Send, Trash2, Sparkles, Info, Copy, Check, Pencil, ShieldCheck, Plus, FileText, BookMarked, ChevronDown, X, Square, ArrowDown, CornerDownLeft, ClipboardCopy, ThumbsUp, ThumbsDown, RefreshCw, Mic, MicOff } from "lucide-react";
+import { Send, Trash2, Sparkles, Info, Copy, Check, Pencil, ShieldCheck, Plus, FileText, BookMarked, ChevronDown, X, Square, ArrowDown, CornerDownLeft, ClipboardCopy, ThumbsUp, ThumbsDown, RefreshCw, Mic, MicOff, MoreHorizontal, MessagesSquare } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
 import { Loading } from "@/components/Loading";
+import { LoadError } from "@/components/LoadError";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useCopy } from "@/hooks/use-copy";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { NewDiscussionDialog } from "@/components/assistant/NewDiscussionDialog";
-import { DiscussionSidebar } from "@/components/assistant/DiscussionSidebar";
+import { DiscussionList } from "@/components/assistant/DiscussionSidebar";
 import { NaturobotTabs } from "@/components/assistant/NaturobotTabs";
+import { copyRich, escapeHtml } from "@/components/assistant/rich-copy";
+import { stripMarkdown } from "@shared/markdown";
+import { CHAT_MAX_CHARS, CHAT_TOO_LONG_MESSAGE, clientContextLines } from "@shared/naturobot";
 import type { AiChatMessage, AiDiscussion, AiSavedReply, Client } from "@shared/schema";
 import { useDictation } from "@/hooks/use-dictation";
 import { useAuth } from "@/lib/auth";
@@ -60,7 +67,7 @@ const SUGGESTED_CATEGORIES: Array<{ label: string; questions: string[] }> = [
     ],
   },
   {
-    label: "Programme client",
+    label: "Programmes",
     questions: [
       "Propose-moi une trame de première consultation",
       "Construis un programme type gestion du stress sur 4 semaines",
@@ -95,7 +102,7 @@ function Avatar({ src, fallback, title }: { src?: string | null; fallback: React
 const mdComponents: Components = {
   hr: () => null,
   a: ({ node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2" />,
-  blockquote: ({ node, ...props }) => <blockquote className="my-2 border-l-2 border-primary/40 pl-3 not-italic text-muted-foreground" {...props} />,
+  blockquote: ({ node, ...props }) => <blockquote className="my-2 rounded-md border-l-0 bg-secondary/60 px-3 py-1 not-italic text-foreground [&_p]:before:content-none [&_p]:after:content-none" {...props} />,
   code: ({ node, className, ...props }) => <code className={`${className ?? ""} rounded-sm bg-muted px-1 py-0.5 text-[0.85em] before:content-none after:content-none`} {...props} />,
   table: ({ node, ...props }) => (
     <div className="my-2 rounded-lg border border-border overflow-hidden">
@@ -128,11 +135,13 @@ const Bubble = memo(function Bubble({ id, role, content, createdAt, typing, stre
 }) {
   const isUser = role === "user";
   const [copied, setCopied] = useState(false);
-  function copy() {
-    navigator.clipboard.writeText(content).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
+  const rendered = useRef<HTMLDivElement>(null);
+  const copyText = useCopy();
+  async function copy() {
+    const text = stripMarkdown(content);
+    if (!(await copyRich(rendered.current?.innerHTML ?? "", text)) && !(await copyText(text, "Réponse copiée"))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
   }
   const avatar = isUser ? (
     <Avatar src={userPhoto} fallback={initials(userName)} title={userName ?? undefined} />
@@ -140,9 +149,9 @@ const Bubble = memo(function Bubble({ id, role, content, createdAt, typing, stre
     <Avatar src={NATUROBOT_AVATAR} fallback={<Sparkles className="h-4 w-4" />} title="Naturobot" />
   );
   const done = !typing && !streaming && !!content;
-  const actionCls = "inline-flex items-center gap-1 rounded-md px-2 h-8 text-xs text-muted-foreground hover:text-primary hover:bg-primary/10 transition disabled:opacity-60";
+  const actionCls = "inline-flex items-center gap-1 rounded-md px-2 h-8 text-xs text-muted-foreground hover:text-primary hover:bg-primary/10 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 tactile:min-w-11 tactile:justify-center";
   return (
-    <div className={`flex items-start gap-2 ${isUser ? "justify-end" : "justify-start"}`} data-testid={`message-${role}`}>
+    <div className={`flex items-start gap-2 ${isUser ? "justify-end" : "justify-start"}`} data-testid={`message-${role}`} data-message-id={id}>
       {!isUser && avatar}
       <div className={`flex flex-col min-w-0 ${isUser ? "items-end max-w-[82%]" : "items-start max-w-[92%]"}`}>
         <div
@@ -154,7 +163,7 @@ const Bubble = memo(function Bubble({ id, role, content, createdAt, typing, stre
           {isUser ? (
             content
           ) : (
-            <div className="prose prose-sm max-w-none break-words prose-headings:mt-3 prose-headings:mb-1 prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-strong:text-foreground prose-pre:bg-muted prose-pre:text-foreground">
+            <div ref={rendered} className="prose prose-sm max-w-none break-words prose-headings:mt-3 prose-headings:mb-1 prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-strong:text-foreground prose-pre:bg-muted prose-pre:text-foreground">
               <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>{content}</ReactMarkdown>
               {streaming && <span className="inline-block h-4 w-1.5 -mb-0.5 ml-0.5 rounded-sm bg-primary motion-safe:animate-pulse" aria-hidden="true" />}
             </div>
@@ -184,7 +193,7 @@ const Bubble = memo(function Bubble({ id, role, content, createdAt, typing, stre
                 <button onClick={() => onFeedback(id, feedback === 1 ? 0 : 1)} aria-pressed={feedback === 1} className={`${actionCls} ${feedback === 1 ? "text-primary" : ""}`} aria-label="Réponse utile" title="Réponse utile" data-testid="button-feedback-up">
                   <ThumbsUp className={`h-3.5 w-3.5 ${feedback === 1 ? "fill-current" : ""}`} />
                 </button>
-                <button onClick={() => onFeedback(id, feedback === -1 ? 0 : -1)} aria-pressed={feedback === -1} className={`${actionCls} ${feedback === -1 ? "text-destructive" : ""}`} aria-label="Réponse décevante" title="Réponse décevante" data-testid="button-feedback-down">
+                <button onClick={() => onFeedback(id, feedback === -1 ? 0 : -1)} aria-pressed={feedback === -1} className={`${actionCls} ${feedback === -1 ? "text-destructive" : ""}`} aria-label="Réponse décevante" title="Réponse décevante : la question et la réponse seront relues pour améliorer Naturobot" data-testid="button-feedback-down">
                   <ThumbsDown className={`h-3.5 w-3.5 ${feedback === -1 ? "fill-current" : ""}`} />
                 </button>
               </>
@@ -219,7 +228,7 @@ function SourcesList({ sources }: { sources: Source[] }) {
             onClick={() => setOpen(open === i ? null : i)}
             disabled={!src.excerpt}
             aria-expanded={open === i}
-            className={`rounded-sm px-1.5 py-0.5 border border-border ${open === i ? "bg-primary/10 text-primary" : "bg-card text-muted-foreground hover:text-primary"} disabled:cursor-default`}
+            className={`rounded-sm px-1.5 py-0.5 text-left border border-border tactile:min-h-11 tactile:px-3 ${open === i ? "bg-primary/10 text-primary" : "bg-card text-muted-foreground hover:text-primary"} disabled:cursor-default`}
             data-testid="button-source"
           >
             {src.title}
@@ -227,7 +236,7 @@ function SourcesList({ sources }: { sources: Source[] }) {
         ))}
       </div>
       {open != null && sources[open]?.excerpt && (
-        <blockquote className="mt-1.5 max-w-[92%] rounded-md border-l-2 border-primary/40 bg-card px-3 py-2 text-muted-foreground" data-testid="text-source-excerpt">
+        <blockquote className="mt-1.5 max-w-[92%] rounded-md border border-border bg-card px-3 py-2 text-muted-foreground" data-testid="text-source-excerpt">
           {sources[open].excerpt}
         </blockquote>
       )}
@@ -235,15 +244,74 @@ function SourcesList({ sources }: { sources: Source[] }) {
   );
 }
 
+const DISCUSSIONS_KEY = ["/api/discussions"];
+const messagesKey = (id: number) => ["/api/discussions", id, "messages"];
+
+/**
+ * Hauteur de la conversation : de son bord haut jusqu'au bas de l'écran, clavier du téléphone déduit.
+ * Mesurée plutôt que calculée : le bandeau d'essai et l'introduction changent ce qu'il y a au-dessus.
+ */
+function useFillHeight(ref: RefObject<HTMLElement>): number | undefined {
+  const [height, setHeight] = useState<number>();
+  useLayoutEffect(() => {
+    const view = window.visualViewport;
+    const measure = () => {
+      if (!ref.current) return;
+      const phone = window.innerWidth < 768;
+      const visible = view ? view.height * view.scale : window.innerHeight;
+      const top = ref.current.getBoundingClientRect().top + window.scrollY;
+      // Au téléphone la conversation va jusqu'au bord ; ailleurs, la marge basse de la page reste.
+      setHeight(Math.max(phone ? 280 : 480, Math.round(visible - top - (phone ? 0 : 32))));
+    };
+    measure();
+    const page = new ResizeObserver(measure);
+    page.observe(document.body);
+    window.addEventListener("resize", measure);
+    view?.addEventListener("resize", measure);
+    return () => {
+      page.disconnect();
+      window.removeEventListener("resize", measure);
+      view?.removeEventListener("resize", measure);
+    };
+  }, [ref]);
+  return height;
+}
+
+/**
+ * Attend que le serveur ait enregistré l'échange (réponse arrêtée ou connexion coupée) : le fil finit
+ * alors par un autre message que `lastId`.
+ */
+async function waitForSaved(id: number, lastId: number | undefined): Promise<AiChatMessage[] | null> {
+  for (let i = 0; i < 12; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    try {
+      const fresh = await queryClient.fetchQuery<AiChatMessage[]>({ queryKey: messagesKey(id), staleTime: 0 });
+      if (fresh.length && fresh[fresh.length - 1].id !== lastId) return fresh;
+    } catch { /* on réessaie */ }
+  }
+  return null;
+}
+
+type Send = { message: string; discussionId: number | null; lastId?: number; regenerate?: boolean };
+
 function Chat() {
   const { toast } = useToast();
   const confirm = useConfirm();
+  const copyText = useCopy();
   const { user, refetch } = useAuth();
   const [, navigate] = useLocation();
   const params = useParams();
-  const selectedId = params.discussionId ? Number(params.discussionId) : null;
+  const selectedId = /^\d+$/.test(params.discussionId ?? "") ? Number(params.discussionId) : null;
 
-  const [input, setInput] = useState("");
+  // Une saisie par discussion : une question sur une cliente ne passe pas dans le fil d'une autre.
+  // 0 : aucune discussion ouverte.
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const input = drafts[selectedId ?? 0] ?? "";
+  const setInput = (next: string | ((cur: string) => string), id: number | null = selectedIdRef.current) =>
+    setDrafts((all) => ({ ...all, [id ?? 0]: typeof next === "function" ? next(all[id ?? 0] ?? "") : next }));
+
+  // Discussion de la réponse en cours, ou de la dernière reçue : elle seule affiche ce qui suit.
+  const [sendingId, setSendingId] = useState<number | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [streamText, setStreamText] = useState("");
   const [sources, setSources] = useState<Source[]>([]);
@@ -251,13 +319,19 @@ function Chat() {
   const [liveMsg, setLiveMsg] = useState("");
   const [atBottom, setAtBottom] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
+  const busyRef = useRef(false);
   const [filter, setFilter] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const editing = editingId != null && editingId === selectedId;
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const height = useFillHeight(frameRef);
 
-  const { data: discussions = [] } = useQuery<AiDiscussion[]>({ queryKey: ["/api/discussions"] });
+  const discussionsQuery = useQuery<AiDiscussion[]>({ queryKey: DISCUSSIONS_KEY });
+  const discussions = discussionsQuery.data ?? [];
   const { data: clients = [] } = useQuery<Client[]>({ queryKey: ["/api/clients"] });
   // Lot 4 (action P4) — indicateur d'usage IA (jour + mois).
   const { data: aiUsage } = useQuery<{ month: number; today: number; dailyLimit: number }>({
@@ -289,13 +363,13 @@ function Chat() {
     },
     onError: (e: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/naturobot/feedback"] });
-      toast({ title: "Erreur", description: e?.message, variant: "destructive" });
+      toast({ title: "Votre avis n'a pas été enregistré", description: e?.message, variant: "destructive" });
     },
   });
   const saveReplyMut = useMutation({
     mutationFn: async (m: AiChatMessage) =>
       apiRequest("POST", "/api/saved-replies", {
-        title: `${selected?.title || "Réponse Naturobot"} — ${new Date(m.createdAt).toLocaleDateString("fr-FR")}`,
+        title: `${(selected?.title || "Réponse Naturobot").slice(0, 230)}, le ${new Date(m.createdAt).toLocaleDateString("fr-FR")}`,
         content: m.content,
       }),
     onSuccess: (_r, m) => {
@@ -303,7 +377,7 @@ function Chat() {
       queryClient.invalidateQueries({ queryKey: ["/api/saved-replies"] });
       toast({ title: "Réponse enregistrée", description: "Retrouvez-la dans l'onglet Bibliothèque.", variant: "success" });
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message, variant: "destructive" }),
+    onError: (e: any) => toast({ title: "La réponse n'a pas été enregistrée", description: e?.message, variant: "destructive" }),
   });
 
   // Lot 5 (N10) — bannière d'intro Discussion vs Studio (première visite).
@@ -311,14 +385,18 @@ function Chat() {
   const dismissIntroMut = useMutation({
     mutationFn: async () => apiRequest("PATCH", "/api/profile", { naturobotIntroSeenAt: Date.now() }),
     onSuccess: () => refetch(),
+    onError: (e: Error) => toast({ title: "L'introduction n'a pas pu être fermée", description: e.message, variant: "destructive" }),
   });
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   const selected = discussions.find((d) => d.id === selectedId) || null;
-  const { data: messages = [], isLoading } = useQuery<AiChatMessage[]>({
+  const selectedClient = selected?.clientId != null ? clients.find((c) => c.id === selected.clientId) : undefined;
+  const messagesQuery = useQuery<AiChatMessage[]>({
     queryKey: ["/api/discussions", selectedId, "messages"],
     enabled: selectedId != null,
   });
+  const messages = messagesQuery.data ?? [];
+  const isLoading = messagesQuery.isLoading;
   // Refs lues par les callbacks stables passés aux bulles mémoïsées.
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
@@ -331,24 +409,33 @@ function Chat() {
   const saveReplyMutRef = useRef(saveReplyMut);
   saveReplyMutRef.current = saveReplyMut;
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
-  // Pendant une régénération, l'ancien dernier échange est masqué (il sera remplacé).
-  const visibleMessages = regenerating ? messages.slice(0, -2) : messages;
-  const canRegenerate = messages.length >= 2 && messages[messages.length - 1].role === "assistant" && messages[messages.length - 2].role === "user";
 
-  // Sélection auto de la discussion la plus récente si aucune dans l'URL.
-  useEffect(() => {
-    if (selectedId == null && discussions.length) navigate(`/app/chat/${discussions[0].id}`);
-  }, [selectedId, discussions, navigate]);
+  // Remonte la dernière question en haut de la zone : la réponse se lit depuis son début.
+  function scrollToQuestion(behavior: ScrollBehavior = "auto") {
+    const c = scrollRef.current;
+    const questions = c?.querySelectorAll<HTMLElement>('[data-testid="message-user"]');
+    const q = questions?.[questions.length - 1];
+    if (c && q) c.scrollTo({ top: Math.max(0, q.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop - 12), behavior });
+  }
 
   const sendMut = useMutation({
-    mutationFn: async ({ message, regenerate }: { message: string; regenerate?: boolean }) => {
+    mutationFn: async ({ message, discussionId, lastId, regenerate }: Send): Promise<{ id: number; saved: boolean }> => {
       const ctrl = new AbortController();
-      const lastIdBefore = messagesRef.current[messagesRef.current.length - 1]?.id;
-      setLiveMsg("Naturobot rédige sa réponse…");
       abortRef.current = ctrl;
-      setStreamText(""); setSources([]);
+      setLiveMsg("Naturobot rédige sa réponse…");
+      let id = discussionId;
+      if (id == null) {
+        // Première question sans discussion ouverte : elle la crée.
+        const d: AiDiscussion = await (await apiRequest("POST", "/api/discussions", { theme: null })).json();
+        id = d.id;
+        queryClient.setQueryData<AiDiscussion[]>(DISCUSSIONS_KEY, (old = []) => [d, ...old]);
+        queryClient.setQueryData<AiChatMessage[]>(messagesKey(id), []);
+        setSendingId(id);
+        if (selectedIdRef.current == null) navigate(`/app/chat/${id}`, { replace: true });
+      }
       let acc = "";
       let frame = 0;
+      let reading = false;
       // Un rendu par image (rAF) au lieu d'un par paquet réseau : le Markdown n'est
       // re-parsé qu'au rythme de l'écran, même quand le modèle débite très vite.
       const flush = () => {
@@ -361,8 +448,9 @@ function Chat() {
       };
       try {
         const res = regenerate
-          ? await apiRequest("POST", `/api/discussions/${selectedId}/regenerate`, undefined, { signal: ctrl.signal })
-          : await apiRequest("POST", `/api/discussions/${selectedId}/messages`, { message }, { signal: ctrl.signal });
+          ? await apiRequest("POST", `/api/discussions/${id}/regenerate`, undefined, { signal: ctrl.signal })
+          : await apiRequest("POST", `/api/discussions/${id}/messages`, { message }, { signal: ctrl.signal });
+        reading = true;
         const reader = res.body!.getReader();
         const dec = new TextDecoder();
         while (true) {
@@ -371,44 +459,79 @@ function Chat() {
           acc += dec.decode(value, { stream: true });
           if (!frame) frame = requestAnimationFrame(flush);
         }
-      } catch (e: any) {
-        // Arrêt volontaire : le serveur enregistre la réponse partielle après coup.
-        // On attend qu'elle apparaisse (dernier message changé) plutôt qu'un délai fixe.
-        if (!ctrl.signal.aborted) throw e;
-        for (let i = 0; i < 12; i++) {
-          await new Promise((r) => setTimeout(r, 250));
-          const fresh = await queryClient.fetchQuery<AiChatMessage[]>({ queryKey: ["/api/discussions", selectedId, "messages"], staleTime: 0 });
-          if (fresh[fresh.length - 1]?.id !== lastIdBefore) break;
+        if (!acc.trim()) throw new Error("Naturobot n'a pas pu répondre. Réessayez dans un instant.");
+        return { id, saved: true };
+      } catch (e) {
+        if (ctrl.signal.aborted) {
+          // Régénération arrêtée : le serveur garde l'ancienne réponse, rien de nouveau n'arrivera.
+          if (regenerate) return { id, saved: false };
+          // Arrêt volontaire : le serveur enregistre la réponse partielle après coup.
+          return { id, saved: !!(await waitForSaved(id, lastId)) };
         }
+        // `read()` échoue avec un message du navigateur, en anglais.
+        throw reading && e instanceof TypeError
+          ? new Error("Connexion interrompue. La réponse a pu être enregistrée : vérifiez le fil avant de renvoyer votre question.")
+          : e;
       } finally {
         if (frame) cancelAnimationFrame(frame);
         flush();
         abortRef.current = null;
       }
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["/api/discussions", selectedId, "messages"] });
+    onSuccess: async ({ id, saved }, { message, regenerate }) => {
+      await queryClient.invalidateQueries({ queryKey: messagesKey(id) });
       setPending(null); setStreamText(""); setRegenerating(false);
-      setLiveMsg("Réponse de Naturobot reçue.");
-      await queryClient.invalidateQueries({ queryKey: ["/api/discussions"] }); // titre auto + updatedAt
+      if (saved) setLiveMsg("Réponse de Naturobot reçue.");
+      else if (regenerate) setLiveMsg("Régénération arrêtée, la réponse précédente est conservée.");
+      else {
+        // Arrêtée avant le premier mot : rien n'est enregistré, la question revient à la saisie.
+        setLiveMsg("Réponse arrêtée.");
+        setInput((cur) => cur || message, id);
+      }
+      queryClient.invalidateQueries({ queryKey: DISCUSSIONS_KEY, exact: true }); // titre auto + updatedAt
       queryClient.invalidateQueries({ queryKey: ["/api/ai-usage"] });
-      // Réponse complète rendue : on cale la question tout en haut (lecture depuis le début).
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        const c = scrollRef.current;
-        if (!c) return;
-        const qs = c.querySelectorAll('[data-testid="message-user"]');
-        const q = qs[qs.length - 1] as HTMLElement | undefined;
-        if (q) c.scrollTo({ top: Math.max(0, q.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop - 12), behavior: "smooth" });
-      }));
+      if (selectedIdRef.current === id) requestAnimationFrame(() => requestAnimationFrame(() => scrollToQuestion("smooth")));
     },
-    onError: (e: any, { message, regenerate }) => {
-      // La question n'est pas perdue : elle revient dans la zone de saisie.
+    onError: (e: Error & { status?: number }, { message, discussionId, lastId, regenerate }) => {
+      const id = discussionId ?? sendingIdRef.current;
       setPending(null); setStreamText(""); setSources([]); setRegenerating(false);
       setLiveMsg("");
-      if (!regenerate) setInput((cur) => cur || message);
-      toast({ title: "Erreur", description: e?.message || "L'assistant n'a pas pu répondre.", variant: "destructive" });
+      queryClient.invalidateQueries({ queryKey: ["/api/ai-usage"] });
+      toast({ title: "Pas de réponse de Naturobot", description: e.message, variant: "destructive" });
+      if (regenerate) {
+        if (id != null) queryClient.invalidateQueries({ queryKey: messagesKey(id) });
+        return;
+      }
+      // La question n'est pas perdue : elle revient dans la saisie de sa discussion.
+      setInput((cur) => cur || message, id);
+      if (id == null || e.status) return;
+      // Connexion coupée : si l'échange a tout de même été enregistré, la question quitte la saisie,
+      // sauf si elle a été modifiée entre-temps. Sans attendre : hors ligne, la lecture est en pause.
+      void waitForSaved(id, lastId).then((fresh) => {
+        if (fresh?.slice(-2).some((m) => m.role === "user" && m.content === message)) setInput((cur) => (cur === message ? "" : cur), id);
+      });
     },
+    onSettled: () => { busyRef.current = false; },
   });
+  const sendingIdRef = useRef(sendingId);
+  sendingIdRef.current = sendingId;
+  const here = sendingId === selectedId;
+  const answering = sendMut.isPending && here;
+  const elsewhere = sendMut.isPending && !here;
+  // Pendant une régénération, l'ancien dernier échange est masqué (il sera remplacé).
+  const visibleMessages = regenerating && here ? messages.slice(0, -2) : messages;
+  const canRegenerate = messages.length >= 2 && messages[messages.length - 1].role === "assistant" && messages[messages.length - 2].role === "user";
+
+  // Aucune discussion dans l'adresse : la plus récente. Discussion supprimée ou adresse fausse : on le dit.
+  // Lu dans le cache, à jour avant le rendu suivant après une création ou une suppression.
+  useEffect(() => {
+    if (!discussionsQuery.isSuccess) return;
+    const list = queryClient.getQueryData<AiDiscussion[]>(DISCUSSIONS_KEY) ?? [];
+    if (params.discussionId && !list.some((d) => d.id === selectedId)) {
+      toast({ title: "Discussion introuvable", description: "Elle a peut-être été supprimée." });
+      navigate("/app/chat", { replace: true });
+    } else if (!params.discussionId && list.length) navigate(`/app/chat/${list[0].id}`, { replace: true });
+  }, [params.discussionId, selectedId, discussionsQuery.isSuccess, discussionsQuery.data, navigate, toast]);
 
   // Lot 1 (action 10) — pont Naturobot → Programme.
   const createProgrammeMut = useMutation({
@@ -420,23 +543,45 @@ function Chat() {
     },
     onError: (e: any) => toast({ title: "Impossible de créer le programme", description: e?.message, variant: "destructive" }),
   });
+  async function createProgramme() {
+    // Lot 5 (N7) — consentement explicite avant toute sauvegarde d'une
+    // réponse IA dans le dossier (même formule que le benchmark).
+    const ok = await confirm({
+      title: "Créer un programme depuis cette discussion ?",
+      description: "L'IA propose un contenu à titre indicatif. Rien n'est enregistré dans le dossier sans votre accord : le programme sera créé en brouillon, à relire et valider par vos soins avant tout envoi à la cliente.",
+      confirmLabel: "Créer le brouillon",
+      cancelLabel: "Annuler",
+    });
+    if (ok) createProgrammeMut.mutate();
+  }
+  const canCreateProgramme = !createProgrammeMut.isPending && messages.some((m) => m.role === "assistant");
 
   const renameMut = useMutation({
-    mutationFn: (title: string) => apiRequest("PATCH", `/api/discussions/${selectedId}`, { title }),
-    onSuccess: async () => { setEditing(false); await queryClient.invalidateQueries({ queryKey: ["/api/discussions"] }); },
+    mutationFn: ({ id, title }: { id: number; title: string }) => apiRequest("PATCH", `/api/discussions/${id}`, { title }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: DISCUSSIONS_KEY, exact: true }),
+    onError: (e: Error) => toast({ title: "Le titre n'a pas été modifié", description: e.message, variant: "destructive" }),
+    onSettled: () => setEditingId(null),
   });
   const deleteMut = useMutation({
-    mutationFn: () => apiRequest("DELETE", `/api/discussions/${selectedId}`),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["/api/discussions"] });
-      navigate("/app/chat");
+    mutationFn: (id: number) => apiRequest("DELETE", `/api/discussions/${id}`),
+    onSuccess: (_r, id) => {
+      if (sendingIdRef.current === id) abortRef.current?.abort();
+      queryClient.setQueryData<AiDiscussion[]>(DISCUSSIONS_KEY, (old = []) => old.filter((d) => d.id !== id));
+      if (selectedIdRef.current === id) navigate("/app/chat", { replace: true });
+      queryClient.removeQueries({ queryKey: messagesKey(id) });
       toast({ title: "Discussion supprimée", variant: "success" });
     },
+    onError: (e: Error) => toast({ title: "La discussion n'a pas été supprimée", description: e.message, variant: "destructive" }),
   });
+  async function del() {
+    if (selectedId == null) return;
+    const ok = await confirm({ title: "Supprimer cette discussion ?", description: "Les échanges seront effacés. Action irréversible.", confirmLabel: "Supprimer", destructive: true });
+    if (ok) deleteMut.mutate(selectedId);
+  }
 
   // Ouverture d'une discussion (messages chargés) : afficher le dernier échange (bas).
   useEffect(() => {
-    if (isLoading || selectedId == null) return;
+    if (isLoading || selectedId == null || !messagesRef.current.length) return;
     const c = scrollRef.current;
     if (c) requestAnimationFrame(() => { c.scrollTop = c.scrollHeight; });
   }, [isLoading, selectedId]);
@@ -446,16 +591,8 @@ function Chat() {
   // son début, sans avoir à remonter à la souris. Clampé : à mesure que la réponse
   // grandit, la question remonte jusqu'en haut.
   useEffect(() => {
-    if (!(sendMut.isPending || pending != null)) return;
-    const c = scrollRef.current;
-    if (!c) return;
-    const qs = c.querySelectorAll('[data-testid="message-user"]');
-    const q = qs[qs.length - 1] as HTMLElement | undefined;
-    if (q) c.scrollTo({ top: Math.max(0, q.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop - 12) });
-  }, [streamText, pending, sendMut.isPending]);
-
-  // Changement de discussion : les sources affichées appartenaient à la précédente.
-  useEffect(() => { setSources([]); }, [selectedId]);
+    if (answering) scrollToQuestion();
+  }, [streamText, pending, answering]);
 
   function onScroll() {
     const c = scrollRef.current;
@@ -476,17 +613,21 @@ function Chat() {
 
   // Dictée : le texte reconnu s'ajoute à la saisie en cours.
   const dictation = useDictation((text) => setInput((cur) => (cur.trim() ? `${cur.trimEnd()} ${text}` : text)));
+  // « Reprendre » s'ajoute à la saisie en cours, sans l'effacer.
   const onReuse = useCallback((text: string) => {
-    setInput(text);
+    setInput((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${text}` : text));
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, []);
 
   async function copyDiscussion() {
-    const md = messages
-      .map((m) => (m.role === "user" ? `**Question :** ${m.content}` : `**Naturobot :**\n\n${m.content}`))
-      .join("\n\n---\n\n");
-    await navigator.clipboard.writeText(`# ${selected?.title ?? "Discussion Naturobot"}\n\n${md}`);
-    toast({ title: "Discussion copiée", description: "Collez-la dans un document ou un e-mail.", variant: "success" });
+    const title = selected?.title ?? "Discussion Naturobot";
+    const text = [title, ...messages.map((m) => `${m.role === "user" ? "Question" : "Naturobot"} :\n${m.role === "user" ? m.content : stripMarkdown(m.content)}`)].join("\n\n");
+    const html = `<h1>${escapeHtml(title)}</h1>` + messages.map((m) => (m.role === "user"
+      ? `<p><strong>Question :</strong> ${escapeHtml(m.content).replace(/\n/g, "<br>")}</p>`
+      : `<p><strong>Naturobot :</strong></p>${scrollRef.current?.querySelector(`[data-message-id="${m.id}"] .prose`)?.innerHTML ?? ""}`)).join("");
+    const done = "Collez-la dans un document ou un e-mail.";
+    if (await copyRich(html, text)) toast({ title: "Discussion copiée", description: done, variant: "success" });
+    else await copyText(text, "Discussion copiée", done);
   }
 
   // Auto-grow : la zone de saisie s'agrandit avec le contenu (jusqu'à 200px, puis scroll interne).
@@ -500,265 +641,250 @@ function Chat() {
     el.style.height = Math.min(el.scrollHeight, 200) + "px";
   }, [input]);
 
+  const tooLong = input.trim().length > CHAT_MAX_CHARS;
+
+  function start(vars: Send) {
+    busyRef.current = true;
+    setSendingId(vars.discussionId); setPending(vars.message); setStreamText(""); setSources([]); setRegenerating(!!vars.regenerate);
+    sendMut.mutate(vars);
+  }
   function submit(text?: string) {
     const t = (text ?? input).trim();
-    if (!t || sendMut.isPending || selectedId == null) return;
+    // `busyRef` : deux appuis dans le même instant ne créent pas deux discussions.
+    if (!t || t.length > CHAT_MAX_CHARS || busyRef.current || !discussionsQuery.isSuccess || isLoading) return;
     if (dictation.listening) dictation.stop();
-    setPending(t); setInput(""); sendMut.mutate({ message: t });
+    if (text == null) setInput("");
+    start({ message: t, discussionId: selectedId, lastId: messages[messages.length - 1]?.id });
   }
   function regenerate() {
-    if (sendMut.isPending || !canRegenerate) return;
-    const q = messages[messages.length - 2].content;
-    setRegenerating(true); setPending(q); sendMut.mutate({ message: q, regenerate: true });
+    if (busyRef.current || !canRegenerate) return;
+    start({ message: messages[messages.length - 2].content, discussionId: selectedId, regenerate: true });
   }
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     // isComposing : ne pas intercepter Entrée pendant une composition IME (accents, etc.).
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      if (input.trim() && !sendMut.isPending) submit();
+      submit();
     }
   }
-  async function del() {
-    const ok = await confirm({ title: "Supprimer cette discussion ?", description: "Les échanges seront effacés. Action irréversible.", confirmLabel: "Supprimer", destructive: true });
-    if (ok) deleteMut.mutate();
+
+  function openNew() {
+    setListOpen(false);
+    setDialogOpen(true);
   }
+  const list = (onNavigate?: () => void) => (
+    <DiscussionList discussions={discussions} clients={clients} selectedId={selectedId} loading={discussionsQuery.isLoading}
+      onNew={openNew} onNavigate={onNavigate} filter={filter} setFilter={setFilter} />
+  );
+  const welcome = !(pending && here) && !answering && visibleMessages.length === 0;
+  const loadFailed = discussionsQuery.isError || messagesQuery.isError;
 
   return (
     <AppLayout wide>
       <NaturobotTabs />
-      <PageHeader title="Naturobot" subtitle="Votre formateur en naturopathie, disponible à tout moment." icon={Sparkles} />
+      {/* Au téléphone, l'onglet actif dit déjà où l'on est : le titre reste pour les lecteurs d'écran. */}
+      <div className="max-md:sr-only">
+        <PageHeader title="Naturobot" subtitle="Votre formateur en naturopathie, disponible à tout moment." icon={Sparkles} />
+      </div>
 
       {/* Lot 5 (N10) — intro Discussion vs Studio, affichée jusqu'à fermeture */}
       {!introSeen && (
-        <div className="mb-4 rounded-lg border border-primary/20 bg-secondary/40 px-4 py-3 text-sm flex items-start gap-3" data-testid="banner-naturobot-intro">
-          <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-primary" />
+        <div className={`mb-4 items-start gap-3 rounded-lg border border-primary/20 bg-secondary/40 px-4 py-3 text-sm ${selectedId != null ? "hidden md:flex" : "flex"}`} data-testid="banner-naturobot-intro">
+          <Sparkles className="h-4 w-4 shrink-0 mt-0.5 text-primary" aria-hidden="true" />
           <p className="flex-1">
-            <strong>Deux modes, deux usages :</strong> l'onglet <strong>Discussion</strong> est votre formateur virtuel
-            pour les conseils cliniques (protocoles, plantes, cas pratiques) ; l'onglet <strong>Studio contenu</strong>{" "}
-            génère vos posts marketing pour les réseaux sociaux. La <strong>Bibliothèque</strong> archive vos meilleures réponses.
+            <strong>Discussion</strong> : votre formateur virtuel, pour des conseils d'hygiène de vie, des plantes et des cas pratiques.{" "}
+            <strong>Studio contenu</strong> : vos posts pour les réseaux sociaux.{" "}
+            <strong>Bibliothèque</strong> : vos meilleures réponses, à retrouver.
           </p>
-          <button
-            onClick={() => dismissIntroMut.mutate()}
-            className="text-muted-foreground hover:text-foreground shrink-0"
-            aria-label="Fermer l'introduction"
-            data-testid="button-dismiss-naturobot-intro"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <Button variant="ghost" size="icon" className="-my-1 -mr-2" onClick={() => dismissIntroMut.mutate()} disabled={dismissIntroMut.isPending} aria-label="Fermer l'introduction" data-testid="button-dismiss-naturobot-intro">
+            <X />
+          </Button>
         </div>
       )}
 
-      {/* Mobile : la barre des discussions est masquée, on choisit ici. */}
-      <div className="flex gap-2 mb-3 md:hidden">
-        <select
-          value={selectedId ?? ""}
-          onChange={(e) => e.target.value && navigate(`/app/chat/${e.target.value}`)}
-          className="h-11 flex-1 min-w-0 rounded-md border border-border bg-card px-3 text-sm"
-          aria-label="Choisir une discussion"
-          data-testid="select-discussion-mobile"
-        >
-          {selectedId == null && <option value="">Choisir une discussion…</option>}
-          {discussions.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
-        </select>
-        <Button
-          onClick={() => setDialogOpen(true)}
-          className="shrink-0 h-11 w-11"
-          size="icon"
-          aria-label="Nouvelle discussion"
-          data-testid="button-new-discussion-mobile"
-        >
-          <Plus />
-        </Button>
-      </div>
+      {/* La conversation occupe l'écran : bord à bord au téléphone, en carte au-delà. */}
+      <div
+        ref={frameRef}
+        style={{ height }}
+        className="card-naturo flex overflow-hidden !p-0 max-md:-mx-4 max-md:-mb-6 max-md:rounded-none max-md:border-x-0 max-md:border-b-0"
+      >
+        <aside className="hidden w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-border p-3 lg:flex" aria-label="Discussions">
+          {list()}
+        </aside>
 
-      {/* Hauteur : la conversation occupe l'écran (l'avertissement santé est passé sous la saisie). */}
-      <div className="card-naturo flex h-[calc(100dvh-13rem)] min-h-[480px] !p-0 overflow-hidden">
-        <DiscussionSidebar discussions={discussions} clients={clients} selectedId={selectedId}
-          onNew={() => setDialogOpen(true)} filter={filter} setFilter={setFilter} />
-
-        <div className="flex-1 flex flex-col min-w-0">
-          {selected && (
-            <div className="border-b border-border px-4 py-2.5 flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                {editing ? (
-                  <Input autoFocus defaultValue={selected.title}
-                    onBlur={(e) => {
-                      const next = e.target.value.trim() || selected.title;
-                      if (next !== selected.title) renameMut.mutate(next);
-                      else setEditing(false);
-                    }}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
-                    className="h-8" data-testid="input-rename-discussion" />
-                ) : (
-                  <p className="font-semibold text-heading flex items-center gap-1.5 min-w-0">
-                    <span className="truncate" title={selected.title}>{selected.title}</span>
-                    <button onClick={() => setEditing(true)} className="shrink-0 text-muted-foreground hover:text-primary" aria-label="Renommer" data-testid="button-rename"><Pencil className="h-3.5 w-3.5" /></button>
-                  </p>
-                )}
-                {selected.clientId != null && (
-                  <button
-                    className="text-[11px] text-muted-foreground flex items-center gap-1 mt-0.5 hover:text-primary"
-                    onClick={() => setClientSummaryOpen((o) => !o)}
-                    data-testid="text-rgpd-banner"
-                    title="Voir ce qui est transmis à l'IA"
-                  >
-                    <ShieldCheck className="h-3 w-3" /> Fiche cliente prise en compte
-                    <ChevronDown className={`h-3 w-3 transition-transform ${clientSummaryOpen ? "rotate-180" : ""}`} />
-                  </button>
-                )}
-              </div>
-              {/* Lot 1 (action 10) — pont Naturobot → Programme : la dernière réponse
-                  de l'assistant devient un Programme brouillon, exportable en PDF. */}
-              <Button
-                size="sm"
-                variant="outline"
-                className="shrink-0"
-                aria-label="Créer un programme depuis cette discussion"
-                title="Créer un programme depuis cette discussion"
-                onClick={async () => {
-                  // Lot 5 (N7) — consentement explicite avant toute sauvegarde d'une
-                  // réponse IA dans le dossier (même formule que le benchmark).
-                  const ok = await confirm({
-                    title: "Créer un programme depuis cette discussion ?",
-                    description: "L'IA propose un contenu à titre indicatif. Rien n'est enregistré dans le dossier sans votre accord : le programme sera créé en brouillon, à relire et valider par vos soins avant tout envoi à la cliente.",
-                    confirmLabel: "Créer le brouillon",
-                    cancelLabel: "Annuler",
-                  });
-                  if (ok) createProgrammeMut.mutate();
-                }}
-                disabled={createProgrammeMut.isPending || messages.every((m) => m.role !== "assistant")}
-                data-testid="button-create-programme"
-              >
-                <FileText className="xl:mr-1" />
-                <span className="hidden xl:inline">{createProgrammeMut.isPending ? "Création…" : "Créer un programme"}</span>
-              </Button>
-              <button onClick={copyDiscussion} disabled={messages.length === 0} className="h-9 w-9 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10 disabled:opacity-40" aria-label="Copier toute la discussion" title="Copier toute la discussion" data-testid="button-copy-discussion"><ClipboardCopy className="h-4 w-4" /></button>
-              <button onClick={del} className="h-9 w-9 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10" aria-label="Supprimer" data-testid="button-delete-discussion"><Trash2 className="h-4 w-4" /></button>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className={`flex items-center gap-2 border-b border-border px-2 py-1.5 md:px-4 ${selected ? "" : "lg:hidden"}`}>
+            <div className="min-w-0 flex-1">
+              {editing && selected ? (
+                <Input autoFocus defaultValue={selected.title} maxLength={255} aria-label="Titre de la discussion"
+                  onBlur={(e) => {
+                    const next = e.target.value.trim();
+                    if (next && next !== selected.title) renameMut.mutate({ id: selected.id, title: next });
+                    else setEditingId(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+                    if (e.key === "Escape") { e.currentTarget.value = selected.title; e.currentTarget.blur(); }
+                  }}
+                  data-testid="input-rename-discussion" />
+              ) : (
+                <>
+                  <Button variant="ghost" onClick={() => setListOpen(true)} className="w-full justify-start px-2 text-left text-heading lg:hidden" aria-label={`Changer de discussion${selected ? `, ouverte : ${selected.title}` : ""}`} data-testid="select-discussion-mobile">
+                    <MessagesSquare />
+                    <span className="min-w-0 truncate">{selected?.title ?? "Mes discussions"}</span>
+                    <ChevronDown className="text-muted-foreground" />
+                  </Button>
+                  {selected && <p className="hidden truncate font-semibold text-heading lg:block" title={selected.title}>{selected.title}</p>}
+                </>
+              )}
+              {selected?.clientId != null && (
+                <button
+                  className="flex min-h-6 items-center gap-1 rounded-sm text-left text-xs text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:px-2 tactile:min-h-11"
+                  onClick={() => setClientSummaryOpen((o) => !o)}
+                  aria-expanded={clientSummaryOpen}
+                  data-testid="text-rgpd-banner"
+                  title="Voir ce qui est transmis à l'IA"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Fiche cliente prise en compte
+                  <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${clientSummaryOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+                </button>
+              )}
             </div>
-          )}
-
-          {/* Lot 5 (N7) — résumé de ce qui est réellement transmis à l'IA */}
-          {selected && selected.clientId != null && clientSummaryOpen && (() => {
-            const c = clients.find((cl) => cl.id === selected.clientId);
-            if (!c) return null;
-            const age = c.dateOfBirth ? Math.floor((Date.now() - new Date(c.dateOfBirth).getTime()) / 3.15576e10) : null;
-            const lignes = [
-              `Prénom : ${c.firstName}`,
-              age && age > 0 && age < 120 ? `Âge : ${age} ans` : null,
-              `Allergies : ${c.allergies?.trim() || "aucune renseignée"}`,
-              `Antécédents : ${c.antecedents?.trim() || "aucun renseigné"}`,
-              `Hygiène de vie : ${c.lifestyleNotes?.trim() || "non renseignée"}`,
-              c.penseBete?.trim() ? `Notes : ${c.penseBete.trim()}` : null,
-            ].filter(Boolean) as string[];
-            return (
-              <div className="border-b border-border bg-secondary/40 px-4 py-2.5 text-xs" data-testid="panel-client-summary">
-                <p className="font-bold mb-1">Informations transmises à l'IA pour cette discussion :</p>
-                <ul className="space-y-0.5 text-muted-foreground">
-                  {lignes.map((l, i) => <li key={i} className="truncate">• {l}</li>)}
-                </ul>
-                <p className="mt-1.5 italic text-muted-foreground">
-                  L'IA propose des pistes à titre indicatif. Seule la praticienne valide : rien n'est enregistré dans le
-                  dossier client sans votre accord explicite.
-                </p>
-              </div>
-            );
-          })()}
-
-          <div className="relative flex-1 min-h-0 flex flex-col">
-          <div ref={scrollRef} onScroll={onScroll} role="log" aria-label="Conversation avec Naturobot" className="flex-1 overflow-y-auto p-4 space-y-4 bg-secondary/30">
-            {selectedId == null ? (
-              <div className="h-full flex items-center justify-center">
-                <EmptyState
-                  icon={Sparkles}
-                  title="Prêt à discuter avec Naturobot"
-                  description="Naturobot est votre formateur virtuel en naturopathie. Posez vos questions sur les protocoles, plantes, cas cliniques…"
-                  card={false}
-                  action={<Button onClick={() => setDialogOpen(true)} data-testid="button-new-discussion-empty"><Plus /> Nouvelle discussion</Button>}
-                  testid="empty-state-no-discussion"
-                />
-              </div>
-            ) : isLoading ? <Loading /> : visibleMessages.length === 0 && !pending && !sendMut.isPending ? (
-              <div className="h-full flex flex-col items-center justify-center gap-4">
-                <EmptyState
-                  icon={Sparkles}
-                  title="Prêt à discuter avec Naturobot"
-                  description="Naturobot est votre formateur virtuel en naturopathie. Posez vos questions sur les protocoles, plantes, cas cliniques…"
-                  card={false}
-                  testid="empty-state-discussion-vide"
-                />
-                {/* Lot 4 (P3) + Lot 5 (N6) — chips de questions suggérées par catégorie */}
-                <div className="max-w-lg px-4 space-y-2.5" data-testid="suggested-questions">
-                  {SUGGESTED_CATEGORIES.map((cat) => (
-                    <div key={cat.label}>
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1">{cat.label}</p>
-                      <div className="flex flex-wrap gap-2">
-                        {cat.questions.map((q) => (
-                          <button
-                            key={q}
-                            onClick={() => submit(q)}
-                            className="text-xs font-semibold px-3 py-1.5 rounded-full border border-primary/30 bg-card text-primary hover:bg-primary/10 transition"
-                            data-testid="chip-suggested-question"
-                          >
-                            {q}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
+            <Button variant="outline" size="icon" onClick={openNew} className="lg:hidden" aria-label="Nouvelle discussion" data-testid="button-new-discussion-mobile">
+              <Plus />
+            </Button>
+            {selected && (
               <>
-                {visibleMessages.map((m) => (
-                  <div key={m.id}>
-                    <Bubble
-                      id={m.id}
-                      role={m.role}
-                      content={m.content}
-                      createdAt={m.createdAt}
-                      userPhoto={user?.photoUrl}
-                      userName={user?.name}
-                      onSave={m.role === "assistant" ? onSaveReply : undefined}
-                      onReuse={m.role === "user" ? onReuse : undefined}
-                      saved={savedIds.has(m.id) || savedContents.has(m.content)}
-                      feedback={feedback[m.id]}
-                      onFeedback={m.role === "assistant" ? onFeedback : undefined}
-                      onRegenerate={m.id === lastAssistantId && canRegenerate && !sendMut.isPending ? regenerate : undefined}
-                    />
-                    {/* Sources du dernier échange : restent visibles une fois la réponse finie. */}
-                    {m.id === lastAssistantId && !sendMut.isPending && sources.length > 0 && <SourcesList sources={sources} />}
-                  </div>
-                ))}
-                {pending && <Bubble role="user" content={pending} userPhoto={user?.photoUrl} userName={user?.name} />}
-                {sendMut.isPending && (
-                  <div>
-                    {streamText === "" ? (
-                      <div className="flex items-end gap-2 justify-start" data-testid="message-assistant-thinking">
-                        <Avatar src={NATUROBOT_AVATAR} fallback={<Sparkles className="h-4 w-4" />} title="Naturobot" />
-                        <div className="bg-card border border-border rounded-xl px-4 py-3">
-                          <div className="flex gap-1 items-center" aria-label="Naturobot réfléchit" role="status">
-                            {/* Pulsation douce plutôt qu'un rebond élastique : l'attente
-                                se signale, elle ne s'agite pas. */}
-                            <span className="h-1.5 w-1.5 rounded-full bg-primary motion-safe:animate-pulse" style={{ animationDelay: "0ms" }} />
-                            <span className="h-1.5 w-1.5 rounded-full bg-primary motion-safe:animate-pulse" style={{ animationDelay: "200ms" }} />
-                            <span className="h-1.5 w-1.5 rounded-full bg-primary motion-safe:animate-pulse" style={{ animationDelay: "400ms" }} />
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <Bubble role="assistant" content={streamText} streaming />
-                    )}
-                    {sources.length > 0 && <SourcesList sources={sources} />}
-                  </div>
-                )}
+                {/* Lot 1 (action 10) — pont Naturobot → Programme : la dernière réponse
+                    de l'assistant devient un Programme brouillon, exportable en PDF. */}
+                <Button size="sm" variant="outline" className="hidden shrink-0 sm:inline-flex" onClick={createProgramme} disabled={!canCreateProgramme} data-testid="button-create-programme">
+                  <FileText /> {createProgrammeMut.isPending ? "Création…" : "Créer un programme"}
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label="Plus d'actions sur la discussion" data-testid="button-discussion-more"><MoreHorizontal /></Button>
+                  </DropdownMenuTrigger>
+                  {/* Sans rendre le focus au bouton : il est pour le champ du titre. */}
+                  <DropdownMenuContent align="end" className="w-64" onCloseAutoFocus={(e) => { if (editing) e.preventDefault(); }}>
+                    <DropdownMenuItem className="sm:hidden" onSelect={createProgramme} disabled={!canCreateProgramme} data-testid="button-create-programme-menu">
+                      <FileText /> Créer un programme
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setEditingId(selected.id)} data-testid="button-rename"><Pencil /> Renommer</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void copyDiscussion()} disabled={messages.length === 0} data-testid="button-copy-discussion"><ClipboardCopy /> Copier toute la discussion</DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => void del()} disabled={deleteMut.isPending} className="text-destructive focus:text-destructive" data-testid="button-delete-discussion"><Trash2 /> Supprimer la discussion</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </>
             )}
           </div>
+
+          {/* Lot 5 (N7) — résumé de ce qui est réellement transmis à l'IA */}
+          {selectedClient && clientSummaryOpen && (
+            <div className="max-h-[40%] shrink-0 overflow-y-auto border-b border-border bg-secondary/40 px-4 py-2.5 text-xs" data-testid="panel-client-summary">
+              <p className="mb-1 font-bold">Informations transmises à l'IA pour cette discussion :</p>
+              <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+                {clientContextLines(selectedClient).map((l) => <li key={l} className="break-words">{l}</li>)}
+              </ul>
+              <p className="mt-1.5 text-muted-foreground">
+                L'IA propose des pistes à titre indicatif. Seule la praticienne valide : rien n'est enregistré dans le
+                dossier client sans votre accord explicite.
+              </p>
+            </div>
+          )}
+
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div ref={scrollRef} onScroll={onScroll} role="log" aria-label="Conversation avec Naturobot" className="flex-1 space-y-4 overflow-y-auto bg-secondary/30 p-4">
+              {loadFailed ? (
+                <LoadError
+                  what={discussionsQuery.isError ? "vos discussions" : "cette discussion"}
+                  error={discussionsQuery.error ?? messagesQuery.error}
+                  onRetry={() => (discussionsQuery.isError ? discussionsQuery.refetch() : messagesQuery.refetch())}
+                  card={false}
+                />
+              ) : discussionsQuery.isLoading || isLoading ? <Loading /> : welcome ? (
+                <div className="flex min-h-full flex-col items-center justify-center gap-2">
+                  <EmptyState
+                    icon={Sparkles}
+                    title="Prêt à discuter avec Naturobot"
+                    description="Votre formateur virtuel en naturopathie. Écrivez votre question ci-dessous : protocoles, plantes, cas pratiques…"
+                    card={false}
+                    testid={selectedId == null ? "empty-state-no-discussion" : "empty-state-discussion-vide"}
+                  />
+                  {/* Lot 4 (P3) + Lot 5 (N6) — chips de questions suggérées par catégorie */}
+                  <div className="max-w-lg space-y-3" data-testid="suggested-questions">
+                    {SUGGESTED_CATEGORIES.map((cat) => (
+                      <div key={cat.label}>
+                        <p className="mb-1 text-xs font-semibold text-muted-foreground">{cat.label}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {cat.questions.map((q) => (
+                            <button
+                              key={q}
+                              onClick={() => submit(q)}
+                              disabled={elsewhere}
+                              className="rounded-md border border-primary/30 bg-card px-3 py-1.5 text-left text-xs font-semibold text-primary transition hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:min-h-11"
+                              data-testid="chip-suggested-question"
+                            >
+                              {q}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {visibleMessages.map((m) => (
+                    <div key={m.id}>
+                      <Bubble
+                        id={m.id}
+                        role={m.role}
+                        content={m.content}
+                        createdAt={m.createdAt}
+                        userPhoto={user?.photoUrl}
+                        userName={user?.name}
+                        onSave={m.role === "assistant" ? onSaveReply : undefined}
+                        onReuse={m.role === "user" ? onReuse : undefined}
+                        saved={savedIds.has(m.id) || savedContents.has(m.content)}
+                        feedback={feedback[m.id]}
+                        onFeedback={m.role === "assistant" ? onFeedback : undefined}
+                        onRegenerate={m.id === lastAssistantId && canRegenerate && !sendMut.isPending ? regenerate : undefined}
+                      />
+                      {/* Sources du dernier échange : restent visibles une fois la réponse finie. */}
+                      {m.id === lastAssistantId && here && !answering && sources.length > 0 && <SourcesList sources={sources} />}
+                    </div>
+                  ))}
+                  {pending && here && <Bubble role="user" content={pending} userPhoto={user?.photoUrl} userName={user?.name} />}
+                  {answering && (
+                    <div>
+                      {streamText === "" ? (
+                        <div className="flex items-end gap-2 justify-start" data-testid="message-assistant-thinking">
+                          <Avatar src={NATUROBOT_AVATAR} fallback={<Sparkles className="h-4 w-4" />} title="Naturobot" />
+                          <div className="bg-card border border-border rounded-xl px-4 py-3">
+                            <div className="flex gap-1 items-center" aria-label="Naturobot réfléchit" role="status">
+                              {/* Pulsation douce plutôt qu'un rebond élastique : l'attente
+                                  se signale, elle ne s'agite pas. */}
+                              <span className="h-1.5 w-1.5 rounded-full bg-primary motion-safe:animate-pulse" style={{ animationDelay: "0ms" }} />
+                              <span className="h-1.5 w-1.5 rounded-full bg-primary motion-safe:animate-pulse" style={{ animationDelay: "200ms" }} />
+                              <span className="h-1.5 w-1.5 rounded-full bg-primary motion-safe:animate-pulse" style={{ animationDelay: "400ms" }} />
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <Bubble role="assistant" content={streamText} streaming />
+                      )}
+                      {sources.length > 0 && <SourcesList sources={sources} />}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
             <div className="sr-only" role="status" aria-live="polite">{liveMsg}</div>
-            {!atBottom && selectedId != null && messages.length > 0 && (
+            {!atBottom && messages.length > 0 && (
               <button
                 onClick={scrollToBottom}
-                className="absolute bottom-3 left-1/2 -translate-x-1/2 h-9 px-3 inline-flex items-center gap-1 rounded-full bg-card text-xs text-muted-foreground hover:text-primary shadow-md"
+                className="absolute bottom-3 left-1/2 inline-flex h-9 -translate-x-1/2 items-center gap-1 rounded-full bg-card px-3 text-xs text-muted-foreground shadow-md hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11"
                 aria-label="Aller au dernier message"
                 data-testid="button-scroll-bottom"
               >
@@ -767,48 +893,63 @@ function Chat() {
             )}
           </div>
 
-          {selectedId != null && (
-            <div className="border-t border-border p-3 bg-card">
-              <div className="flex items-end gap-2">
-                <Textarea ref={textareaRef} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKeyDown} placeholder={dictation.listening ? "Parlez, je vous écoute…" : "Écrivez votre question…"} className="resize-none overflow-y-auto min-h-[44px] max-h-[200px]" rows={1} data-testid="input-chat-message" />
-                {dictation.supported && (
-                  <Button
-                    onClick={() => (dictation.listening ? dictation.stop() : dictation.start())}
-                    variant="outline"
-                    className={`rounded-lg shrink-0 ${dictation.listening ? "text-destructive border-destructive/40" : ""}`}
-                    aria-label={dictation.listening ? "Arrêter la dictée" : "Dicter la question"}
-                    aria-pressed={dictation.listening}
-                    title={dictation.listening ? "Arrêter la dictée" : "Dicter la question"}
-                    data-testid="button-dictation"
-                  >
-                    {dictation.listening ? <MicOff /> : <Mic />}
-                  </Button>
-                )}
-                {sendMut.isPending ? (
-                  <Button onClick={() => abortRef.current?.abort()} variant="outline" className="shrink-0" aria-label="Arrêter la réponse" title="Arrêter la réponse" data-testid="button-stop-message"><Square className="fill-current" /></Button>
-                ) : (
-                  <Button onClick={() => submit()} disabled={!input.trim()} className="shrink-0" aria-label="Envoyer" data-testid="button-send-message"><Send /></Button>
-                )}
-              </div>
-              {/* Lot 5 (N9) — coût affiché sur l'action, au moment de décider */}
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1 text-amber-700" data-testid="text-disclaimer-sante">
-                  <Info className="h-3.5 w-3.5 shrink-0" />
-                  Usage éducatif : ne remplace pas un avis médical. Pour tout problème de santé, orientez vers un professionnel de santé.
-                </span>
-                <span className="hidden sm:inline">Entrée pour envoyer · Maj+Entrée pour une nouvelle ligne</span>
-                {/* Lot 4 (action P4) — transparence sur l'usage IA */}
-                {aiUsage && (
-                  <span className="sm:ml-auto" data-testid="text-ai-usage" title="Chaque envoi = 1 appel IA (Naturobot + générations)">
-                    IA : {aiUsage.today}/{aiUsage.dailyLimit} aujourd'hui · {aiUsage.month} ce mois-ci
-                  </span>
-                )}
-              </div>
+          <div className="border-t border-border bg-card p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <div className="flex items-end gap-2">
+              <Textarea ref={textareaRef} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKeyDown} aria-label="Votre question" aria-invalid={tooLong || undefined} aria-describedby={tooLong ? "chat-length" : undefined} placeholder={dictation.listening ? "Parlez, je vous écoute…" : "Écrivez votre question…"} className="resize-none overflow-y-auto min-h-[44px] max-h-[200px]" rows={1} data-testid="input-chat-message" />
+              {dictation.supported && (
+                <Button
+                  onClick={() => (dictation.listening ? dictation.stop() : dictation.start())}
+                  variant="outline"
+                  size="icon"
+                  className={`h-11 w-11 ${dictation.listening ? "text-destructive border-destructive/40" : ""}`}
+                  aria-label={dictation.listening ? "Arrêter la dictée" : "Dicter la question"}
+                  aria-pressed={dictation.listening}
+                  title={dictation.listening ? "Arrêter la dictée" : "Dicter la question"}
+                  data-testid="button-dictation"
+                >
+                  {dictation.listening ? <MicOff /> : <Mic />}
+                </Button>
+              )}
+              {answering ? (
+                <Button onClick={() => abortRef.current?.abort()} variant="outline" size="icon" className="h-11 w-11" aria-label="Arrêter la réponse" title="Arrêter la réponse" data-testid="button-stop-message"><Square className="fill-current" /></Button>
+              ) : (
+                <Button onClick={() => submit()} disabled={!input.trim() || tooLong || elsewhere} size="icon" className="h-11 w-11" aria-label="Envoyer" title="Envoyer" data-testid="button-send-message"><Send /></Button>
+              )}
             </div>
-          )}
+            {elsewhere && (
+              <p className="mt-1.5 text-xs text-muted-foreground" data-testid="text-answering-elsewhere">
+                Naturobot répond dans une autre discussion. Vous pourrez envoyer votre question ici dès qu'il aura fini.
+              </p>
+            )}
+            {input.length >= CHAT_MAX_CHARS - 500 && (
+              <p id="chat-length" className={`mt-1.5 text-xs ${tooLong ? "text-destructive" : "text-muted-foreground"}`} data-testid="text-chat-length">
+                {tooLong ? CHAT_TOO_LONG_MESSAGE : `${input.trim().length.toLocaleString("fr-FR")} caractères sur ${CHAT_MAX_CHARS.toLocaleString("fr-FR")}`}
+              </p>
+            )}
+            {/* Lot 5 (N9) — coût affiché sur l'action, au moment de décider */}
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <span className="flex items-start gap-1 text-amber-700 dark:text-amber-300" data-testid="text-disclaimer-sante">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Usage éducatif : ne remplace pas un avis médical. Pour tout problème de santé, orientez vers un professionnel de santé.
+              </span>
+              <span className="hidden lg:inline">Entrée pour envoyer · Maj+Entrée pour une nouvelle ligne</span>
+              {/* Lot 4 (action P4) — transparence sur l'usage IA */}
+              {aiUsage && (
+                <span className="lg:ml-auto" data-testid="text-ai-usage" title="Chaque envoi compte pour une demande à l'IA, comme les générations du Studio">
+                  IA : {aiUsage.today}/{aiUsage.dailyLimit} aujourd'hui · {aiUsage.month} ce mois-ci
+                </span>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
+      <Sheet open={listOpen} onOpenChange={setListOpen}>
+        <SheetContent side="left" className="flex w-80 max-w-[85vw] flex-col gap-4 overflow-y-auto p-4" aria-describedby={undefined}>
+          <SheetTitle className="flex min-h-8 items-center pr-10">Mes discussions</SheetTitle>
+          {list(() => setListOpen(false))}
+        </SheetContent>
+      </Sheet>
       <NewDiscussionDialog open={dialogOpen} onOpenChange={setDialogOpen} onCreated={(d) => navigate(`/app/chat/${d.id}`)} />
     </AppLayout>
   );

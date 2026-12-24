@@ -65,3 +65,22 @@ test("groupPostsByDay — sépare datés et non datés", async () => {
   assert.equal(byDay.get("2026-10-20")?.length, 2);
   assert.equal(undated.length, 1);
 });
+
+test("isPlausibleDate et isOverdue", async () => {
+  const { isPlausibleDate, isOverdue } = await import("./studio-content");
+  assert.deepEqual(["2026-12-24", "0002-12-24", "", "2026-12"].map(isPlausibleDate), [true, false, false, false]);
+  const now = new Date(2026, 11, 24, 9);
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+  assert.equal(isOverdue({ status: "a_publier", publishedAt: at(23, 12) }, now), true);
+  assert.equal(isOverdue({ status: "a_publier", publishedAt: at(24, 0) }, now), false);
+  assert.equal(isOverdue({ status: "publie", publishedAt: at(1, 12) }, now), false);
+  assert.equal(isOverdue({ status: "brouillon", publishedAt: null }, now), false);
+});
+
+test("truncatedNotice nomme les slides coupées", async () => {
+  const { truncatedNotice } = await import("./studio-content");
+  const slides = (...cut: number[]) => [0, 1, 2, 3].map((index) => ({ index, truncated: cut.includes(index) }));
+  assert.equal(truncatedNotice(slides()), null);
+  assert.match(truncatedNotice(slides(2))!, /sur la slide 3 :/);
+  assert.match(truncatedNotice(slides(0, 1, 3))!, /sur les slides 1, 2 et 4 :/);
+});
