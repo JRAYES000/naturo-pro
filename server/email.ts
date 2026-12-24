@@ -113,6 +113,24 @@ export function unverifiedDomainFallback(
 }
 
 /**
+ * Au-delà de deux messages par seconde, tous comptes confondus, Emailit refuse l'envoi : une réservation en
+ * envoie déjà deux d'un coup. On attend son tour au lieu de perdre l'e-mail. Le quota du jour, lui, reste un refus.
+ */
+const TOO_FAST = /too many requests/i;
+const RETRY_WAITS_MS = [1_100, 2_200, 4_400];
+
+async function sendInTurn(...args: Parameters<typeof sendEmailOnce>): Promise<SendResult> {
+  let res = await sendEmailOnce(...args);
+  for (const ms of RETRY_WAITS_MS) {
+    if (res.ok || !TOO_FAST.test(res.error)) break;
+    // Un écart au hasard : deux messages refusés ensemble ne reviennent pas ensemble.
+    await new Promise((resolve) => setTimeout(resolve, ms + Math.random() * 500));
+    res = await sendEmailOnce(...args);
+  }
+  return res;
+}
+
+/**
  * Envoi bas-niveau d'un email via Resend (avec pièces jointes optionnelles).
  * Si le domaine d'expédition de la praticienne n'est pas vérifié, renvoie par la
  * config système (voir `unverifiedDomainFallback`), sauf avec `noSystemFallback`.
@@ -126,11 +144,11 @@ export async function sendEmail(
   attachments?: EmailAttachment[],
   headers?: Record<string, string>,
 ): Promise<SendResult> {
-  let res = await sendEmailOnce(cfg, to, subject, html, text, attachments, headers);
+  let res = await sendInTurn(cfg, to, subject, html, text, attachments, headers);
   const fallback = res.ok || cfg.noSystemFallback ? null : unverifiedDomainFallback(cfg, res.error, getSystemEmailConfig());
   if (fallback) {
     console.warn(`[email] domaine non vérifié chez Resend user=${cfg.ownerId ?? "?"} : envoi par la configuration système`);
-    res = await sendEmailOnce(fallback, to, subject, html, text, attachments, headers);
+    res = await sendInTurn(fallback, to, subject, html, text, attachments, headers);
   }
   await noteResult(cfg, res);
   return res;

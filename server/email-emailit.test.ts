@@ -36,6 +36,34 @@ test("Emailit : erreur HTTP remontée", async () => {
   assert.deepEqual(await sendEmail(CFG, "a@b.fr", "S", "<p>x</p>"), { ok: false, error: "domain not verified" });
 });
 
+test("Emailit : trop de messages dans la seconde, l'envoi attend son tour ; quota du jour atteint, il échoue", async (t) => {
+  const waits: number[] = [];
+  t.mock.method(globalThis, "setTimeout", ((fn: () => void, ms: number) => { waits.push(ms); queueMicrotask(fn); return 0; }) as any);
+  const answers: Array<[number, any]> = [];
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", (async () => {
+    calls++;
+    const [status, body] = answers.shift() ?? [200, { id: "em_1" }];
+    return new Response(JSON.stringify(body), { status });
+  }) as any);
+  const tooFast: [number, any] = [429, { error: "Rate limit exceeded", message: "Too many requests. Maximum 2 messages per second allowed.", retry_after: 1 }];
+
+  answers.push(tooFast, tooFast);
+  assert.deepEqual(await sendEmail(CFG, "a@b.fr", "S", "<p>x</p>"), { ok: true, id: "em_1" });
+  assert.equal(calls, 3);
+  assert.ok(waits.length === 2 && waits[0] >= 1_000 && waits[1] > waits[0], `attentes : ${waits}`);
+
+  calls = 0;
+  answers.push(...Array(9).fill(tooFast));
+  assert.equal((await sendEmail(CFG, "a@b.fr", "S", "<p>x</p>")).ok, false);
+  assert.equal(calls, 4);
+
+  calls = 0;
+  answers.splice(0, 9, [429, { error: "Daily limit exceeded", message: "Daily sending limit of 5000 messages has been reached." }]);
+  assert.equal((await sendEmail(CFG, "a@b.fr", "S", "<p>x</p>")).ok, false);
+  assert.equal(calls, 1);
+});
+
 test("config système : Emailit prioritaire, repli Resend, sinon null", () => {
   const keep = { ...process.env };
   delete process.env.EMAILIT_API_KEY; delete process.env.RESEND_API_KEY;
