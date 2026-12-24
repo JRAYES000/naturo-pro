@@ -59,7 +59,7 @@ a { color:var(--primary); }
 .error { background:#fdeceb; border-color:#f0b4b0; color:#8f1d14; }
 .info { background:var(--card); border-color:var(--line); }
 .btn, button { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:10px 18px; border:1px solid transparent;
-  border-radius:10px; font:700 16px/1.3 inherit; font-family:inherit; text-align:center; text-decoration:none; cursor:pointer; }
+  border-radius:10px; font-family:inherit; font-size:16px; font-weight:700; line-height:1.3; text-align:center; text-decoration:none; cursor:pointer; }
 .primary { background:var(--primary); color:#fff; }
 .primary:hover { background:var(--primary-hover); }
 .secondary { background:var(--card); color:var(--primary); border-color:var(--field); }
