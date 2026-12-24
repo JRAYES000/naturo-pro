@@ -5,7 +5,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { shortName, referralStatus } from "./referral";
-import { rewardReferral, REFERRAL_REWARD_CENTS } from "../referral-reward";
+import { grantFreeMonth, rewardReferral, REFERRAL_REWARD_CENTS } from "../referral-reward";
 import { storage } from "../storage";
 
 test("nom abrégé de la marraine et statut des filleules", () => {
@@ -90,4 +90,12 @@ test("récompense : un mois offert à chacune, une seule fois (crédit Stripe ou
     if (avant === undefined) delete process.env.STRIPE_SUBSCRIPTION_SECRET_KEY;
     else process.env.STRIPE_SUBSCRIPTION_SECRET_KEY = avant;
   }
+});
+
+test("récompense : un essai sans date de fin reste illimité", async () => {
+  const now = Date.now();
+  const u = await storage.createUser({ email: `illim-${now}@example.invalid`, passwordHash: "x", name: "Illimitée", slug: `illim-${now}`, createdAt: now, plan: "trial", trialEndsAt: null } as any);
+  ids.push(u.id);
+  assert.deepEqual(await grantFreeMonth(u, "test"), { mode: "skipped" });
+  assert.equal((await storage.getUserById(u.id))!.trialEndsAt, null);
 });

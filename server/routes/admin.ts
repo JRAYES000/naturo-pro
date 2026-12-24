@@ -1,17 +1,10 @@
 /**
- * server/routes/admin.ts — domaine Admin
+ * server/routes/admin.ts — administration : comptes, prolongation d'essai, connexion à la
+ * place d'une praticienne, événements de conversion.
  *
- * Extrait de server/routes.ts (Phase 4.0 — split par domaine). Handlers verbatim,
- * comportement strictement identique. Regroupe les DEUX blocs admin qui étaient
- * séparés dans routes.ts :
- *   - GET /api/admin/email-log         (scoped user courant, requireAuth seul)
- *   - /api/admin/users* + impersonate + extend-trial + /api/admin/me (requireAuth+requireAdmin)
- *
- * Le rate-limit admin reste appliqué côté routes.ts via `app.use("/api/admin", adminLimiter)`
- * (middleware de chemin, en amont) → pas besoin de ctx ici.
- *
- * NB : dans GET /api/admin/email-log, l'import dynamique `./storage` de routes.ts devient
- * `../storage` (le module est un niveau plus profond) — ajustement de chemin, pas de comportement.
+ * Tout passe par requireAuth + requireAdmin (liste ADMIN_EMAILS), sauf GET /api/admin/me, qui
+ * dit seulement si le compte courant est administrateur. La limite de débit est posée en amont
+ * sur /api/admin (server/routes/index.ts).
  */
 
 import type { Express } from "express";
@@ -24,11 +17,10 @@ import {
 } from "../auth";
 import { publicUser } from "./helpers/tokens";
 
-export function registerAdminRoutes(app: Express): void {
-  // ---------- ADMIN (Phase 3 Lot 4) ----------
-  // Toutes les routes ci-dessous nécessitent requireAuth + requireAdmin.
-  // L'admin est défini par la whitelist ADMIN_EMAILS (défaut: jrayes000@gmail.com).
+/** Une connexion à la place d'une praticienne sert à dépanner : une heure, pas trente jours. */
+export const IMPERSONATION_TTL_MS = 60 * 60 * 1000;
 
+export function registerAdminRoutes(app: Express): void {
   const patchAdminUserSchema = z.object({
     // "free" = socle gratuit à vie (Lot 1, décision 5)
     plan: z.enum(["trial", "active", "free", "suspended"]).optional(),
@@ -61,12 +53,9 @@ export function registerAdminRoutes(app: Express): void {
   app.get("/api/admin/users", requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const limit = Math.max(1, Math.min(500, parseInt(String(req.query.limit ?? "50"), 10) || 50));
     const offset = Math.max(0, parseInt(String(req.query.offset ?? "0"), 10) || 0);
-    const all = await storage.listAllUsers();
-    const total = all.length;
-    const slice = all.slice(offset, offset + limit);
-    const enriched = await Promise.all(slice.map(userWithStats));
+    const [list, total] = await Promise.all([storage.listUsersForAdmin(limit, offset), storage.countUsers()]);
     res.setHeader("X-Total-Count", String(total));
-    res.json({ users: enriched, total });
+    res.json({ users: list, total });
   });
 
   app.get("/api/admin/users/:id", requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
@@ -82,6 +71,11 @@ export function registerAdminRoutes(app: Express): void {
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
     const existing = await storage.getUserById(id);
     if (!existing) return res.status(404).json({ message: "Utilisateur introuvable" });
+    // Stripe continue de prélever : la remettre en essai ou en gratuit lui couperait l'accès
+    // tout en la laissant payer.
+    if (existing.plan === "active" && existing.stripeSubscriptionId && ["trial", "free"].includes(parsed.data.plan ?? "")) {
+      return res.status(409).json({ message: "Ce compte a un abonnement en cours. Résiliez-le d'abord dans Stripe : la formule changera toute seule." });
+    }
     const updated = await storage.updateUser(id, parsed.data as any);
     res.json({ user: await userWithStats(updated) });
   });
@@ -90,10 +84,10 @@ export function registerAdminRoutes(app: Express): void {
     const id = Number(req.params.id);
     const target = await storage.getUserById(id);
     if (!target) return res.status(404).json({ message: "Utilisateur introuvable" });
-    const adminUser = await storage.getUserById(req.userId!);
-    console.log(`[admin][impersonate] admin=${adminUser?.email || req.userId} impersonates user=${target.email} (id=${target.id})`);
-    const token = await createSessionFor(target.id);
-    setSessionCookie(res, token);
+    // Trace d'abord : sans elle, pas de connexion.
+    await storage.createAnalyticsEvent(req.userId!, "impersonation", { targetId: target.id, targetName: target.name });
+    const token = await createSessionFor(target.id, IMPERSONATION_TTL_MS);
+    setSessionCookie(res, token, IMPERSONATION_TTL_MS);
     res.json({ user: publicUser(target), token });
   });
 
@@ -103,8 +97,18 @@ export function registerAdminRoutes(app: Express): void {
     if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
     const target = await storage.getUserById(id);
     if (!target) return res.status(404).json({ message: "Utilisateur introuvable" });
+    if (target.plan === "active") {
+      return res.status(409).json({ message: "Ce compte est abonné, il n'y a pas d'essai à prolonger." });
+    }
+    if (target.plan === "suspended") {
+      return res.status(409).json({ message: "Ce compte est suspendu. Changez d'abord sa formule." });
+    }
     const now = Date.now();
-    const base = Math.max(now, (target as any).trialEndsAt || 0);
+    if (target.plan === "trial" && !target.trialEndsAt) {
+      return res.status(409).json({ message: "Cet essai n'a pas de date de fin, il n'y a rien à prolonger." });
+    }
+    // Compte gratuit : l'ancienne date de fin est passée, l'essai repart d'aujourd'hui.
+    const base = Math.max(now, target.trialEndsAt || 0);
     const newEnd = base + parsed.data.days * 24 * 60 * 60 * 1000;
     const updated = await storage.updateUser(id, { plan: "trial", trialEndsAt: newEnd } as any);
     res.json({ user: await userWithStats(updated) });
@@ -116,7 +120,7 @@ export function registerAdminRoutes(app: Express): void {
     res.json({ isAdmin: isAdminEmail(u?.email) });
   });
 
-  // Lot 1 (action 9) — tableau de bord des 5 événements de conversion :
+  // Lot 1 (action 9) — tableau de bord des événements de conversion :
   // totaux depuis l'origine + sur 30 jours, et les derniers événements reçus.
   app.get("/api/admin/analytics", requireAuth, requireAdmin, async (_req: AuthedRequest, res) => {
     const THIRTY_D = 30 * 24 * 60 * 60 * 1000;
