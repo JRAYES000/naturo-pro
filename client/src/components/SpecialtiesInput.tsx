@@ -69,7 +69,7 @@ export function SpecialtiesInput({
             <button
               type="button"
               onClick={() => removeTag(idx)}
-              className="hover:text-destructive tactile:-my-1 tactile:-mr-2 tactile:p-2"
+              className="inline-flex items-center justify-center hover:text-destructive tactile:-my-1 tactile:-mr-2.5 tactile:h-11 tactile:w-11"
               aria-label={`Retirer ${tag}`}
               data-testid={`button-remove-specialty-${idx}`}
             >

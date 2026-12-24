@@ -68,6 +68,9 @@ export function publicProfile(u: any, categories: AppointmentCategory[]) {
 const placeOf = (appt: { location?: string | null }, cat: { location?: string | null } | null | undefined, u: any) =>
   appointmentPlace(appt.location || cat?.location, { address: u?.address, city: cityOf(u) });
 
+/** Date seule sur sa ligne, avec sa majuscule. */
+const dayLine = (appt: { startAt: number }) => `<strong class="day">${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong>`;
+
 const sendPage = (res: Response, status: number, ...args: Parameters<typeof htmlFeedbackPage>) =>
   res.status(status).type("html").send(htmlFeedbackPage(...args));
 
@@ -205,7 +208,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
       const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
       const token = await storage.ensureCancelToken(appt.id);
       return sendPage(res, 200, "success", "Votre rendez-vous est confirmé",
-        `<strong>${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong><br>${escapeHtmlMin(placeOf(appt, cat, u).label)}<br>avec ${nom}</p>` +
+        `${dayLine(appt)}${escapeHtmlMin(placeOf(appt, cat, u).label)}<br>avec ${nom}</p>` +
           `<p>Votre acompte${acompteEncaisse(appt) ? ` de ${formatTarif(acompteEncaisse(appt))}` : ""} est bien reçu.`,
         [{ href: managePath(token), label: "Gérer mon rendez-vous" }]);
     };
@@ -269,7 +272,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     }
     const gerer = { href: managePath(await storage.ensureCancelToken(appt.id)), label: "Déplacer ou annuler", secondary: true };
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-    const detail = `${date}<br>${escapeHtmlMin(placeOf(appt, cat, u).label)}${u ? `<br>avec ${escapeHtmlMin(nameOf(u))}` : ""}`;
+    const detail = `${dayLine(appt)}${escapeHtmlMin(placeOf(appt, cat, u).label)}${u ? `<br>avec ${escapeHtmlMin(nameOf(u))}` : ""}`;
     return appt.clientConfirmedAt
       ? sendPage(res, 200, "success", "Votre venue est confirmée", detail, [gerer])
       : sendPage(res, 200, "info", "Serez-vous présente ?", detail,

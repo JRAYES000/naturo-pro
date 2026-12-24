@@ -34,6 +34,7 @@ export function htmlFeedbackPage(
     // Même dessin que PublicMessage, la page suivante du parcours.
     css: `body { background:#f7f4ed; } h1 { font-size:24px; }
 .badge { display:inline-flex; padding:12px; border-radius:50%; margin-bottom:12px; } .badge .icon { width:24px; height:24px; margin:0; }
+.day { display:block; } .day::first-letter { text-transform:uppercase; }
 .badge.info { background:var(--soft); color:var(--primary); }
 .center .actions { flex-direction:column; align-items:stretch; margin-top:24px; } .actions .btn, .actions button { width:100%; min-height:48px; }
 main.wrap { display:flex; flex-direction:column; justify-content:center; min-height:100vh; }`,
