@@ -27,10 +27,10 @@ export function SettingSwitch({ id, title, description, checked, disabled, onCha
   return (
     <div className="flex items-center justify-between gap-4">
       <div className="min-w-0">
-        <label htmlFor={id} className="cursor-pointer font-semibold">{title}</label>
+        <label id={`${id}-label`} htmlFor={id} className="cursor-pointer font-semibold">{title}</label>
         {description && <p id={`${id}-help`} className="text-sm text-muted-foreground">{description}</p>}
       </div>
-      <Switch id={id} aria-describedby={description ? `${id}-help` : undefined} checked={checked} disabled={disabled} onCheckedChange={onChange} data-testid={testid} />
+      <Switch id={id} aria-labelledby={`${id}-label`} aria-describedby={description ? `${id}-help` : undefined} checked={checked} disabled={disabled} onCheckedChange={onChange} data-testid={testid} />
     </div>
   );
 }

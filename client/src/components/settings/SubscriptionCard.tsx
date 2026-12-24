@@ -36,7 +36,7 @@ function SubscriptionState({ status }: { status: BillingStatus }) {
     return status.subscription ? <Subscribed subscription={status.subscription} /> : (
       <div className="space-y-1 text-sm">
         <p className="font-semibold" data-testid="text-plan">Accès complet</p>
-        <p className="text-muted-foreground">Il a été ouvert par l'équipe Naturo Pro : aucun abonnement par carte n'est en cours, rien n'est prélevé.</p>
+        <p className="text-muted-foreground">Il a été ouvert par l'équipe Naturo Pro : aucun abonnement par carte n'est en cours, rien n'est prélevé.</p>
       </div>
     );
   }

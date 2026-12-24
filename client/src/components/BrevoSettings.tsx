@@ -82,7 +82,7 @@ export function BrevoSettings() {
   return (
     <div className="card-naturo space-y-4" data-testid="section-brevo">
       <div className="flex items-center gap-2">
-        <MessageSquareText className="h-5 w-5 text-heading" />
+        <MessageSquareText className="h-5 w-5 shrink-0 text-heading" />
         <h3 className="text-lg">Rappels par SMS et newsletter (Brevo)</h3>
       </div>
       {isError && !data ? <LoadError what="votre compte Brevo" error={error} onRetry={refetch} card={false} />

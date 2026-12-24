@@ -163,7 +163,7 @@ export default function Settings() {
       <HelpNote>
         <p>Vous réglez ici, une fois pour toutes, ce qui fait tourner l'application au quotidien.</p>
         <ul>
-          <li><strong>Les champs</strong> attendent le bouton « Enregistrer », qui apparaît en bas de l'écran dès que vous modifiez quelque chose.</li>
+          <li><strong>Les champs</strong> attendent le bouton « Enregistrer », qui apparaît en bas de l'écran dès que vous modifiez quelque chose.</li>
           <li><strong>Les interrupteurs</strong> s'enregistrent tout de suite.</li>
         </ul>
         <HelpTip>Pas besoin de tout remplir d'un coup. Commencez par l'envoi de vos e-mails, puis la facturation si vous éditez des factures.</HelpTip>
@@ -220,9 +220,11 @@ export default function Settings() {
               icon={Mail}
               title="Rappels et e-mails"
               testid="card-emails"
-              description="La veille du rendez-vous, vos clientes reçoivent un rappel avec les boutons « Confirmer » et « Annuler ». Les messages partent par votre compte Resend."
+              description="La veille du rendez-vous, vos clientes reçoivent un rappel avec les boutons « Confirmer » et « Annuler ». Les messages partent par votre compte Resend."
             >
-              {user.hasFullAccess && <RemindersState hour={user.reminderHourLocal ?? 10} />}
+              {user.hasFullAccess
+                ? <RemindersState hour={user.reminderHourLocal ?? 10} />
+                : !(user.hasResendApiKey && user.emailFromAddress) && <StateLine testid="text-reminders-state">{NO_SENDER}</StateLine>}
               <div className="space-y-4">
                 <div>
                   <DraftInput
@@ -252,7 +254,7 @@ export default function Settings() {
                   <DraftInput form={form} name="emailFromName" label="Nom d'expéditeur" optional placeholder="Nom de votre cabinet" testid="input-email-from-name" />
                   <DraftInput
                     form={form} name="emailReplyTo" label="Adresse de réponse" optional inputMode="email" placeholder="vous@votre-domaine.fr" className="sm:col-span-2" testid="input-email-reply-to"
-                    help="Quand une cliente répond à un message automatique, sa réponse arrive ici. Utile si votre expéditeur est un « noreply@ »."
+                    help="Quand une cliente répond à un message automatique, sa réponse arrive ici. Utile si votre expéditeur est un « noreply@ »."
                   />
                 </div>
               </div>
@@ -283,7 +285,7 @@ export default function Settings() {
             >
               <DraftInput
                 form={form} name="googleReviewUrl" label="Lien d'avis Google" inputMode="url" placeholder="https://g.page/r/…/review" testid="input-google-review-url"
-                help="Sur votre fiche d'établissement Google, bouton « Demander des avis »."
+                help="Sur votre fiche d'établissement Google, bouton « Demander des avis »."
               />
               <div className="border-t pt-5">
                 <SettingSwitch id="switch-review-request" title="Demander un avis après le rendez-vous" testid="switch-review-request" {...switchProps("reviewRequestEnabled")} />
@@ -313,7 +315,7 @@ export default function Settings() {
                 <DraftInput
                   form={form} name="stripeSecretKey" label="Clé secrète Stripe" type="password" autoComplete="new-password" testid="input-stripe-key"
                   placeholder={user.hasStripeSecretKey ? "Clé enregistrée. Saisissez-en une autre pour la remplacer." : "sk_live_…"}
-                  help="Pour encaisser vos clientes, collez la clé sk_live_…. La clé sk_test_… sert seulement à essayer. Vous la trouvez dans Stripe : Développeurs, puis Clés API."
+                  help="Pour encaisser vos clientes, collez la clé qui commence par sk_live_ ; celle en sk_test_ sert seulement à essayer. Vous la trouvez dans Stripe : Développeurs, puis Clés API."
                 />
                 {user.hasStripeSecretKey && (
                   <div className="mt-1.5 text-sm">
@@ -329,7 +331,7 @@ export default function Settings() {
               <Field
                 label="Acompte demandé (% du tarif)"
                 error={form.errorOf("stripeDepositPercent")}
-                help="0 : réservation sans paiement. Avec 30, la cliente paie 30 % du tarif et son rendez-vous est confirmé une fois payé. Sans effet sur une prestation sans tarif."
+                help="0 : réservation sans paiement. Avec 30, la cliente paie 30 % du tarif et son rendez-vous est confirmé une fois payé. Sans effet sur une prestation sans tarif."
               >
                 <NumberField
                   id={fieldId("stripeDepositPercent")} className="max-w-32"
@@ -382,7 +384,10 @@ function useSections(loaded: boolean) {
   useEffect(() => {
     if (!target || !loaded) return;
     reach(target, false);
-    if (!busy) setTarget(null);
+    if (busy) return;
+    // Les cartes lancent leurs lectures juste après l'affichage : attendre un vrai calme.
+    const calm = setTimeout(() => { reach(target, false); setTarget(null); }, 400);
+    return () => clearTimeout(calm);
   }, [target, loaded, busy]);
   useEffect(() => {
     if (!target) return;
@@ -424,6 +429,8 @@ function StateLine({ ok = false, testid, children }: { ok?: boolean; testid: str
   );
 }
 
+const NO_SENDER = "Rappels inactifs : ajoutez votre clé et votre adresse d'expéditeur.";
+
 /** Même règle que la page Rappels : sans clé ni adresse d'expéditeur, rien ne part. */
 function RemindersState({ hour }: { hour: number }) {
   const { data } = useQuery<{ active: boolean; reason: string | null }>({ queryKey: ["/api/reminders/stats"] });
@@ -433,7 +440,7 @@ function RemindersState({ hour }: { hour: number }) {
     <StateLine testid="text-reminders-state">
       {data.reason === "disabled"
         ? "Rappels désactivés : vos clientes ne reçoivent rien la veille."
-        : "Rappels inactifs : ajoutez votre clé et votre adresse d'expéditeur."}
+        : NO_SENDER}
     </StateLine>
   );
 }

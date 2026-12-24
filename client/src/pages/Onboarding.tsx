@@ -156,7 +156,7 @@ export default function Onboarding() {
       <div className="mx-auto w-full max-w-2xl">
         <h1 className="text-2xl sm:text-3xl">Préparez votre page de réservation</h1>
         <p className="mb-6 mt-1 text-muted-foreground">
-          Elle est déjà en ligne avec des exemples : mettez-y vos informations avant de partager votre lien.
+          Elle est déjà en ligne avec des exemples : remplacez-les avant de partager votre lien.
         </p>
 
         <div className="mb-6">
