@@ -13,6 +13,9 @@
  * Tout le reste est payant — en particulier toute donnée de santé (décision 6).
  */
 
+/** Durée de l'essai à l'inscription : seule source, textes compris. */
+export const TRIAL_DAYS = 30;
+
 export type PlanFields = { plan: string | null; trialEndsAt: number | null };
 
 /** Accès complet : abonné payant, ou essai encore en cours. */

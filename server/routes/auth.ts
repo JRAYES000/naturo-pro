@@ -35,6 +35,7 @@ import {
 import { slugify, publicUser } from "./helpers/tokens";
 import { recordEvent } from "../analytics";
 import { signChallenge } from "../totp";
+import { TRIAL_DAYS } from "@shared/plan-access";
 import type { RouteContext } from "./_context";
 
 export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
@@ -63,7 +64,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
     while (await storage.getUserBySlug(slug)) { slug = `${baseSlug}-${n++}`; }
 
     const now = Date.now();
-    const trialEndsAt = now + 30 * 24 * 60 * 60 * 1000; // 30 jours
+    const trialEndsAt = now + TRIAL_DAYS * 24 * 60 * 60 * 1000;
     const verifyToken = randomBytes(32).toString("hex");
     const verifyExpiresAt = now + 24 * 60 * 60 * 1000; // 24 h
 

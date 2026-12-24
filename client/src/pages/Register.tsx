@@ -11,6 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/lib/auth";
+import { TRIAL_DAYS } from "@shared/plan-access";
 
 const schema = z.object({
   name: z.string().min(2, "Nom trop court"),
@@ -95,7 +96,7 @@ export default function Register() {
             </form>
           </Form>
           <p className="mt-4 text-center text-xs text-muted-foreground">
-            Essai gratuit 7 jours, sans engagement, sans carte bancaire.
+            Essai de {TRIAL_DAYS} jours avec toutes les fonctions, sans carte bancaire.
           </p>
           {/* Lot 1 (action 11, décision 6) — mention obligatoire de la purge des
               comptes gratuits inactifs, affichée à l'inscription. */}

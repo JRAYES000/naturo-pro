@@ -1,40 +1,32 @@
-/**
- * server/routes/helpers/html.ts
- *
- * Helpers HTML pour les pages publiques de feedback (confirm/cancel).
- * Extrait de server/routes.ts (Phase 4.0 — split par domaine). Comportement identique.
- */
+/** Pages de retour des liens reçus par e-mail (présence, annulation, paiement). */
+import { escapeHtml, htmlPage, noticeIcon, type NoticeTone } from "../../html-shell";
 
-export function escapeHtmlMin(s: string): string {
-  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export { escapeHtml as escapeHtmlMin };
+
+export interface FeedbackAction {
+  href: string;
+  label: string;
+  /** Une seule action principale par page. */
+  secondary?: boolean;
 }
 
+/** `message` est inséré tel quel : échapper les données avant. */
 export function htmlFeedbackPage(
-  variant: "success" | "warning" | "error",
+  tone: Exclude<NoticeTone, "info">,
   title: string,
   message: string,
+  actions: FeedbackAction[] = [],
 ): string {
-  const colors = {
-    success: { bg: "#d1f0e0", border: "#186749", text: "#0f4d35", icon: "✓" },
-    warning: { bg: "#fff4d6", border: "#b8860b", text: "#7a5800", icon: "⚠" },
-    error:   { bg: "#fde2e2", border: "#c0392b", text: "#922020", icon: "✕" },
-  }[variant];
-  return `<!doctype html>
-<html lang="fr"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtmlMin(title)}</title>
-<style>
-  body { margin:0; padding:0; min-height:100vh; background:#f7faf9; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; display:flex; align-items:center; justify-content:center; }
-  .card { max-width:480px; width:90%; margin:24px; background:#fff; border-radius:14px; box-shadow:0 2px 12px rgba(0,0,0,0.06); overflow:hidden; }
-  .head { padding:32px 28px 20px; text-align:center; background:${colors.bg}; border-bottom:3px solid ${colors.border}; }
-  .icon { display:inline-flex; align-items:center; justify-content:center; width:56px; height:56px; border-radius:50%; background:${colors.border}; color:#fff; font-size:32px; font-weight:700; margin-bottom:12px; }
-  h1 { margin:0; font-size:20px; color:${colors.text}; font-weight:700; }
-  .body { padding:24px 28px 32px; text-align:center; color:#1a1a1a; line-height:1.6; font-size:15px; }
-  .footer { padding:14px; text-align:center; font-size:12px; color:#6b7a76; background:#f9fbfa; }
-</style></head>
-<body><div class="card">
-  <div class="head"><div class="icon">${colors.icon}</div><h1>${escapeHtmlMin(title)}</h1></div>
-  <div class="body">${message}</div>
-  <div class="footer">Naturo Pro — cabinet de naturopathie</div>
-</div></body></html>`;
+  const buttons = actions
+    .map((a) => `<a class="btn ${a.secondary ? "secondary" : "primary"}" href="${escapeHtml(a.href)}">${escapeHtml(a.label)}</a>`)
+    .join("");
+  return htmlPage({
+    title,
+    narrow: true,
+    css: `.badge { display:inline-flex; padding:12px; border:1px solid; border-radius:50%; margin-bottom:12px; } .badge .icon { width:28px; height:28px; margin:0; }
+main.wrap { display:flex; flex-direction:column; justify-content:center; min-height:100vh; }`,
+    body: `<div class="card center"><div class="badge ${tone}">${noticeIcon(tone)}</div>
+<h1>${escapeHtml(title)}</h1>
+<p>${message}</p>${buttons ? `\n<div class="actions">${buttons}</div>` : ""}</div>`,
+  });
 }
