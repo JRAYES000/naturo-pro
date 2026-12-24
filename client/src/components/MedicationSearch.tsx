@@ -7,6 +7,7 @@ import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Pill } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { formatDateCabinet } from "@/lib/format";
 import { apiRequest } from "@/lib/queryClient";
 
 interface MedicationResult { cis: string; name: string; form: string | null; routes: string | null; holder: string | null; commercialized: boolean }
@@ -39,7 +40,7 @@ export function MedicationSearch({ onPick }: { onPick: (name: string) => void })
           aria-label="Rechercher un médicament dans la base publique" data-testid="input-medication-search" />
       </div>
       {results.length > 0 && (
-        <ul className="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto rounded-md border bg-popover shadow-md" aria-label="Médicaments trouvés">
+        <ul className="surface-overlay absolute z-20 mt-1 w-full max-h-64 overflow-y-auto rounded-md" aria-label="Médicaments trouvés">
           {results.map((m) => (
             <li key={m.cis}>
               <button type="button"
@@ -58,7 +59,7 @@ export function MedicationSearch({ onPick }: { onPick: (name: string) => void })
       <p id={helpId} role="status" className={`text-sm ${isError ? "text-destructive" : "text-muted-foreground"} ${status ? "mt-1" : ""}`}>{status}</p>
       {data?.source?.updatedAt && (
         <p className="mt-1 text-xs text-muted-foreground">
-          Source : base de données publique des médicaments (ANSM), copie du {new Date(data.source.updatedAt).toLocaleDateString("fr-FR")}.
+          Source : base de données publique des médicaments (ANSM), copie du {formatDateCabinet(data.source.updatedAt)}.
         </p>
       )}
     </div>
