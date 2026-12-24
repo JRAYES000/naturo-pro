@@ -6,8 +6,9 @@
  * naturopathie en France et des exemples de formulations alternatives.
  * Contenu informatif — ne remplace pas un conseil juridique.
  */
-import { Scale, Ban, Check, AlertTriangle } from "lucide-react";
+import { Scale, Ban, Check } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
+import { Notice } from "@/components/Notice";
 import { SubNav, RESSOURCES_TABS } from "@/components/SubNav";
 import { PageHeader } from "@/components/PageHeader";
 
@@ -69,13 +70,12 @@ export default function CadreLegal() {
         subtitle="Les repères pour exercer la naturopathie dans le cadre du bien-être, en France."
       />
 
-      <div className="mb-8 flex items-start gap-2 rounded-lg bg-amber-100 px-4 py-3 text-sm text-amber-900" data-testid="text-cadre-legal-disclaimer">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <span>
+      <Notice tone="warning" className="mb-8" testid="text-cadre-legal-disclaimer">
+        <span className="font-normal">
           Ce guide est un <strong>rappel pédagogique</strong>, pas un conseil juridique. En cas de doute sur une
           situation précise, rapprochez-vous de votre syndicat professionnel (OMNES, SPN…) ou d'un avocat.
         </span>
-      </div>
+      </Notice>
 
       <div className="card-naturo">
         <h2 className="text-xl">Le principe</h2>

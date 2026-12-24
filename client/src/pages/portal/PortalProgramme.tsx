@@ -2,16 +2,18 @@
  * Espace cliente — programme d'hygiène de vie par étapes : l'étape du jour en tête,
  * puis le relevé du jour (suivi, énergie, remarque) et les autres étapes.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
-import { ArrowLeft, CheckCircle2, Flame, Info } from "lucide-react";
+import { ArrowLeft, CalendarDays, CheckCircle2, Flame, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/Field";
 import { Loading } from "@/components/Loading";
+import { Notice } from "@/components/Notice";
 import { PractitionerHeader } from "@/components/PractitionerHeader";
-import { CABINET_TZ } from "@/lib/format";
+import { CABINET_TZ, formatJourCabinet, premierDuMois } from "@/lib/format";
+import { programmeTiming } from "@/lib/portal";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { PortalFailure } from "./PortalFailure";
@@ -33,7 +35,8 @@ const ADHERENCE = [
   { v: 0, label: "Pas aujourd'hui" },
 ];
 /** Date civile, sans heure : midi UTC tombe le même jour au cabinet. */
-const day = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ, weekday: "short", day: "numeric", month: "long" });
+const noon = (d: string) => new Date(`${d}T12:00:00Z`);
+const day = (d: string) => premierDuMois(noon(d).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ, weekday: "short", day: "numeric", month: "long" }));
 
 const CHOICE = "rounded-md border text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11";
 const choice = (on: boolean) => (on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background text-foreground hover:bg-secondary");
@@ -42,7 +45,7 @@ function StageCard({ stage, current }: { stage: Stage; current: boolean }) {
   return (
     <section className={`card-naturo ${current ? "border-primary" : ""}`}>
       {current && <p className="text-sm font-bold text-primary">Étape en cours</p>}
-      <h2 className="[overflow-wrap:anywhere]">{stage.section}</h2>
+      <h2 className={`text-lg [overflow-wrap:anywhere] ${current ? "mt-0.5" : ""}`}>{stage.section}</h2>
       {stage.start && stage.end && <p className="text-sm text-muted-foreground">Du {day(stage.start)} au {day(stage.end)}</p>}
       <ul className="mt-3 list-disc space-y-1.5 pl-5">
         {stage.items.map((it, i) => <li key={i} className="[overflow-wrap:anywhere]">{it}</li>)}
@@ -61,6 +64,7 @@ export default function PortalProgramme() {
   const [energy, setEnergy] = useState<number | null>(null);
   const [note, setNote] = useState("");
   const [missing, setMissing] = useState(false);
+  const question = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
     if (todays) { setAdherence(todays.adherence); setEnergy(todays.energy); setNote(todays.note || ""); }
   }, [todays?.day]);
@@ -77,15 +81,25 @@ export default function PortalProgramme() {
     },
   });
   const submit = () => {
-    if (adherence === null) return setMissing(true);
+    if (adherence === null) {
+      setMissing(true);
+      // Au téléphone, la question est plus haut que le bouton : sans cela, l'erreur ne se verrait pas.
+      question.current?.scrollIntoView({ block: "center" });
+      question.current?.querySelector("button")?.focus({ preventScroll: true });
+      return;
+    }
     save.mutate();
   };
 
-  if (isLoading) return <Loading label="Chargement du programme…" />;
+  const tabTitle = data && [data.title, data.practitioner?.name].filter(Boolean).join(" · ");
+  useEffect(() => { if (tabTitle) document.title = tabTitle; }, [tabTitle]);
+
+  if (isLoading) return <main className="flex min-h-screen items-center justify-center leaf-bg"><Loading label="Chargement du programme…" /></main>;
   if (!data) return <PortalFailure error={error} kind="session" onRetry={refetch} />;
 
   const current = data.stages.find((s) => s.index === data.current);
   const others = data.stages.filter((s) => s !== current);
+  const timing = programmeTiming(data.stages, data.today);
 
   return (
     <div className="min-h-screen leaf-bg">
@@ -97,11 +111,18 @@ export default function PortalProgramme() {
         </div>
 
         {current && <StageCard stage={current} current />}
+        {timing && (
+          <Notice icon={CalendarDays} testid="portal-programme-timing">
+            {timing.state === "before"
+              ? `Votre programme commence le ${formatJourCabinet(noon(timing.day))}.`
+              : `Votre programme s'est terminé le ${formatJourCabinet(noon(timing.day))}.${data.practitionerActive ? " Vous pouvez encore remplir votre relevé." : ""}`}
+          </Notice>
+        )}
 
-        {data.practitionerActive ? (
+        {timing?.state === "before" ? null : data.practitionerActive ? (
           <section className="card-naturo space-y-5" data-testid="portal-checkin">
-            <h2>Mon relevé du jour</h2>
-            <fieldset>
+            <h2 className="text-lg">Mon relevé du jour</h2>
+            <fieldset ref={question} aria-describedby={missing ? "releve-erreur" : undefined}>
               <legend className="mb-2 font-semibold">Avez-vous suivi votre programme aujourd'hui ?</legend>
               <div className="grid gap-2 sm:flex sm:flex-wrap">
                 {ADHERENCE.map((a) => (
@@ -111,15 +132,15 @@ export default function PortalProgramme() {
                   </button>
                 ))}
               </div>
-              {missing && <p role="alert" className="mt-2 text-sm text-destructive">Choisissez d'abord une réponse.</p>}
+              {missing && <p id="releve-erreur" role="alert" className="mt-2 text-sm text-destructive">Choisissez d'abord une réponse.</p>}
             </fieldset>
             <fieldset>
               <legend className="font-semibold">Mon énergie <span className="font-normal text-muted-foreground">(facultatif)</span></legend>
               <p className="mb-2 text-sm text-muted-foreground">1 = épuisée, 5 = en pleine forme</p>
-              <div className="flex gap-2">
+              <div className="grid grid-cols-5 gap-2 sm:flex">
                 {[1, 2, 3, 4, 5].map((n) => (
                   <button key={n} type="button" aria-pressed={energy === n} onClick={() => setEnergy(energy === n ? null : n)}
-                    className={`h-10 w-10 tactile:w-11 ${CHOICE} ${choice(energy === n)}`} data-testid={`button-energy-${n}`}>
+                    className={`h-10 w-full sm:w-11 ${CHOICE} ${choice(energy === n)}`} data-testid={`button-energy-${n}`}>
                     {n}
                   </button>
                 ))}
@@ -133,7 +154,7 @@ export default function PortalProgramme() {
             </Button>
             {data.stats.checkinDays > 0 && (
               <p className="flex items-start gap-2 text-sm text-muted-foreground" data-testid="text-adherence">
-                {data.stats.streak > 1 && <Flame className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />}
+                {data.stats.streak > 1 && <Flame className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />}
                 <span>{data.stats.streak > 1 ? `${data.stats.streak} jours d'affilée, suivi` : "Suivi"} à {data.stats.rate} % sur les {data.stats.windowDays} derniers jours</span>
               </p>
             )}

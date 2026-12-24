@@ -7,7 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
-  Archive, ArchiveRestore, ChevronDown, ClipboardList, Copy, Eye, Loader2, MoreHorizontal, Pencil, Plus, Send, Sparkles, Trash2, UserPlus, X,
+  Archive, ArchiveRestore, ChevronDown, ClipboardList, Copy, Eye, Loader2, MoreHorizontal, Pencil, Plus, Send, Sparkles, Trash2, UserPlus,
 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { SubNav, SUIVI_TABS } from "@/components/SubNav";
@@ -15,6 +15,7 @@ import { HelpNote } from "@/components/HelpNote";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { LoadError } from "@/components/LoadError";
+import { Notice } from "@/components/Notice";
 import { Loading } from "@/components/Loading";
 import { FeatureGate } from "@/components/FeatureGate";
 import { Button } from "@/components/ui/button";
@@ -149,7 +150,8 @@ function AnamnesePage() {
         description: `Réponses ajoutées dans : ${Object.keys(applied).map((f) => FIELD_LABELS[f] ?? f).join(", ")}.`,
         variant: "success",
       });
-      if (skipped.length) setDialog({ kind: "view", response, skippedIds: skipped.map((s) => s.id) });
+      const skippedIds = skipped.map((s) => s.id);
+      setDialog((d) => (skippedIds.length || (d?.kind === "view" && d.response.id === response.id) ? { kind: "view", response, skippedIds } : d));
     },
     onError: failed("Report impossible"),
   });
@@ -211,6 +213,11 @@ function AnamnesePage() {
   };
   const close = () => setDialog(null);
 
+  const newTemplate = (testid: string, variant?: "outline") => (
+    <Button variant={variant} onClick={() => setDialog({ kind: "edit", template: "new" })} data-testid={testid}><Plus /> Nouveau modèle</Button>
+  );
+  const noTemplates = templatesQuery.isSuccess && templates.length === 0;
+
   const templateCard = (tpl: AnamnesisTemplate) => {
     const count = parseQuestions(tpl.questions).length;
     return (
@@ -253,11 +260,7 @@ function AnamnesePage() {
         title="Anamnèses"
         subtitle="Vos questionnaires de santé, à envoyer avant la consultation."
         icon={ClipboardList}
-        actions={(
-          <Button variant="outline" onClick={() => setDialog({ kind: "edit", template: "new" })} data-testid="button-new-template">
-            <Plus /> Nouveau modèle
-          </Button>
-        )}
+        actions={noTemplates ? undefined : newTemplate("button-new-template", "outline")}
       />
 
       <HelpNote>
@@ -274,10 +277,10 @@ function AnamnesePage() {
       </HelpNote>
 
       {intentClient && (
-        <div className="mb-6 flex items-center justify-between gap-3 rounded-md bg-secondary px-4 py-2 text-sm text-secondary-foreground" role="status">
-          <span className="min-w-0 [overflow-wrap:anywhere]">Choisissez le questionnaire à envoyer à <strong>{fullName(intentClient)}</strong>.</span>
-          <Button variant="ghost" size="icon" onClick={() => setIntent((i) => ({ ...i, client: null }))} aria-label="Ne plus envoyer à cette cliente"><X /></Button>
-        </div>
+        <Notice className="mb-6" role="status" testid="notice-intent-client"
+          action={<Button variant="outline" size="sm" onClick={() => setIntent((i) => ({ ...i, client: null }))}>Annuler</Button>}>
+          Choisissez le questionnaire à envoyer à {fullName(intentClient)}.
+        </Notice>
       )}
 
       <section aria-labelledby="titre-modeles">
@@ -286,12 +289,12 @@ function AnamnesePage() {
           <Loading variant="list" label="Chargement des modèles…" />
         ) : templatesQuery.isError ? (
           <LoadError what="vos modèles" error={templatesQuery.error} onRetry={templatesQuery.refetch} />
-        ) : templates.length === 0 ? (
+        ) : noTemplates ? (
           <EmptyState
             icon={ClipboardList}
             title="Aucun modèle de questionnaire"
             description="Partez d'un modèle fourni et adaptez ses questions, puis envoyez-le à vos clientes."
-            action={<Button onClick={() => setDialog({ kind: "edit", template: "new" })} data-testid="button-empty-new-template"><Plus /> Créer mon premier modèle</Button>}
+            action={newTemplate("button-empty-new-template")}
             testid="empty-anamnese-templates"
           />
         ) : (
@@ -309,7 +312,7 @@ function AnamnesePage() {
       </section>
 
       {/* Sans modèle ni réponse, la première étape suffit : un second cadre vide n'aiderait pas. */}
-      {!(templatesQuery.isSuccess && !templates.length && responsesQuery.isSuccess && !responses.length) && (
+      {!(noTemplates && responsesQuery.isSuccess && !responses.length) && (
         <section className="mt-10" aria-labelledby="titre-reponses">
           <h2 id="titre-reponses" className="mb-3 text-xl">Réponses reçues</h2>
           {responsesQuery.isPending ? (
@@ -400,7 +403,9 @@ function AnamnesePage() {
       )}
       {dialog?.kind === "share" && <ShareDialog template={dialog.template} clients={clients} initialClientId={dialog.clientId} onClose={close} />}
       {dialog?.kind === "view" && (
-        <ResponseViewDialog response={dialog.response} template={templateOf(dialog.response)} who={whoOf(dialog.response)} skippedIds={dialog.skippedIds} onClose={close} />
+        <ResponseViewDialog response={dialog.response} template={templateOf(dialog.response)} who={whoOf(dialog.response)} skippedIds={dialog.skippedIds}
+          onApply={() => void applyToClient(dialog.response)} applying={applyMut.isPending}
+          onAttach={() => setDialog({ kind: "attach", response: dialog.response })} onClose={close} />
       )}
       {dialog?.kind === "attach" && <AttachDialog response={dialog.response} who={whoOf(dialog.response)} clients={clients} onClose={close} />}
     </AppLayout>

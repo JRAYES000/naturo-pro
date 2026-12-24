@@ -5,7 +5,7 @@ import { Copy, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ClientCombobox } from "@/components/ClientCombobox";
 import { useToast } from "@/hooks/use-toast";
 import { useCopy } from "@/hooks/use-copy";
@@ -76,9 +76,12 @@ export function ShareDialog({ template, clients, initialClientId, onClose }: Sha
                   : "Le lien sert à une seule personne. Elle donnera son nom, et vous pourrez rattacher ses réponses à une fiche."}
               </p>
             </div>
-            <Button onClick={() => createMut.mutate()} disabled={createMut.isPending} className="w-full" data-testid="button-generate-link">
-              {createMut.isPending ? "Préparation…" : client ? `Préparer le lien pour ${client.firstName}` : "Préparer le lien"}
-            </Button>
+            <DialogFooter>
+              <Button variant="outline" onClick={onClose}>Annuler</Button>
+              <Button onClick={() => createMut.mutate()} disabled={createMut.isPending} data-testid="button-generate-link">
+                {createMut.isPending ? "Préparation…" : client ? `Préparer le lien pour ${client.firstName}` : "Préparer le lien"}
+              </Button>
+            </DialogFooter>
           </div>
         ) : (
           <div className="min-w-0 space-y-4">

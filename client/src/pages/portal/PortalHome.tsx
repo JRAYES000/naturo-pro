@@ -2,7 +2,7 @@
  * Espace cliente — tableau de bord : prochains rendez-vous, questionnaires à
  * remplir, programmes, bilans, documents partagés, factures et devis.
  */
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import {
@@ -43,8 +43,8 @@ const NAME = "min-w-0 [overflow-wrap:anywhere]";
 
 function Section({ icon: Icon, title, children, testid }: { icon: LucideIcon; title: string; children: ReactNode; testid: string }) {
   return (
-    <section className="card-naturo" data-testid={testid}>
-      <h2 className="mb-1 flex items-center gap-2"><Icon className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" /> {title}</h2>
+    <section className="card-naturo [&>ul:last-child]:-mb-3" data-testid={testid}>
+      <h2 className="mb-1 flex items-center gap-2 text-lg"><Icon className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" /> {title}</h2>
       {children}
     </section>
   );
@@ -70,7 +70,10 @@ export default function PortalHome() {
     onError: (e: Error) => toast({ title: "Déconnexion impossible", description: e.message, variant: "destructive" }),
   });
 
-  if (isLoading) return <Loading label="Chargement de votre espace…" />;
+  const name = data?.practitioner.name;
+  useEffect(() => { if (name) document.title = `Mon espace cliente · ${name}`; }, [name]);
+
+  if (isLoading) return <main className="flex min-h-screen items-center justify-center leaf-bg"><Loading label="Chargement de votre espace…" /></main>;
   if (!data) return <PortalFailure error={error} kind="session" onRetry={refetch} />;
   const { practitioner } = data;
 
@@ -186,7 +189,7 @@ export default function PortalHome() {
                     <a href={i.url} target="_blank" rel="noreferrer" className={`${ROW_LINK} flex-wrap gap-y-1`}>
                       <span className={NAME}>{DOC_NAMES[i.docType] ?? "Facture"} {i.number} <span className="block font-normal text-muted-foreground">{formatDateCabinet(i.issueDate)}</span></span>
                       <span className="flex flex-wrap items-center gap-2">
-                        <span className="text-right">
+                        <span className="sm:text-right">
                           <span className="font-bold tabular-nums">{formatPrice(i.totalCents)}</span>
                           {i.dueCents > 0 && i.dueCents < i.totalCents && (
                             <span className="block font-normal text-muted-foreground tabular-nums" data-testid={`text-due-${i.id}`}>reste {formatPrice(i.dueCents)}</span>

@@ -7,13 +7,15 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useParams } from "wouter";
+import { Link, useParams } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Check, CheckCircle2, CloudOff, Link2Off, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/Field";
+import { Notice } from "@/components/Notice";
 import { PractitionerHeader } from "@/components/PractitionerHeader";
 import { PublicMessage } from "@/components/PublicMessage";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
@@ -65,7 +67,8 @@ export default function AnamnesePublicPage() {
   if (error?.status === 410) return <AlreadySent practitioner={error.body?.practitioner} />;
   if (error?.status === 404) {
     return (
-      <PublicMessage icon={Link2Off} title="Lien invalide" testid="anamnese-invalid">
+      <PublicMessage icon={Link2Off} title="Ce lien n'est plus valable" testid="anamnese-invalid"
+        action={<Button asChild variant="outline" size="lg"><Link href="/">Revenir à l'accueil</Link></Button>}>
         <p>Ce questionnaire n'existe plus, ou le lien est incomplet.</p>
         <p>Demandez à votre naturopathe de vous le renvoyer.</p>
       </PublicMessage>
@@ -91,6 +94,7 @@ function Page({ practitioner, children }: { practitioner?: Practitioner; childre
           photoUrl={practitioner.photoUrl}
           href={practitioner.slug ? `/p/${practitioner.slug}` : undefined}
           className="max-w-2xl"
+          stickyOnPhone={false}
         />
       )}
       {children}
@@ -104,7 +108,8 @@ function Outcome({ practitioner, title, children }: { practitioner?: Practitione
   useEffect(() => {
     window.scrollTo(0, 0);
     heading.current?.focus();
-  }, []);
+    document.title = title;
+  }, [title]);
   return (
     <Page practitioner={practitioner}>
       <main className="mx-auto max-w-md px-4 py-16 text-center">
@@ -118,7 +123,7 @@ function Outcome({ practitioner, title, children }: { practitioner?: Practitione
 
 const AlreadySent = ({ practitioner }: { practitioner?: Practitioner }) => (
   <Outcome practitioner={practitioner} title="Questionnaire déjà envoyé">
-    Vos réponses sont bien arrivées chez {practitioner?.name ?? "votre naturopathe"}. Vous n'avez rien d'autre à faire.
+    Vos réponses sont bien arrivées chez {practitioner?.name ?? "votre naturopathe"}. Vous pouvez fermer cette page.
   </Outcome>
 );
 
@@ -195,8 +200,9 @@ function QuestionnaireForm({ url, data }: { url: string; data: PublicQuestionnai
     const first = [NAME_FIELD, ...questions.map((q) => q.id)].find((id) => next[id]);
     const block = first && document.querySelector(`[data-question-id="${CSS.escape(first)}"]`);
     if (!block) return;
-    block.scrollIntoView({ block: "center" });
-    block.querySelector<HTMLElement>("input, textarea")?.focus({ preventScroll: true });
+    // Centrée, une question plus haute que l'écran montrerait ses choix sans son intitulé ni l'erreur.
+    block.scrollIntoView({ block: "start" });
+    block.querySelector<HTMLElement>("[role=checkbox], input, textarea")?.focus({ preventScroll: true });
   }
 
   const missingIds = [
@@ -218,7 +224,7 @@ function QuestionnaireForm({ url, data }: { url: string; data: PublicQuestionnai
   if (submitMut.isSuccess) {
     return (
       <Outcome practitioner={practitioner} title="Merci !">
-        Vos réponses sont arrivées chez {practitioner.name}. Vous n'avez rien d'autre à faire.
+        Vos réponses sont arrivées chez {practitioner.name}. Vous pouvez fermer cette page.
       </Outcome>
     );
   }
@@ -229,15 +235,15 @@ function QuestionnaireForm({ url, data }: { url: string; data: PublicQuestionnai
 
   return (
     <Page practitioner={practitioner}>
-      <div className="sticky top-16 z-20 border-b border-border bg-background py-2" data-testid="anamnese-progress">
+      <div className="sticky top-0 z-20 sm:top-16 border-b border-border bg-background py-2" data-testid="anamnese-progress">
         <div className="mx-auto max-w-2xl px-4 sm:px-6">
           <div className="mb-1.5 flex min-h-5 items-center justify-between gap-3 text-xs text-muted-foreground">
-            <span className="font-semibold tabular-nums">{answered} / {total} question{total > 1 ? "s" : ""}</span>
+            <span className="shrink-0 whitespace-nowrap font-semibold tabular-nums">{answered} / {total} question{total > 1 ? "s" : ""}</span>
             <span role="status" data-testid="text-draft-state">
               {draftState === "saved" && current === saved && (
                 <span className="inline-flex items-center gap-1"><Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" /> Réponses gardées</span>
               )}
-              {draftState === "failed" && "Connexion perdue : gardez cette page ouverte"}
+              {draftState === "failed" && "Hors connexion : restez sur la page"}
             </span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label="Questions remplies"
@@ -255,10 +261,11 @@ function QuestionnaireForm({ url, data }: { url: string; data: PublicQuestionnai
           {" "}Les questions marquées d'un <span className="font-bold text-destructive">*</span> sont obligatoires.
           {personal && " Vous pouvez vous arrêter et reprendre plus tard avec le même lien."}
         </p>
+        {!personal && (
+          <Notice className="mt-4" testid="text-no-draft">Remplissez-le en une seule fois : vos réponses ne sont pas gardées avant l'envoi.</Notice>
+        )}
         {resumed && (
-          <p className="mt-4 rounded-md bg-secondary px-3 py-2 text-sm text-secondary-foreground" data-testid="text-draft-resumed">
-            Vos réponses précédentes sont toujours là : reprenez où vous en étiez.
-          </p>
+          <Notice tone="success" className="mt-4" testid="text-draft-resumed">Vos réponses précédentes sont toujours là : reprenez où vous en étiez.</Notice>
         )}
 
         <form onSubmit={handleSubmit} className="mt-8 space-y-4" noValidate>
@@ -306,8 +313,9 @@ function QuestionnaireForm({ url, data }: { url: string; data: PublicQuestionnai
 // ─── Questions ────────────────────────────────────────────────────────────────
 
 function QuestionCard({ id, invalid, children }: { id: string; invalid: boolean; children: ReactNode }) {
+  // Marge de défilement : la barre d'avancement reste en haut, avec l'en-tête sur grand écran.
   return (
-    <div data-question-id={id} className={cn("rounded-lg border bg-card p-4 sm:p-5", invalid ? "border-destructive" : "border-card-border")}>
+    <div data-question-id={id} className={cn("scroll-mt-16 rounded-lg border bg-card p-4 sm:scroll-mt-32 sm:p-5", invalid ? "border-destructive" : "border-card-border")}>
       {children}
     </div>
   );
@@ -323,7 +331,8 @@ function QuestionLabel({ required, children }: { required: boolean; children: Re
 }
 
 const optionClass = "flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-2 py-2 -mx-2 hover:bg-secondary/60";
-const checkClass = "h-5 w-5 shrink-0 accent-primary";
+/** Bouton radio au dessin de `Checkbox`, mais natif : les flèches du clavier passent d'un choix à l'autre. */
+const radioClass = "h-5 w-5 shrink-0 cursor-pointer appearance-none rounded-full border border-primary bg-card checked:border-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2";
 
 function QuestionField({ question: q, index, value, onChange, error }: {
   question: Question;
@@ -356,7 +365,8 @@ function QuestionField({ question: q, index, value, onChange, error }: {
   const described = error ? errorId : undefined;
   return (
     <fieldset className="min-w-0" aria-describedby={described} data-testid={q.type === "scale" ? `range-${q.id}` : undefined}>
-      <legend className="mb-3">{label}</legend>
+      <legend className={error ? "mb-1" : "mb-3"}>{label}</legend>
+      {error && <p id={errorId} role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
 
       {q.type === "scale" && (
         <>
@@ -380,7 +390,7 @@ function QuestionField({ question: q, index, value, onChange, error }: {
 
       {q.type === "choice" && options.map((opt) => (
         <label key={opt} className={optionClass}>
-          <input type="radio" name={q.id} value={opt} checked={value === opt} onChange={() => onChange(opt)} className={checkClass}
+          <input type="radio" name={q.id} value={opt} checked={value === opt} onChange={() => onChange(opt)} className={radioClass}
             aria-invalid={!!error} data-testid={`radio-${q.id}-${opt}`} />
           <span className="min-w-0 [overflow-wrap:anywhere]">{opt}</span>
         </label>
@@ -390,8 +400,8 @@ function QuestionField({ question: q, index, value, onChange, error }: {
         const chosen = Array.isArray(value) ? value : [];
         return (
           <label key={opt} className={optionClass}>
-            <input type="checkbox" checked={chosen.includes(opt)} className={checkClass} aria-invalid={!!error} data-testid={`checkbox-${q.id}-${opt}`}
-              onChange={() => onChange(chosen.includes(opt) ? chosen.filter((v) => v !== opt) : [...chosen, opt])} />
+            <Checkbox checked={chosen.includes(opt)} aria-invalid={!!error} data-testid={`checkbox-${q.id}-${opt}`}
+              onCheckedChange={() => onChange(chosen.includes(opt) ? chosen.filter((v) => v !== opt) : [...chosen, opt])} />
             <span className="min-w-0 [overflow-wrap:anywhere]">{opt}</span>
           </label>
         );
@@ -403,7 +413,6 @@ function QuestionField({ question: q, index, value, onChange, error }: {
           Effacer ma réponse
         </Button>
       )}
-      {error && <p id={errorId} role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     </fieldset>
   );
 }
