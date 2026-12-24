@@ -1,17 +1,14 @@
 // Logique pure du tableau de bord (/#/app) : périodes, évolution, « À faire »,
 // regroupement des prochains RDV par jour. Sans React, testée à côté.
 import { dayKey, daysBetween, monthRange, previousMonthToDate, yearOf, yearRange, type Period } from "@shared/cabinet-period";
-import { CABINET_TZ } from "@shared/format";
+import { CABINET_TZ, premierDuMois } from "@shared/format";
 import { remainingCents } from "@shared/invoice-amounts";
 import { matchesFilters, filtersFromIntent, withBalances, type InvoiceRow } from "./invoices-list";
 
 export type Periode = "mois_courant" | "mois_dernier" | "annee";
 
-const DAY = 86400000;
-
 const monthName = (ms: number, year = false) =>
-  // Milieu du mois : le nom ne dépend pas du fuseau du navigateur.
-  new Date(ms + 14 * DAY).toLocaleDateString("fr-FR", { month: "long", ...(year && { year: "numeric" }) });
+  new Date(ms).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ, month: "long", ...(year && { year: "numeric" }) });
 
 export function getPeriodeRange(p: Periode, now = Date.now()): Period {
   return p === "annee" ? yearRange(yearOf(now)) : monthRange(p === "mois_courant" ? 0 : -1, now);
@@ -29,7 +26,7 @@ export function getComparison(p: Periode, now = Date.now()): Period & { label: s
   }
   if (p === "mois_courant") {
     const { from, to, days } = previousMonthToDate(now);
-    return { from, to, label: `par rapport au 1er${days > 1 ? `-${days}` : ""} ${monthName(from)}` };
+    return { from, to, label: `par rapport ${days > 1 ? `à la période du 1er au ${days}` : "au 1er"} ${monthName(from)}` };
   }
   const year = yearOf(now) - 1;
   const sameMonth = monthRange(-12, now);
@@ -53,7 +50,7 @@ interface ApptLike {
   status: string | null;
 }
 
-/** RDV terminés dans le temps mais encore « confirmés » : à clôturer (déclenche l'auto-facture). */
+/** RDV terminés dans le temps mais encore « confirmés » : à marquer terminés (déclenche l'auto-facture). */
 export function apptsToClose<T extends ApptLike>(appts: T[], now: number): T[] {
   return appts
     .filter((a) => a.status === "confirmed" && a.endAt <= now)
@@ -84,7 +81,7 @@ export function dayHeading(ts: number, now: number): string {
   const days = daysBetween(now, ts);
   if (days === 0) return "Aujourd'hui";
   if (days === 1) return "Demain";
-  return new Date(ts).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ, weekday: "long", day: "numeric", month: "long" });
+  return premierDuMois(new Date(ts).toLocaleDateString("fr-FR", { timeZone: CABINET_TZ, weekday: "long", day: "numeric", month: "long" }));
 }
 
 /** Regroupe par jour des RDV déjà triés, en gardant l'ordre. */

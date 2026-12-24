@@ -63,3 +63,25 @@ test("relance : l'interrupteur l'allume et l'arrête", async ({ page }) => {
   await page.getByTestId("switch-followup").click();
   await expect(page.getByTestId("text-followup-state")).toContainText("Arrêtée");
 });
+
+test("abandonner les modifications : demandé d'abord, l'aperçu montre l'e-mail entier", async ({ page }) => {
+  await page.goto("/#/app/email-templates");
+  const objet = page.getByTestId("input-subject");
+  const origine = await objet.inputValue();
+  await objet.fill("Autre objet");
+  await expect(page.getByTestId("tab-confirmation")).toContainText("non enregistré");
+
+  await page.getByTestId("button-discard-changes").click();
+  await page.getByRole("button", { name: "Continuer à écrire" }).click();
+  await expect(objet).toHaveValue("Autre objet");
+  await page.getByTestId("button-discard-changes").click();
+  await page.getByRole("button", { name: "Abandonner" }).click();
+  await expect(objet).toHaveValue(origine);
+
+  const apercu = page.frameLocator("[data-testid=preview-iframe]");
+  const coupe = () => page.getByTestId("preview-iframe").evaluate((f: HTMLIFrameElement) => f.contentDocument!.documentElement.scrollHeight - f.clientHeight);
+  await expect.poll(coupe).toBeLessThanOrEqual(0);
+  // Un lien d'exemple ne remplace pas l'aperçu.
+  await apercu.getByRole("link", { name: "Gérer mon rendez-vous" }).click();
+  await expect(apercu.getByText("Votre rendez-vous est confirmé.")).toBeVisible();
+});
