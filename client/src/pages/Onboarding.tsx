@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronLeft, ChevronRight, Copy, ExternalLink } from "lucide-react";
@@ -60,7 +60,14 @@ export default function Onboarding() {
   const { data: hours } = useQuery<any[]>({ queryKey: ["/api/availability"] });
 
   useEffect(() => { document.title = "Mise en route · Naturo Pro"; }, []);
-  useEffect(() => { window.scrollTo(0, 0); }, [step, done]);
+  // À chaque écran, le clavier repart du titre : resté sur « Suivant », un second appui sautait une étape.
+  const title = useRef<HTMLHeadingElement>(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    if (opened.current) title.current?.focus({ preventScroll: true });
+    opened.current = true;
+  }, [step, done]);
 
   const update = <K extends keyof Profile>(key: K, value: Profile[K]) => setData((d) => ({ ...d, [key]: value }));
   const toggleSpecialty = (s: string) =>
@@ -126,7 +133,7 @@ export default function Onboarding() {
       <main className="leaf-bg flex min-h-screen items-center justify-center px-4 py-10">
         <div className="card-naturo w-full max-w-xl space-y-5" data-testid="onboarding-done">
           <div>
-            <h1 className="text-2xl">{user.publicPageEnabled ? "Votre page est en ligne" : "C'est prêt"}</h1>
+            <h1 ref={title} tabIndex={-1} className="text-2xl focus:outline-none">{user.publicPageEnabled ? "Votre page est en ligne" : "C'est prêt"}</h1>
             <p className="mt-1 text-muted-foreground">
               {user.publicPageEnabled
                 ? "Vos clientes peuvent réserver dès maintenant avec ce lien."
@@ -169,7 +176,7 @@ export default function Onboarding() {
           {step === 1 && (
             <div className="space-y-5">
               <div>
-                <h2 className="mb-1 text-xl">Votre cabinet</h2>
+                <h2 ref={title} tabIndex={-1} className="mb-1 text-xl focus:outline-none">Votre cabinet</h2>
                 <p className="text-sm text-muted-foreground">
                   La ville, l'adresse et la présentation apparaîtront sur votre page. Votre téléphone reste privé.
                 </p>
@@ -196,7 +203,7 @@ export default function Onboarding() {
           {step === 2 && (
             <div className="space-y-5">
               <div>
-                <h2 className="mb-1 text-xl">Vos spécialités</h2>
+                <h2 ref={title} tabIndex={-1} className="mb-1 text-xl focus:outline-none">Vos spécialités</h2>
                 <p className="text-sm text-muted-foreground">Choisissez celles qui vous correspondent.</p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -234,7 +241,7 @@ export default function Onboarding() {
           {step === 3 && (
             <div className="space-y-6">
               <div>
-                <h2 className="mb-1 text-xl">Vos prestations</h2>
+                <h2 ref={title} tabIndex={-1} className="mb-1 text-xl focus:outline-none">Vos prestations</h2>
                 <p className="text-sm text-muted-foreground">
                   Ces exemples sont visibles sur votre page. Mettez vos noms, vos durées et vos tarifs.
                 </p>
@@ -263,28 +270,30 @@ export default function Onboarding() {
                 </ul>
               )}
               {hours && isExampleHours(hours) && (
-                <p className="border-t pt-4 text-sm" data-testid="text-example-hours">
-                  <strong className="font-semibold">Vos horaires :</strong> lundi à vendredi, 9 h-12 h et 14 h-18 h.{" "}
-                  <button type="button" onClick={editHours} disabled={submitting || !canFinish} className="font-semibold text-primary underline underline-offset-4 tactile:min-h-11" data-testid="button-edit-hours">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm">
+                  <p data-testid="text-example-hours">
+                    <strong className="font-semibold">Vos horaires :</strong> lundi à vendredi, 9&nbsp;h&nbsp;à&nbsp;12&nbsp;h et 14&nbsp;h&nbsp;à&nbsp;18&nbsp;h.
+                  </p>
+                  <Button type="button" variant="outline" onClick={editHours} disabled={submitting || !canFinish} data-testid="button-edit-hours">
                     Modifier
-                  </button>
-                </p>
+                  </Button>
+                </div>
               )}
             </div>
           )}
 
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
-            {step > 1 ? (
+          <div className="mt-8 flex flex-col-reverse gap-3 min-[360px]:flex-row min-[360px]:justify-between">
+            {step > 1 && (
               <Button type="button" variant="outline" size="lg" onClick={() => setStep(step - 1)} disabled={submitting} data-testid="button-prev">
                 <ChevronLeft /> Précédent
               </Button>
-            ) : <span />}
+            )}
             {step < TOTAL_STEPS ? (
-              <Button type="button" size="lg" onClick={() => setStep(step + 1)} disabled={submitting} data-testid="button-next">
+              <Button type="button" size="lg" className="min-[360px]:ml-auto" onClick={() => setStep(step + 1)} disabled={submitting} data-testid="button-next">
                 Suivant <ChevronRight />
               </Button>
             ) : (
-              <Button type="button" size="lg" onClick={finish} disabled={submitting || !canFinish} data-testid="button-finish">
+              <Button type="button" size="lg" className="min-[360px]:ml-auto" onClick={finish} disabled={submitting || !canFinish} data-testid="button-finish">
                 {submitting ? "Enregistrement…" : "Terminer"}
               </Button>
             )}
