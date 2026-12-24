@@ -1,55 +1,48 @@
 // Logique pure du tableau de bord (/#/app) : périodes, évolution, « À faire »,
 // regroupement des prochains RDV par jour. Sans React, testée à côté.
+import { monthRange, previousMonthToDate, yearOf, yearRange, type Period } from "@shared/cabinet-period";
+import { remainingCents } from "@shared/invoice-amounts";
+import { matchesFilters, filtersFromIntent, withBalances, type InvoiceRow } from "./invoices-list";
 
 export type Periode = "mois_courant" | "mois_dernier" | "annee";
 
 const DAY = 86400000;
 
-function monthStart(base: Date, offset: number): number {
-  return Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + offset, 1);
+const monthName = (ms: number, year = false) =>
+  // Milieu du mois : le nom ne dépend pas du fuseau du navigateur.
+  new Date(ms + 14 * DAY).toLocaleDateString("fr-FR", { month: "long", ...(year && { year: "numeric" }) });
+
+export function getPeriodeRange(p: Periode, now = Date.now()): Period {
+  return p === "annee" ? yearRange(yearOf(now)) : monthRange(p === "mois_courant" ? 0 : -1, now);
 }
 
-export function getPeriodeRange(p: Periode, now = new Date()): { from: number; to: number } {
-  if (p === "annee") {
-    const y = now.getUTCFullYear();
-    return { from: Date.UTC(y, 0, 1), to: Date.UTC(y + 1, 0, 1) - 1 };
+export function getPeriodeLabel(p: Periode, now = Date.now()): string {
+  return p === "annee" ? String(yearOf(now)) : monthName(getPeriodeRange(p, now).from, true);
+}
+
+/** Période à laquelle comparer : une période en cours se compare à la même durée, jamais à un mois entier. */
+export function getComparison(p: Periode, now = Date.now()): Period & { label: string } {
+  if (p === "mois_dernier") {
+    const range = monthRange(-2, now);
+    return { ...range, label: `par rapport à ${monthName(range.from)}` };
   }
-  const offset = p === "mois_courant" ? 0 : -1;
-  return { from: monthStart(now, offset), to: monthStart(now, offset + 1) - 1 };
-}
-
-/** Même période, décalée d'un cran en arrière (mois précédent, année précédente). */
-export function getPreviousRange(p: Periode, now = new Date()): { from: number; to: number } {
-  if (p === "annee") {
-    const y = now.getUTCFullYear() - 1;
-    return { from: Date.UTC(y, 0, 1), to: Date.UTC(y + 1, 0, 1) - 1 };
+  if (p === "mois_courant") {
+    const { from, to, days } = previousMonthToDate(now);
+    return { from, to, label: `par rapport au 1er${days > 1 ? `-${days}` : ""} ${monthName(from)}` };
   }
-  const offset = p === "mois_courant" ? -1 : -2;
-  return { from: monthStart(now, offset), to: monthStart(now, offset + 1) - 1 };
+  const year = yearOf(now) - 1;
+  const sameMonth = monthRange(-12, now);
+  return {
+    from: yearRange(year).from,
+    to: Math.min(sameMonth.to, sameMonth.from + (now - monthRange(0, now).from)),
+    label: `par rapport à ${year}, à la même date`,
+  };
 }
-
-export function getPeriodeLabel(p: Periode, now = new Date()): string {
-  if (p === "annee") return String(now.getUTCFullYear());
-  const d = new Date(monthStart(now, p === "mois_courant" ? 0 : -1));
-  return d.toLocaleDateString("fr-FR", { month: "long", year: "numeric", timeZone: "UTC" });
-}
-
-export const PREVIOUS_LABEL: Record<Periode, string> = {
-  mois_courant: "vs mois dernier",
-  mois_dernier: "vs mois précédent",
-  annee: "vs année dernière",
-};
 
 /** Évolution en % arrondie ; null si la base est nulle (pas de comparaison honnête). */
 export function deltaPct(current: number, previous: number): number | null {
   if (!previous) return null;
   return Math.round(((current - previous) / Math.abs(previous)) * 100);
-}
-
-export function fillLabel(weekCount: number): string {
-  if (weekCount >= 16) return "Semaine complète";
-  if (weekCount >= 6) return "Semaine chargée";
-  return "Semaine calme";
 }
 
 interface ApptLike {
@@ -59,13 +52,6 @@ interface ApptLike {
   status: string | null;
 }
 
-interface InvoiceLike {
-  id: number;
-  status: string;
-  docType?: string | null;
-  dueDate?: number | null;
-}
-
 /** RDV terminés dans le temps mais encore « confirmés » : à clôturer (déclenche l'auto-facture). */
 export function apptsToClose<T extends ApptLike>(appts: T[], now: number): T[] {
   return appts
@@ -73,15 +59,20 @@ export function apptsToClose<T extends ApptLike>(appts: T[], now: number): T[] {
     .sort((a, b) => b.startAt - a.startAt);
 }
 
-/** Factures émises non réglées dont l'échéance est dépassée. */
-export function overdueInvoices<T extends InvoiceLike>(invoices: T[], now: number): T[] {
-  return invoices.filter(
-    (i) => i.docType !== "devis" && (i.status === "issued" || i.status === "sent") && !!i.dueDate && i.dueDate < now,
-  );
+/** Ce que les factures attendent, avec les filtres mêmes de la page Factures : le lien montre ce qui est compté. */
+export function billingTodo(invoices: InvoiceRow[], now: number): { lateCount: number; lateCents: number; draftCount: number } {
+  const rows = withBalances(invoices, now);
+  const late = rows.filter((i) => matchesFilters(i, filtersFromIntent("retard")));
+  return {
+    lateCount: late.length,
+    lateCents: late.reduce((sum, i) => sum + remainingCents(i, i.creditedCents), 0),
+    draftCount: rows.filter((i) => matchesFilters(i, filtersFromIntent("brouillons"))).length,
+  };
 }
 
-export function draftInvoices<T extends InvoiceLike>(invoices: T[]): T[] {
-  return invoices.filter((i) => i.status === "draft");
+/** Session avec la note à jour. Rien d'autre ne bouge : les accès au forfait en dépendent. */
+export function withDashboardNote<S extends { user: object } | null | undefined>(session: S, note: string): S {
+  return session && { ...session, user: { ...session.user, dashboardNote: note || null } };
 }
 
 function localDayKey(ts: number): string {

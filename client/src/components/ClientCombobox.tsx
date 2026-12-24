@@ -16,9 +16,10 @@ interface ClientComboboxProps {
   emptyLabel?: string;
   id?: string;
   disabled?: boolean;
+  testid?: string;
 }
 
-export function ClientCombobox({ clients, value, onChange, emptyLabel = "Nouvelle personne", ...trigger }: ClientComboboxProps) {
+export function ClientCombobox({ clients, value, onChange, emptyLabel = "Nouvelle personne", testid = "select-client", ...trigger }: ClientComboboxProps) {
   const [open, setOpen] = useState(false);
   const selected = clients.find((c) => String(c.id) === value);
   const pick = (next: string) => { onChange(next); setOpen(false); };
@@ -32,7 +33,7 @@ export function ClientCombobox({ clients, value, onChange, emptyLabel = "Nouvell
           role="combobox"
           aria-expanded={open}
           className="w-full justify-between font-normal"
-          data-testid="select-client"
+          data-testid={testid}
         >
           <span className="truncate">{selected ? `${selected.firstName} ${selected.lastName}` : emptyLabel}</span>
           <ChevronsUpDown className="shrink-0 opacity-50" />
@@ -51,7 +52,7 @@ export function ClientCombobox({ clients, value, onChange, emptyLabel = "Nouvell
               {clients.filter((c) => !c.archivedAt || String(c.id) === value).map((c) => (
                 <CommandItem
                   key={c.id}
-                  value={`${c.firstName} ${c.lastName} ${c.email || ""} ${c.id}`}
+                  value={`${c.firstName} ${c.lastName} ${c.email || ""} ${c.companyName || ""} ${c.id}`}
                   onSelect={() => pick(String(c.id))}
                   data-testid={`client-option-${c.id}`}
                 >

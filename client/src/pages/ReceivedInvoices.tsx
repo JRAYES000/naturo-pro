@@ -7,7 +7,10 @@ import { Link } from "wouter";
 import { Inbox, Download } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
+import { PA_LIST_URL } from "@/components/EInvoicingStatus";
 import { EmptyState } from "@/components/EmptyState";
+import { HelpNote } from "@/components/HelpNote";
+import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
@@ -35,72 +38,75 @@ function day(v: string | null) {
 }
 
 function ReceivedInvoicesPage() {
-  const { data, isLoading, error } = useQuery<{ connected: boolean; invoices: Received[] }>({
+  const { data, isLoading, error, refetch } = useQuery<{ connected: boolean; invoices: Received[] }>({
     queryKey: ["/api/einvoicing/received"],
   });
 
   return (
     <AppLayout>
-      <div className="max-w-5xl">
-        <PageHeader
-          title="Factures reçues"
-          subtitle="Vos factures fournisseurs arrivées par la plateforme agréée."
+      <PageHeader
+        title="Factures reçues"
+        subtitle="Les factures électroniques de vos fournisseurs."
+        icon={Inbox}
+        backTo={{ href: "/app/invoices", label: "Factures" }}
+      />
+      <HelpNote title="Comment ces factures arrivent-elles ici ?">
+        <p>
+          Par votre <strong>plateforme agréée</strong> : le service agréé par l'État qui reçoit les factures de vos
+          fournisseurs. La vôtre est <strong>Super PDP</strong>, à relier dans Paramètres.
+        </p>
+        <p>
+          <a href={PA_LIST_URL} target="_blank" rel="noreferrer" className="font-semibold text-primary underline">
+            La liste officielle des plateformes agréées (impots.gouv.fr)
+          </a>
+        </p>
+      </HelpNote>
+      {isLoading ? (
+        <Loading variant="list" />
+      ) : error ? (
+        <LoadError what="vos factures reçues" error={error} onRetry={refetch} />
+      ) : !data?.connected ? (
+        <EmptyState
           icon={Inbox}
-          backTo={{ href: "/app/invoices", label: "Factures" }}
+          title="Aucune plateforme connectée"
+          description="Reliez votre compte Super PDP dans Paramètres pour recevoir ici les factures de vos fournisseurs."
+          action={<Button asChild><Link href="/app/settings">Ouvrir Paramètres</Link></Button>}
+          testid="empty-received-not-connected"
         />
-        {isLoading ? (
-          <Loading variant="list" />
-        ) : error ? (
-          <p className="text-sm text-destructive">{(error as Error).message}</p>
-        ) : !data?.connected ? (
-          <EmptyState
-            icon={Inbox}
-            title="Aucune plateforme connectée"
-            description="Connectez votre compte Super PDP dans les réglages pour recevoir vos factures fournisseurs ici."
-            action={<Button asChild><Link href="/app/settings">Ouvrir les réglages</Link></Button>}
-            testid="empty-received-not-connected"
-          />
-        ) : data.invoices.length === 0 ? (
-          <EmptyState icon={Inbox} title="Aucune facture reçue" description="Les factures de vos fournisseurs apparaîtront ici." testid="empty-received" />
-        ) : (
-          <div className="card-naturo overflow-x-auto p-0">
-            <table className="table-naturo">
-              <thead>
-                <tr>
-                  <th>Reçue le</th>
-                  <th>Fournisseur</th>
-                  <th>Numéro</th>
-                  <th>Date</th>
-                  <th className="text-right">Montant</th>
-                  <th className="w-1"></th>
+      ) : data.invoices.length === 0 ? (
+        <EmptyState icon={Inbox} title="Aucune facture reçue" description="Les factures de vos fournisseurs apparaîtront ici." testid="empty-received" />
+      ) : (
+        <div className="card-naturo overflow-x-auto p-0">
+          <table className="table-naturo">
+            <thead>
+              <tr>
+                <th>Reçue le</th>
+                <th>Fournisseur</th>
+                <th>Numéro</th>
+                <th>Date</th>
+                <th className="text-right">Montant</th>
+                <th className="w-1"><span className="sr-only">Fichier</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.invoices.map((i) => (
+                <tr key={i.id} data-testid={`row-received-${i.id}`}>
+                  <td className="text-muted-foreground">{day(i.receivedAt)}</td>
+                  <td className="font-semibold">{i.sellerName || "—"}</td>
+                  <td>{i.number || "—"}</td>
+                  <td className="text-muted-foreground">{day(i.issueDate)}</td>
+                  <td className="text-right font-bold">{money(i.total, i.currency)}</td>
+                  <td>
+                    <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
+                      <a href={`/api/einvoicing/received/${i.id}/file`} title="Télécharger la facture" aria-label={`Télécharger la facture${i.sellerName ? ` de ${i.sellerName}` : ""}`} data-testid={`button-received-download-${i.id}`}><Download /></a>
+                    </Button>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {data.invoices.map((i) => (
-                  <tr key={i.id} data-testid={`row-received-${i.id}`}>
-                    <td className="text-muted-foreground">{day(i.receivedAt)}</td>
-                    <td className="font-semibold">{i.sellerName || "—"}</td>
-                    <td>{i.number || "—"}</td>
-                    <td className="text-muted-foreground">{day(i.issueDate)}</td>
-                    <td className="text-right font-bold">{money(i.total, i.currency)}</td>
-                    <td>
-                      <a
-                        href={`/api/einvoicing/received/${i.id}/file`}
-                        className="h-10 w-10 inline-flex items-center justify-center rounded-md hover:bg-secondary text-muted-foreground"
-                        title="Télécharger la facture"
-                        aria-label="Télécharger la facture"
-                        data-testid={`button-received-download-${i.id}`}
-                      >
-                        <Download className="h-4 w-4" />
-                      </a>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </AppLayout>
   );
 }

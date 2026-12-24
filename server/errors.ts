@@ -32,6 +32,11 @@ export function isDuplicateKeyError(e: unknown): boolean {
   return code === "ER_DUP_ENTRY" || errno === 1062 || /^SQLITE_CONSTRAINT_(UNIQUE|PRIMARYKEY)$/.test(String(code));
 }
 
+/** Valeur que la colonne ne peut pas contenir : trop longue, hors bornes, mal formée. */
+export function isRejectedValueError(e: unknown): boolean {
+  return /^(ER_DATA_TOO_LONG|ER_TRUNCATED_WRONG_VALUE\w*|ER_WARN_DATA_OUT_OF_RANGE|WARN_DATA_TRUNCATED)$/.test(String(driverError(asError(e)).code));
+}
+
 /** MariaDB recopie parfois la valeur refusée : seuls les noms de colonne et d'index restent. */
 const maskValues = (message: string) =>
   message.replace(/entry '.*' for key/i, "entry '…' for key").replace(/value: '.*' for/i, "value: '…' for");

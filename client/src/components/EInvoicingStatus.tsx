@@ -10,6 +10,7 @@ import { Link } from "wouter";
 import {
   FileCheck2, CheckCircle2, AlertTriangle, CircleAlert, CalendarClock, ExternalLink, Link2, RefreshCw, Inbox, Unlink,
 } from "lucide-react";
+import { LoadError } from "@/components/LoadError";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
 import { formatPrice } from "@/lib/format";
@@ -35,7 +36,7 @@ export interface EInvoicingStatusData {
   milestones: Array<{ date: string; label: string }>;
 }
 
-const PA_LIST_URL = "https://www.impots.gouv.fr/je-consulte-la-liste-des-plateformes-agreees";
+export const PA_LIST_URL = "https://www.impots.gouv.fr/je-consulte-la-liste-des-plateformes-agreees";
 
 function dateFr(iso: string) {
   return new Date(`${iso}T12:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
@@ -73,6 +74,7 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
   const disconnectMut = useMutation({
     mutationFn: async () => apiRequest("POST", "/api/einvoicing/superpdp/disconnect", {}),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/einvoicing/status"] }),
+    onError: (e: Error) => toast({ title: "La déconnexion a échoué", description: e.message, variant: "destructive" }),
   });
 
   if (p.connected) {
@@ -158,8 +160,10 @@ function PlatformBlock({ p }: { p: EInvoicingStatusData["platform"] }) {
 
 export function EInvoicingStatus() {
   useConnectionFeedback();
-  const { data, isError } = useQuery<EInvoicingStatusData>({ queryKey: ["/api/einvoicing/status"] });
-  if (isError || !data) return null; // compte gratuit (402) ou chargement : rien à afficher
+  const { data, error, refetch } = useQuery<EInvoicingStatusData>({ queryKey: ["/api/einvoicing/status"] });
+  // Compte gratuit (402) ou chargement : rien à afficher. Une panne, elle, se dit.
+  if (error && (error as { status?: number }).status !== 402) return <LoadError what="l'état de votre facturation électronique" error={error} onRetry={refetch} />;
+  if (!data) return null;
 
   const today = new Date().toISOString().slice(0, 10);
   const f = data.franchise;
