@@ -232,6 +232,8 @@ export function renderBookingDecisionEmail(opts: {
   categoryName?: string | null;
   message?: string | null;
   bookingUrl?: string | null;
+  /** Report à valider : date du rendez-vous confirmé que la demande remplace. */
+  releasedDateText?: string | null;
 }): { subject: string; html: string; text: string } {
   const quoi = opts.categoryName ? `${opts.categoryName} le ${opts.rdvDateText}` : `le ${opts.rdvDateText}`;
   const lignes: string[] = opts.kind === "pending"
@@ -239,6 +241,7 @@ export function renderBookingDecisionEmail(opts: {
     : opts.kind === "refused"
       ? [`${opts.practitionerName} ne peut malheureusement pas vous recevoir ${quoi}.`]
       : [`Votre demande de rendez-vous (${quoi}) n'a pas pu être validée à temps et a expiré.`];
+  if (opts.kind === "pending" && opts.releasedDateText) lignes.push(`Votre rendez-vous du ${opts.releasedDateText} est libéré en attendant la réponse.`);
   if (opts.kind === "refused" && opts.message) lignes.push(`Son message : « ${opts.message} »`);
   const lien = opts.kind !== "pending" && opts.bookingUrl ? opts.bookingUrl : null;
   if (lien) lignes.push("Vous pouvez choisir un autre créneau.");
@@ -261,7 +264,7 @@ export function renderBookingDecisionEmail(opts: {
   return { subject, html, text };
 }
 
-async function sendBookingDecision(user: any, appt: any, cat: any, kind: "pending" | "refused" | "expired", message?: string | null): Promise<void> {
+async function sendBookingDecision(user: any, appt: any, cat: any, kind: "pending" | "refused" | "expired", opts: { message?: string | null; avant?: any } = {}): Promise<void> {
   if (!appt?.clientEmail) return;
   const cfg = getClientEmailConfig(user);
   if (!cfg) return;
@@ -271,13 +274,16 @@ async function sendBookingDecision(user: any, appt: any, cat: any, kind: "pendin
     practitionerName: user.emailFromName || user.name,
     rdvDateText: formatRdvDate(appt.startAt),
     categoryName: cat?.name || null,
-    message: message || null,
+    message: opts.message || null,
+    releasedDateText: opts.avant ? formatRdvDate(opts.avant.startAt) : null,
     bookingUrl: bookingLink(user) || null,
   });
-  const r = await sendEmail(cfg, appt.clientEmail, subject, html, text);
+  const r = await sendEmail(cfg, appt.clientEmail, subject, html, text,
+    opts.avant ? [appointmentIcsAttachment(user, opts.avant, cat, { cancelled: true })] : undefined);
   if (!r.ok) console.error(`[booking-${kind}] échec user=${user.id} rdv=${appt.id} : ${r.error}`);
 }
 
-export const sendBookingPendingEmail = (user: any, appt: any, cat: any) => sendBookingDecision(user, appt, cat, "pending");
-export const sendBookingRefusedEmail = (user: any, appt: any, cat: any, message?: string | null) => sendBookingDecision(user, appt, cat, "refused", message);
+/** `avant` : le rendez-vous confirmé que la cliente déplace. Son ancienne date quitte son agenda, l'acceptation y remettra la nouvelle. */
+export const sendBookingPendingEmail = (user: any, appt: any, cat: any, avant?: any) => sendBookingDecision(user, appt, cat, "pending", { avant });
+export const sendBookingRefusedEmail = (user: any, appt: any, cat: any, message?: string | null) => sendBookingDecision(user, appt, cat, "refused", { message });
 export const sendBookingExpiredEmail = (user: any, appt: any, cat: any) => sendBookingDecision(user, appt, cat, "expired");

@@ -19,7 +19,7 @@ import { zonedDateKey, zonedParts, zonedTimeToUtc } from "../timezone";
 
 const DAY = 86400000;
 const realFetch = globalThis.fetch;
-type Mail = { to: string; subject: string; html: string };
+type Mail = { to: string; subject: string; html: string; text: string; ics: string };
 let mails: Mail[] = [];
 let stripe: { url: string; body: URLSearchParams }[] = [];
 let stripeReply: () => { status: number; body: unknown } = () => ({ status: 200, body: { id: "cs_x", url: "https://checkout.stripe.test/x" } });
@@ -60,7 +60,8 @@ before(async () => {
     }
     if (url.includes("resend.com")) {
       const m = JSON.parse(String(init?.body ?? "{}"));
-      mails.push({ to: [m.to].flat().join(","), subject: m.subject, html: m.html });
+      const ics = Buffer.from(m.attachments?.[0]?.content ?? "", "base64").toString();
+      mails.push({ to: [m.to].flat().join(","), subject: m.subject, html: m.html, text: m.text, ics });
       return new Response(JSON.stringify({ id: "mail" }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     throw new Error(`appel externe interdit en test : ${url}`);
@@ -452,6 +453,77 @@ test("nom et ville saisis en majuscules : écrits pareil sur la fiche, le rendez
   await storage.updateAppointment(r.appointment.id, { confirmToken: `majuscules-${r.appointment.id}` });
   assert.match((await call("GET", `/api/rdv/confirm/majuscules-${r.appointment.id}`)).text, /Lyon<br>avec Claire Petit/);
   await storage.updateUser(userId, { name: "Claire Petit", city: null } as any);
+});
+
+test("rendez-vous importé de Google annulé par la cliente : la praticienne sait qu'il lui reste à l'effacer", async () => {
+  for (const source of ["google", "online"]) {
+    const r = await book(at(10));
+    await storage.updateAppointment(r.json.appointment.id, { source });
+    await settle(); mails = [];
+    await call("POST", `/api/public/manage/${r.json.manageUrl.split("/").pop()}/cancel`);
+    const m = mails.find((x) => x.to.startsWith("parcours-"))!;
+    for (const corps of [m.html, m.text]) {
+      assert.equal(/Supprimez-le aussi dans Google Agenda/.test(corps), source === "google");
+      assert.equal(/désormais libre/.test(corps), source !== "google");
+    }
+  }
+});
+
+test("report à valider : l'ancienne date quitte l'agenda de la cliente, l'acceptation y remet la nouvelle", async () => {
+  const champ = (m: Mail, nom: string) => m.ics.match(new RegExp(`^${nom}:(.*)$`, "m"))?.[1].trim();
+  const { appointment: { id }, manageUrl } = (await book(at(10))).json;
+  const token = manageUrl.split("/").pop();
+  await storage.updateUser(userId, { bookingRequiresApproval: true } as any);
+  await settle(); mails = [];
+  assert.equal((await deplacer(token, at(12))).status, 200);
+  await settle();
+  const recu = mails.find((m) => m.to === "lea@example.invalid")!;
+  assert.match(recu.subject, /reçue/);
+  assert.match(recu.text, /Votre rendez-vous du .+ est libéré en attendant la réponse\./);
+  assert.deepEqual([champ(recu, "METHOD"), champ(recu, "STATUS")], ["CANCEL", "CANCELLED"]);
+  assert.equal(champ(recu, "DTSTART"), new Date(at(10)).toISOString().replace(/[-:]|\.000/g, ""), "c'est l'ancienne date qui est retirée");
+
+  // Second report : l'ancienne date est déjà partie.
+  mails = [];
+  await deplacer(token, at(13));
+  await settle();
+  const second = mails.find((m) => m.to === "lea@example.invalid")!;
+  assert.equal(second.ics, "");
+  assert.doesNotMatch(second.text, /est libéré/);
+
+  // La SEQUENCE compte les secondes.
+  mails = [];
+  await new Promise((r) => setTimeout(r, 1100));
+  await call("POST", `/api/appointments/${id}/accept`);
+  await settle();
+  const accepte = mails.find((m) => m.to === "lea@example.invalid")!;
+  assert.equal(champ(accepte, "METHOD"), "REQUEST");
+  assert.equal(champ(accepte, "UID"), champ(recu, "UID"));
+  assert.ok(Number(champ(accepte, "SEQUENCE")) > Number(champ(recu, "SEQUENCE")));
+});
+
+test("adresse partagée : la fiche retenue est celle de la personne, active d'abord, et seulement sans doute", async () => {
+  const email = "famille@example.invalid";
+  const fiche = async (firstName: string, archivedAt: number | null = null) => {
+    const c = await storage.createClient(userId, { firstName, lastName: "Roy", email } as any);
+    return (await storage.updateClient(c.id, { archivedAt } as any))!;
+  };
+  let jour = 10;
+  const reliee = async (firstName: string) =>
+    (await storage.getAppointment((await book(at(jour++), { firstName, lastName: "Roy", email })).json.appointment.id))!.clientId;
+
+  const mere = await fiche("Anne");
+  const fille = await fiche("Lou");
+  assert.equal(await reliee("Anne"), mere.id);
+  assert.equal(await reliee("Lou"), fille.id, "seule la fiche de la mère était comparée");
+  assert.equal(await reliee("Paul"), null);
+
+  const archivee = await fiche("Zoé", 1);
+  assert.equal(await reliee("Zoé"), archivee.id, "une seule fiche, archivée : elle reste retenue");
+  const active = await fiche("Zoé");
+  assert.equal(await reliee("Zoé"), active.id);
+  await fiche("Zoé");
+  assert.equal(await reliee("Zoé"), null, "deux homonymes : aucun lien");
 });
 
 test("Google : l'identifiant de l'événement n'est effacé qu'après une vraie suppression", async () => {

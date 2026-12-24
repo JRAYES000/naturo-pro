@@ -5,10 +5,13 @@
 import { test, before, beforeEach, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
+import express from "express";
 import { storage } from "../../storage";
-import { instantGoogle, laisseLibre, type GoogleEventLite } from "../../google";
+import { estAccesRefuse, getOAuth2Client, instantGoogle, laisseLibre, type GoogleEventLite } from "../../google";
 import { zonedTimeToUtc } from "../../timezone";
 import { importFromGoogleForUser, syncApptAndSave, detacherAncienAgenda } from "./google-sync";
+import { registerAppointmentRoutes } from "../appointments";
 
 const J = 86400000, H = 3600000;
 const google = createRequire(import.meta.url)("googleapis/build/src/apis/calendar");
@@ -55,7 +58,7 @@ before(async () => {
 beforeEach(async () => {
   agenda.clear(); appels = []; panne = null;
   for (const a of await storage.listAllAppointments(userId)) await storage.deleteAppointment(a.id);
-  await storage.updateUser(userId, { googleCalendarToken: JSON.stringify({ refresh_token: "r" }) } as any);
+  await storage.updateUser(userId, { googleCalendarToken: JSON.stringify({ refresh_token: "r" }), plan: "active", bookingMaxDaysAhead: null } as any);
 });
 after(async () => {
   mock.restoreAll();
@@ -137,6 +140,141 @@ test("après une panne, le passage suivant envoie les manquants et retire les an
   assert.equal((await relire(annule.id)).googleEventId, null);
 });
 
+test("un déplacement que Google n'a pas reçu repart au passage suivant, à la dernière heure connue", async () => {
+  const a = await syncApptAndSave("create", await rdv());
+  const bloque = await syncApptAndSave("create", await rdv({ status: "blocked" }));
+  panne = erreur(500);
+  const rate = await syncApptAndSave("update", (await storage.updateAppointment(a.id, { startAt: a.startAt + H, endAt: a.endAt + H }))!);
+  assert.equal(rate.googleEventId, a.googleEventId);
+  assert.equal(rate.googleOutdated, true, "la panne passait pour un succès");
+  await syncApptAndSave("update", (await storage.updateAppointment(bloque.id, { startAt: a.startAt + 2 * H, endAt: a.endAt + 2 * H }))!);
+  assert.equal(agenda.size, 2);
+  panne = null;
+  await importer();
+  assert.equal(agenda.size, 2, "déplacé, pas recréé");
+  assert.equal(agenda.get(a.googleEventId!).start.dateTime, new Date(a.startAt + H).toISOString());
+  assert.equal(agenda.get(bloque.googleEventId!).start.dateTime, new Date(a.startAt + 2 * H).toISOString());
+  assert.equal((await relire(a.id)).googleOutdated, null);
+  appels = [];
+  await importer();
+  assert.equal(appels.length, 0, "rien à renvoyer une fois rattrapé");
+});
+
+test("accès refusé pendant un déplacement : noté aussi, et oublié si un autre agenda est relié", async () => {
+  const a = await syncApptAndSave("create", await rdv());
+  panne = new Error("invalid_grant");
+  await syncApptAndSave("update", (await storage.updateAppointment(a.id, { startAt: a.startAt + H, endAt: a.endAt + H }))!);
+  assert.equal((await relire(a.id)).googleOutdated, true);
+  await detacherAncienAgenda(userId);
+  assert.deepEqual([(await relire(a.id)).googleOutdated, (await relire(a.id)).googleEventId], [null, null]);
+});
+
+async function route(method: string, chemin: string, body?: unknown) {
+  const app = express();
+  app.use(express.json());
+  app.use((req: any, _res, next) => { req.userId = userId; next(); });
+  registerAppointmentRoutes(app);
+  const server = app.listen(0);
+  await new Promise<void>((r) => server.once("listening", r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/appointments/${chemin}`, {
+      method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: r.status, data: await r.json() as any };
+  } finally { server.close(); }
+}
+
+test("supprimer pendant une panne : annulé ici, retiré de Google au passage suivant", async () => {
+  const a = await syncApptAndSave("create", await rdv({ clientEmail: null }));
+  panne = erreur(500);
+  assert.equal((await route("DELETE", String(a.id))).data.googlePending, true);
+  assert.equal((await relire(a.id)).status, "cancelled");
+  assert.equal(agenda.size, 1);
+  panne = null;
+  await importer();
+  assert.equal(agenda.size, 0, "l'événement restait dans Google pour toujours");
+  assert.equal((await route("DELETE", String(a.id))).data.googlePending, false);
+  assert.equal(await storage.getAppointment(a.id), undefined);
+});
+
+test("supprimer efface comme avant quand aucune reprise ne passera, ou que rien n'est chez Google", async () => {
+  const supprime = async (extra: Record<string, unknown> = {}) => {
+    const a = await rdv(extra);
+    const r = await route("DELETE", String(a.id));
+    assert.equal(r.data.googlePending, false);
+    assert.equal(await storage.getAppointment(a.id), undefined);
+  };
+  panne = erreur(500);
+  await supprime();
+  await supprime({ googleEventId: "g1", source: "google" });
+  await supprime({ googleEventId: "g2", startAt: Date.now() - 2 * H, endAt: Date.now() - H });
+  await storage.updateUser(userId, { plan: "free" } as any);
+  await supprime({ googleEventId: "g3" });
+  await storage.updateUser(userId, { plan: "active", googleCalendarToken: null } as any);
+  await supprime({ googleEventId: "g4" });
+});
+
+test("le repère de reprise ne s'écrit pas depuis le navigateur", async () => {
+  const a = await rdv();
+  assert.equal((await route("PATCH", String(a.id), { googleOutdated: true })).status, 400);
+  const cree = await route("POST", "", { startAt: Date.now() + 9 * J, endAt: Date.now() + 9 * J + H, googleOutdated: true });
+  assert.equal(cree.data.googleOutdated, null);
+});
+
+test("accepter un report dont l'ancien événement est resté dans Google le déplace, sans en créer un second", async () => {
+  const a = await syncApptAndSave("create", await rdv({ clientEmail: null }));
+  await storage.updateAppointment(a.id, { status: "pending", startAt: a.startAt + J, endAt: a.endAt + J });
+  assert.equal((await route("POST", `${a.id}/accept`)).status, 200);
+  assert.deepEqual([...agenda.keys()], [a.googleEventId]);
+  assert.equal(agenda.get(a.googleEventId!).start.dateTime, new Date(a.startAt + J).toISOString());
+  // Jamais envoyée : la même acceptation crée l'événement.
+  const neuve = await rdv({ status: "pending", clientEmail: null });
+  const { data } = await route("POST", `${neuve.id}/accept`);
+  assert.ok(data.googleEventId && agenda.has(data.googleEventId));
+});
+
+test("l'import va aussi loin que la réservation en ligne", async () => {
+  const jusqua = async (bookingMaxDaysAhead: number | null) => {
+    await storage.updateUser(userId, { bookingMaxDaysAhead } as any);
+    let bornes: number[] = [];
+    await importFromGoogleForUser(userId, async (_t, de, a) => { bornes = [de, a]; return []; });
+    assert.equal(Math.round((Date.now() - bornes[0]) / J), 90);
+    return (bornes[1] - Date.now()) / J;
+  };
+  assert.ok(await jusqua(null) >= 364.9, "des congés notés à quatre mois étaient proposés aux clientes");
+  assert.ok(await jusqua(180) >= 179.9);
+  const court = await jusqua(30);
+  assert.ok(court >= 89.9 && court < 100);
+});
+
+test("supprimé dans Google puis restauré : le rendez-vous revient, une seule fois", async () => {
+  const mia = await storage.createClient(userId, { firstName: "Mia", lastName: "Blanc", email: "mia@example.invalid" } as any);
+  const ev = evenement("mia", { attendees: [{ email: "mia@example.invalid" }] });
+  const actifs = async () => (await storage.listAllAppointments(userId)).filter((a) => a.status !== "cancelled");
+  await importer(ev);
+  await importer();
+  assert.equal((await actifs()).length, 0);
+  await importer(ev);
+  await importer(ev);
+  assert.deepEqual((await actifs()).map((a) => [a.googleEventId, a.status]), [["mia", "confirmed"]]);
+  assert.equal((await storage.listAllAppointments(userId)).length, 2, "l'annulé garde sa trace");
+  assert.equal(appels.length, 0, "rien n'est renvoyé à Google");
+  await storage.deleteClient(mia.id);
+});
+
+test("accès retiré avant l'expiration du jeton : le 401 devient un refus, pas une panne", async () => {
+  const client = getOAuth2Client();
+  client.setCredentials({ access_token: "a", refresh_token: "r", expiry_date: Date.now() + H });
+  const vus: string[] = [];
+  client.transporter.request = async (opts: any) => {
+    vus.push(String(opts.url));
+    if (String(opts.url).includes("oauth2")) throw Object.assign(new Error("invalid_grant"), { response: { status: 400, data: { error: "invalid_grant" }, config: {} } });
+    throw Object.assign(new Error("Invalid Credentials"), { response: { status: 401, config: {} } });
+  };
+  await assert.rejects(client.request({ url: "https://calendar.invalid/events" }), estAccesRefuse);
+  assert.equal(vus.length, 2);
+});
+
 test("un événement sans cliente connue bloque le créneau, sans créer de fiche", async () => {
   const connue = await storage.createClient(userId, { firstName: "Léa", lastName: "Martin", email: "lea@example.invalid" } as any);
   await importer(
@@ -174,8 +312,8 @@ test("disparu de Google : le passé et les notes restent, un blocage à venir li
     evenement("eva", { attendees: [{ email: "eva@example.invalid" }] }),
   );
   await importer(evenement("autre"));
-  const restants = new Map((await storage.listAllAppointments(userId)).map((a) => [a.googleEventId, a.status]));
-  assert.deepEqual(Object.fromEntries(restants), { passe: "blocked", eva: "cancelled", autre: "blocked" });
+  const restants = new Map((await storage.listAllAppointments(userId)).map((a) => [a.googleEventId ?? a.clientFirstName, a.status]));
+  assert.deepEqual(Object.fromEntries(restants), { passe: "blocked", Eva: "cancelled", autre: "blocked" });
 });
 
 test("deux imports simultanés n'en font qu'un", async () => {

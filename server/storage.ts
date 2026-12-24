@@ -1185,11 +1185,15 @@ export class DatabaseStorage implements IStorage {
     );
   }
 
-  /** Toutes les fiches actives d'une adresse : une même boîte sert parfois à deux clientes. */
-  async listActiveClientsByEmail(userId: number, email: string): Promise<Client[]> {
+  /** Toutes les fiches d'une adresse, archivées comprises : une même boîte sert parfois à deux clientes. */
+  async listClientsByEmail(userId: number, email: string): Promise<Client[]> {
     if (!email) return [];
     return db.select().from(clients)
-      .where(and(eq(clients.userId, userId), sql`lower(${clients.email}) = ${email.trim().toLowerCase()}`, isNull(clients.archivedAt)));
+      .where(and(eq(clients.userId, userId), sql`lower(${clients.email}) = ${email.trim().toLowerCase()}`));
+  }
+
+  async listActiveClientsByEmail(userId: number, email: string): Promise<Client[]> {
+    return (await this.listClientsByEmail(userId, email)).filter((c) => !c.archivedAt);
   }
 
   async createClient(userId: number, data: InsertClient): Promise<Client> {
@@ -1468,13 +1472,14 @@ export class DatabaseStorage implements IStorage {
     return rows.filter((a: { id: number; googleEventId: string | null; source: string | null }) => !!a.googleEventId);
   }
 
-  /** Rendez-vous à venir que Google n'a pas (confirmés) ou qu'il a encore (annulés). */
+  /** Rendez-vous à venir que Google n'a pas (confirmés), qu'il a encore (annulés) ou qu'il montre tels qu'avant une panne. */
   async listAppointmentsToSyncToGoogle(userId: number, now: number): Promise<Appointment[]> {
     const rows: Appointment[] = await db.select().from(appointments)
       .where(and(eq(appointments.userId, userId), gte(appointments.startAt, now)))
       .orderBy(appointments.startAt);
     return rows.filter((a) => a.source !== "google"
-      && (a.status === "cancelled" ? !!a.googleEventId : a.status === "confirmed" && !a.googleEventId));
+      && (a.status === "cancelled" ? !!a.googleEventId
+        : a.status !== "pending" && (!!a.googleOutdated || (a.status === "confirmed" && !a.googleEventId))));
   }
 
   async createAppointment(data: InsertAppointment): Promise<Appointment> {
@@ -1711,7 +1716,8 @@ export class DatabaseStorage implements IStorage {
     const deja: Pick<Appointment, "clientId" | "clientEmail">[] = await db
       .select({ clientId: appointments.clientId, clientEmail: appointments.clientEmail })
       .from(appointments)
-      .where(and(eq(appointments.userId, userId), sql`${appointments.reviewEmailSentAt} is not null`));
+      // Une ancienne note reprise porte la même marque sans que rien ait été envoyé.
+      .where(and(eq(appointments.userId, userId), sql`${appointments.reviewEmailSentAt} is not null`, sql`coalesce(${appointments.source}, '') <> 'import'`));
     const sollicitees = new Set(deja.map(personne));
 
     const rows: Appointment[] = await db.select().from(appointments).where(and(

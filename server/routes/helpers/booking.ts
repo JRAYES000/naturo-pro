@@ -28,8 +28,10 @@ import { errorSummary } from "../../errors";
 export async function ficheConcordante(
   userId: number, saisie: { email?: string | null; firstName?: string | null; lastName?: string | null },
 ): Promise<Client | null> {
-  const fiche = saisie.email ? await storage.findClientByEmail(userId, saisie.email) : undefined;
-  return fiche && samePerson(fiche, saisie) ? fiche : null;
+  const fiches = (await storage.listClientsByEmail(userId, saisie.email ?? "")).filter((f) => samePerson(f, saisie));
+  const actives = fiches.filter((f) => !f.archivedAt);
+  const retenues = actives.length ? actives : fiches;
+  return retenues.length === 1 ? retenues[0] : null;
 }
 
 /**
@@ -99,7 +101,9 @@ export async function deplacerRdv(user: any, apptId: number, newStartMs: number,
   const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
 
   if (appt.clientEmail) {
-    const envoi = aValider ? sendBookingPendingEmail(user, appt, cat) : sendBookingConfirmationEmail(user, appt, cat);
+    const envoi = aValider
+      ? sendBookingPendingEmail(user, appt, cat, r.avant.status === "confirmed" ? r.avant : undefined)
+      : sendBookingConfirmationEmail(user, appt, cat);
     void envoi.catch((e) => console.error("[reschedule][confirm]", errorSummary(e)));
   }
   try {
@@ -144,6 +148,7 @@ export async function annulerRdvParCliente(user: any, apptId: number, appUrl: st
     await sendToPractitioner(user, renderClientCancellationEmail({
       practitionerFirstName: (user.name || user.email || "").split(" ")[0],
       clientName: await nomCliente(appt), rdvDateText: formatRdvDate(appt.startAt), appUrl, depositCents: acompte,
+      fromGoogle: appt.source === "google",
     }), "manage/cancel-notify");
   } catch (e: any) {
     console.error("[manage/cancel-notify]", errorSummary(e));

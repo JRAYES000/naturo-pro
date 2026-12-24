@@ -299,20 +299,25 @@ export function renderClientCancellationEmail(opts: {
   appUrl: string;
   /** Acompte encaissé en ligne : la praticienne décide de ce qu'il devient. */
   depositCents?: number | null;
+  /** Rendez-vous venu de Google Agenda : l'application ne peut pas l'y effacer. */
+  fromGoogle?: boolean;
 }): { subject: string; html: string; text: string } {
   const subject = `Annulation : ${opts.clientName} — ${opts.rdvDateText}`;
   const deposit = opts.depositCents
     ? `Acompte de ${formatTarif(opts.depositCents)} encaissé : à rembourser ou à conserver selon vos conditions.` : "";
+  const slot = opts.fromGoogle
+    ? "Supprimez-le aussi dans Google Agenda : sans cela, le créneau y reste bloqué."
+    : "Le créneau est désormais libre dans votre agenda.";
   const body = `
     <h1>Annulation reçue</h1>
     <p>Bonjour ${escapeHtml(opts.practitionerFirstName)},</p>
     <p><strong>${escapeHtml(opts.clientName)}</strong> vient d'annuler son rendez-vous du <strong>${escapeHtml(opts.rdvDateText)}</strong> en ligne.</p>
-    <p>Le créneau est désormais libre dans votre agenda.</p>
+    <p>${slot}</p>
     ${deposit ? `<p><strong>${escapeHtml(deposit)}</strong></p>` : ""}
     ${emailButtons({ href: `${opts.appUrl}/#/app/agenda`, label: "Ouvrir mon agenda" })}
   `;
   const html = emailShell(subject, body, { footer: FOOTER_SYSTEM });
-  const text = `${opts.clientName} a annulé son rendez-vous du ${opts.rdvDateText}. Le créneau est libre dans votre agenda.${deposit ? ` ${deposit}` : ""}`;
+  const text = `${opts.clientName} a annulé son rendez-vous du ${opts.rdvDateText}. ${slot}${deposit ? ` ${deposit}` : ""}`;
   return { subject, html, text };
 }
 
