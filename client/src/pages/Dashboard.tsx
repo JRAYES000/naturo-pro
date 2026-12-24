@@ -17,6 +17,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Appointment, Client, AppointmentCategory, Invoice } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
 import { tenantPathUrl } from "@/lib/tenant";
+import { useCopyBookingLink } from "@/hooks/use-copy";
 import { useToast } from "@/hooks/use-toast";
 import { FeatureGate } from "@/components/FeatureGate";
 import { PendingBookings } from "@/components/PendingBookings";
@@ -104,7 +105,7 @@ function Dashboard() {
 
         <PendingBookings />
 
-        <div className="grid lg:grid-cols-5 gap-4 mb-6">
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 mb-6">
           <TodayCard className="lg:col-span-3" today={today} nextUp={nextUp} now={now} catById={catById} loading={isLoading} />
           <TodoCard className="lg:col-span-2" toClose={toClose} overdue={overdue} drafts={drafts} loading={isLoading} />
         </div>
@@ -117,7 +118,7 @@ function Dashboard() {
           <StatCell label="Consultations terminées (30j)" value={completed30} testid="stat-completed" />
         </StatBand>
 
-        <div className="grid lg:grid-cols-3 gap-6 mb-8">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
           <UpcomingCard className="lg:col-span-2" upcoming={upcoming} now={now} catById={catById} loading={isLoading} />
           <div className="space-y-4">
             <ShortcutsCard slug={user?.slug} />
@@ -134,16 +135,7 @@ function Dashboard() {
 // ── Actions rapides : les quatre gestes du quotidien, en un clic ─────────────
 
 function QuickActions({ slug }: { slug?: string }) {
-  const { toast } = useToast();
-  async function copyBookingLink() {
-    if (!slug) return;
-    try {
-      await navigator.clipboard.writeText(tenantPathUrl(slug));
-      toast({ title: "Lien de réservation copié", description: "Collez-le dans un message ou sur vos réseaux." });
-    } catch {
-      toast({ title: "Copie impossible", description: tenantPathUrl(slug), variant: "destructive" });
-    }
-  }
+  const copyBookingLink = useCopyBookingLink(slug);
   return (
     <div className="flex flex-wrap gap-2 mb-6" data-testid="row-quick-actions">
       <Button asChild data-testid="button-quick-new-appointment">
@@ -155,7 +147,7 @@ function QuickActions({ slug }: { slug?: string }) {
       <Button asChild variant="outline" data-testid="button-quick-new-invoice">
         <Link href="/app/invoices/new"><FileText />Nouvelle facture</Link>
       </Button>
-      {slug && (
+      {copyBookingLink && (
         <Button variant="outline" onClick={copyBookingLink} data-testid="button-copy-booking-link">
           <Link2 />Copier mon lien de réservation
         </Button>
@@ -533,7 +525,7 @@ function FinancesSection() {
         )}
       </StatBand>
 
-      <div className="grid lg:grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
         <RevenueChartCard className="lg:col-span-2" data={revenue} />
         <TopPrestationsCard stats={stats} loading={statsLoading} />
       </div>
@@ -739,7 +731,7 @@ function OnboardingChecklistCard() {
         <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.round((done / CHECKLIST_STEPS.length) * 100)}%` }} />
       </div>
       {open ? (
-        <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5">
+        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5">
           {CHECKLIST_STEPS.map((s) => {
             const ok = !!data.steps[s.key];
             return (

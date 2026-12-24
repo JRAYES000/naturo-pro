@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { consumeNewIntent } from "@/lib/url-intent";
+import { consumeIntent } from "@/lib/url-intent";
 import { Calendar as BigCalendar, dateFnsLocalizer, Views } from "react-big-calendar";
 import withDragAndDrop from "react-big-calendar/lib/addons/dragAndDrop";
 import "react-big-calendar/lib/css/react-big-calendar.css";
@@ -17,7 +17,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Trash2, FileText, Receipt, Send, CalendarArrowDown, Calendar, RefreshCw, Pencil, Check, ChevronsUpDown, Mail } from "lucide-react";
+import { Plus, Trash2, FileText, Receipt, Send, CalendarArrowDown, Calendar, RefreshCw, Pencil, Mail } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import type { Appointment, AppointmentCategory, Client } from "@shared/schema";
 import { formatPrice, durationLabel } from "@/lib/format";
@@ -25,8 +25,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Loading } from "@/components/Loading";
 import { GoogleStatusBanner } from "@/components/GoogleStatusBanner";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { ClientCombobox } from "@/components/ClientCombobox";
 
 // Lot 5 (QC Agenda) — replanification par glisser-déposer (vues Semaine/Jour),
 // branchée sur le PATCH existant. Les RDV importés de Google restent en lecture seule.
@@ -119,7 +118,7 @@ export default function Agenda() {
   >(null);
   // Raccourci « Nouveau rendez-vous » du tableau de bord.
   useEffect(() => {
-    if (consumeNewIntent()) setDialogState({ mode: "create", start: new Date(), end: new Date(Date.now() + 60 * 60000) });
+    if (consumeIntent().isNew) setDialogState({ mode: "create", start: new Date(), end: new Date(Date.now() + 60 * 60000) });
   }, []);
 
   const { data: appts = [], isLoading: apptsLoading } = useQuery<Appointment[]>({ queryKey: ["/api/appointments"] });
@@ -472,59 +471,6 @@ export default function Agenda() {
 const STATUS_LABELS: Record<string, string> = {
   confirmed: "Confirmé", completed: "Terminé", cancelled: "Annulé", blocked: "Bloqué",
 };
-
-// Lot 4 (action P2) — combobox de recherche client (cmdk déjà installé via shadcn).
-function ClientCombobox({ clients, value, onChange }: {
-  clients: Client[];
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const selected = value ? clients.find((c) => c.id === Number(value)) : null;
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          className="w-full justify-between font-normal"
-          data-testid="select-client"
-        >
-          {selected ? `${selected.firstName} ${selected.lastName}` : "— Aucun (nouveau) —"}
-          <ChevronsUpDown className="shrink-0 opacity-50" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="p-0 w-[--radix-popover-trigger-width]" align="start">
-        <Command>
-          <CommandInput placeholder="Rechercher un client…" data-testid="input-client-search" />
-          <CommandList>
-            <CommandEmpty>Aucun client trouvé.</CommandEmpty>
-            <CommandGroup>
-              <CommandItem value="__aucun__" onSelect={() => { onChange(""); setOpen(false); }}>
-                <Check className={`h-4 w-4 ${!value ? "opacity-100" : "opacity-0"}`} />
-                — Aucun (nouveau) —
-              </CommandItem>
-              {clients.filter((c) => !c.archivedAt || String(c.id) === String(value)).map((c) => (
-                <CommandItem
-                  key={c.id}
-                  value={`${c.firstName} ${c.lastName} ${c.email || ""}`}
-                  onSelect={() => { onChange(String(c.id)); setOpen(false); }}
-                  data-testid={`client-option-${c.id}`}
-                >
-                  <Check className={`h-4 w-4 ${value === String(c.id) ? "opacity-100" : "opacity-0"}`} />
-                  {c.firstName} {c.lastName}
-                  {c.email && <span className="ml-auto text-xs text-muted-foreground truncate max-w-[45%]">{c.email}</span>}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
-  );
-}
 
 function AppointmentDialog({ open, dialogState, cats, clients, onClose }: any) {
   const { toast } = useToast();

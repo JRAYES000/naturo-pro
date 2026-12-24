@@ -118,7 +118,7 @@ export default function CategoriesPage() {
             description="Créez vos premières prestations pour permettre la réservation en ligne."
           />
         ) : (
-          <ul className="grid sm:grid-cols-2 gap-4">
+          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {cats.map(c => (
               <li key={c.id} className="card-naturo" data-testid={`category-${c.id}`}>
                 <div className="flex items-start justify-between gap-3 mb-2">

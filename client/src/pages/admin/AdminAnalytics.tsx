@@ -46,7 +46,7 @@ export default function AdminAnalytics() {
           <Loading variant="cards" count={5} label="Chargement des événements…" />
         ) : (
           <>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-6">
               {EVENT_ORDER.map((ev) => (
                 <div key={ev} className="card-naturo text-center" data-testid={`analytics-card-${ev}`}>
                   <p className="text-2xl font-bold text-primary">{countFor(data?.total, ev)}</p>

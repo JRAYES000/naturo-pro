@@ -391,7 +391,7 @@ function BookingRulesSection() {
         <ShieldCheck className="h-5 w-5 text-primary" />
         <h2 className="text-heading">Règles de réservation en ligne</h2>
       </div>
-      <div className="grid sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {select("Délai minimum avant un rendez-vous", String(minNotice), NOTICE_CHOICES, (v) => save.mutate({ bookingMinNoticeHours: v ?? 0 }), "select-min-notice")}
         {select("Réservable jusqu'à", u.bookingMaxDaysAhead ? String(u.bookingMaxDaysAhead) : "", AHEAD_CHOICES, (v) => save.mutate({ bookingMaxDaysAhead: v }), "select-max-ahead")}
         {select("Annulation ou report en ligne", String(cancelNotice), CANCEL_CHOICES, (v) => save.mutate({ bookingCancelNoticeHours: v ?? 0 }), "select-cancel-notice", "Passé ce délai, la cliente doit vous contacter.")}
@@ -488,7 +488,7 @@ function BlockedDatesSection() {
         (par exemple tous les mercredis après-midi jusqu'en juin) : aucun créneau n'y est proposé à la réservation en ligne.
       </p>
 
-      <div className="grid sm:grid-cols-3 gap-3 mb-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
         <div>
           <Label>Du</Label>
           <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} data-testid="input-blocked-start" />

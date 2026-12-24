@@ -540,7 +540,7 @@ export default function ClientDetail() {
           <TabsContent value="info">
             <div className="card-naturo space-y-4">
               {/* Lot 4 (action C5) — type Particulier / Entreprise pour la facturation B2B */}
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <Label>Type de client</Label>
                   <Select
@@ -587,7 +587,7 @@ export default function ClientDetail() {
                   </>
                 )}
               </div>
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div><Label>Prénom</Label><Input value={draft.firstName || ""} onChange={e => setDraft({ ...draft, firstName: e.target.value })} data-testid="input-firstName" /></div>
                 <div><Label>Nom</Label><Input value={draft.lastName || ""} onChange={e => setDraft({ ...draft, lastName: e.target.value })} data-testid="input-lastName" /></div>
                 <div>
@@ -618,7 +618,7 @@ export default function ClientDetail() {
               {fullAccess ? (
                 <>
                   {/* Lot 4 (action P10) — morphologie : IMC + poids idéal (Creff) calculés en direct */}
-                  <div className="grid sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div><Label>Taille (cm)</Label><Input type="number" min={0} max={300} value={(draft as any).heightCm ?? ""} onChange={e => setDraft({ ...draft, heightCm: e.target.value ? Number(e.target.value) : null } as any)} data-testid="input-height" /></div>
                     <div><Label>Poids (kg)</Label><Input type="number" min={0} max={500} value={(draft as any).weightKg ?? ""} onChange={e => setDraft({ ...draft, weightKg: e.target.value ? Number(e.target.value) : null } as any)} data-testid="input-weight" /></div>
                   </div>

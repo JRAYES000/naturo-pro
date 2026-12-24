@@ -31,7 +31,7 @@ function PublicPageSkeleton() {
       </header>
       {/* Hero skeleton */}
       <section className="leaf-bg">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-12 lg:py-16 grid lg:grid-cols-[280px,1fr] gap-8 items-center">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-[280px,1fr] gap-8 items-center">
           <div className="flex justify-center lg:justify-start">
             <Skeleton className="h-52 w-52 rounded-full" />
           </div>
@@ -56,7 +56,7 @@ function PublicPageSkeleton() {
             <Skeleton className="h-4 w-32 mx-auto mb-2" />
             <Skeleton className="h-8 w-56 mx-auto" />
           </div>
-          <div className="grid md:grid-cols-2 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {[1, 2].map(i => (
               <div key={i} className="card-naturo space-y-3">
                 <Skeleton className="h-6 w-40" />
@@ -159,7 +159,7 @@ export default function PublicPage() {
 
       {/* Hero */}
       <section className="leaf-bg">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-12 lg:py-20 grid lg:grid-cols-[280px,1fr] gap-8 lg:gap-10 items-center">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-12 lg:py-20 grid grid-cols-1 lg:grid-cols-[280px,1fr] gap-8 lg:gap-10 items-center">
           <div className="flex justify-center lg:justify-start">
             {naturo.photoUrl ? (
               <img
@@ -234,7 +234,7 @@ export default function PublicPage() {
               <p className="text-sm text-muted-foreground">Les prestations seront bientôt disponibles.</p>
             </div>
           ) : (
-            <div className="grid md:grid-cols-2 gap-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {categories.map(c => (
                 <div key={c.id} className="card-naturo flex flex-col" data-testid={`service-${c.id}`}>
                   <div className="flex items-start gap-3 mb-3">
@@ -273,7 +273,7 @@ export default function PublicPage() {
 
       {/* Trust */}
       <section className="py-12 lg:py-16 bg-secondary/40">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 grid sm:grid-cols-3 gap-6 sm:gap-8 text-center">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 grid grid-cols-1 sm:grid-cols-3 gap-6 sm:gap-8 text-center">
           <div>
             <Leaf className="h-10 w-10 mx-auto mb-3 text-primary" />
             <h3 className="font-bold mb-1">Approche naturelle</h3>

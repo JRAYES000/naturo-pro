@@ -375,7 +375,7 @@ function Solutions() {
                         {s.properties && <div><h4 className="text-primary mb-0.5">Propriétés</h4><p>{s.properties}</p></div>}
                         {s.usageNotes && <div><h4 className="mb-0.5">Conseils d'usage</h4><p className="text-muted-foreground">{s.usageNotes}</p></div>}
                         {(s.form || s.cureDuration) && (
-                          <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
+                          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
                             {s.form && <div><dt className="text-xs font-semibold text-muted-foreground">Forme</dt><dd>{s.form}</dd></div>}
                             {s.cureDuration && <div><dt className="text-xs font-semibold text-muted-foreground">Durée de cure</dt><dd>{s.cureDuration}</dd></div>}
                           </dl>
@@ -493,7 +493,7 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>{editing.title}</DialogTitle></DialogHeader>
         <div className="space-y-3 py-2">
-          <div className="grid sm:grid-cols-[1fr_14rem] gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_14rem] gap-3">
             <div><Label>Nom</Label><Input value={d.name} onChange={(e) => set("name", e.target.value)} data-testid="input-solution-name" /></div>
             <div>
               <Label>Catégorie</Label>
@@ -527,7 +527,7 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
 
           <div><Label>Propriétés / indications</Label><Textarea rows={3} value={d.properties} onChange={(e) => set("properties", e.target.value)} /></div>
           <div><Label>Conseils d'usage et posologie</Label><Textarea rows={3} value={d.usageNotes} onChange={(e) => set("usageNotes", e.target.value)} /></div>
-          <div className="grid sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div><Label>Forme</Label><Input value={d.form} onChange={(e) => set("form", e.target.value)} placeholder="Infusion, gélule…" /></div>
             <div><Label>Durée de cure</Label><Input value={d.cureDuration} onChange={(e) => set("cureDuration", e.target.value)} placeholder="Cure de 3 semaines" /></div>
           </div>
@@ -536,7 +536,7 @@ function SolutionEditor({ editing, onClose }: { editing: Editing; onClose: () =>
           <fieldset className="border rounded-md p-3">
             <legend className="px-1 text-sm font-semibold">Précautions par profil</legend>
             <p className="text-xs text-muted-foreground mb-2">Servent au filtre « Cliente concernée » et aux alertes des programmes.</p>
-            <div className="grid sm:grid-cols-2 gap-x-4 gap-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
               {SAFETY_CRITERIA.map(({ key, label }) => (
                 <div key={key} className="flex items-center justify-between gap-2">
                   <span className="text-sm">{label}</span>

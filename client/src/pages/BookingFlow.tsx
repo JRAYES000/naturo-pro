@@ -84,7 +84,7 @@ function NaturoSkeleton() {
         </div>
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-4 w-64" />
-        <div className="grid sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {[1,2].map(i => (
             <div key={i} className="card-naturo space-y-2">
               <Skeleton className="h-5 w-32" />
@@ -377,7 +377,7 @@ export default function BookingFlow() {
                   </Link></Button>
               </div>
             ) : (
-              <div className="grid sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {data.categories.map(c => (
                   <button
                     key={c.id}
@@ -624,7 +624,7 @@ export default function BookingFlow() {
 
             {/* Form */}
             <div className="card-naturo space-y-4">
-              <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div>
                   <Label htmlFor="firstName" className="text-sm font-bold mb-1 block">Prénom *</Label>
                   <Input

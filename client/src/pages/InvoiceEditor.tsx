@@ -687,7 +687,7 @@ function InvoiceEditor() {
           </div>
         )}
 
-        <div className="grid lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Colonne gauche : client + lignes + notes */}
           <div className="lg:col-span-2 space-y-4">
             <div className="card-naturo">
@@ -711,7 +711,7 @@ function InvoiceEditor() {
                   </Select>
                 </div>
               )}
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="sm:col-span-2">
                   <Label>Type de client</Label>
                   <Select value={clientType} onValueChange={(v) => setClientType(v as ClientKind)} disabled={isLocked}>

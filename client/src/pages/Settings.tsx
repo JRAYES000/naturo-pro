@@ -446,7 +446,7 @@ export default function Settings() {
           </div>
           <p className="text-sm text-muted-foreground">Vos coordonnées professionnelles apparaîtront sur les factures émises.</p>
 
-          <div className="grid sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <Label>Forme juridique</Label>
               <Select
@@ -604,7 +604,7 @@ export default function Settings() {
               </p>
             </div>
             {draft.billingVatRegime && draft.billingVatRegime !== "franchise" && (
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <Label>Taux de TVA</Label>
                   <Select
@@ -652,7 +652,7 @@ export default function Settings() {
           </div>
 
           {SOCIETES.includes(draft.billingLegalForm) && (
-            <div className="grid sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <Label>Immatriculation (RCS ou RM)</Label>
                 <Input
@@ -674,7 +674,7 @@ export default function Settings() {
             </div>
           )}
 
-          <div className="grid sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label>Médiateur de la consommation</Label>
               <Input

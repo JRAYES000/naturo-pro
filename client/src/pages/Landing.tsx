@@ -223,12 +223,12 @@ export default function Landing() {
             {/* Pas de 01/02/03 : ces trois thèmes ne se lisent pas dans l'ordre,
                 le numéro ne portait aucune information. */}
             {FEATURE_GROUPS.map((group) => (
-              <div key={group.label} className="grid lg:grid-cols-[16rem_minmax(0,1fr)] gap-x-12 gap-y-6 border-t border-border pt-8">
+              <div key={group.label} className="grid grid-cols-1 lg:grid-cols-[16rem_minmax(0,1fr)] gap-x-12 gap-y-6 border-t border-border pt-8">
                 <div>
                   <h3 className="font-display text-2xl text-heading">{group.label}</h3>
                   <p className="text-sm text-muted-foreground mt-2 leading-relaxed max-w-[28ch]">{group.blurb}</p>
                 </div>
-                <div className="grid sm:grid-cols-2 gap-x-10 gap-y-7">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-7">
                   {group.items.map(({ Icon, title, desc }) => (
                     <div key={title} className="flex gap-3.5">
                       <Icon className="h-5 w-5 text-primary shrink-0 mt-1" strokeWidth={2} />
@@ -253,7 +253,7 @@ export default function Landing() {
             title="Votre communication, sans y passer vos soirées."
             lead="Unique parmi les logiciels de naturopathie : un studio qui rédige avec vous vos publications Instagram et Facebook, dans votre ton, à partir de votre vraie pratique."
           />
-          <div className="mt-12 grid sm:grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-9">
+          <div className="mt-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-9">
             {[
               { title: "Des posts dans votre ton", desc: "Le Studio écrit avec votre voix : votre spécialité, votre ville, votre audience et le ton que vous avez choisis." },
               { title: "Des idées tirées de vos consultations", desc: "Les thèmes qui reviennent dans les questions de vos clientes deviennent des suggestions de publications qui parlent à votre patientèle." },
@@ -282,7 +282,7 @@ export default function Landing() {
             lead="Une solution pensée pour les praticiens, qui vous laisse vous concentrer sur l'essentiel : l'accompagnement de vos clients."
           />
 
-          <div className="mt-12 grid sm:grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-9">
+          <div className="mt-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-9">
             {WHY.map((w) => (
               <div key={w.title} className="border-t border-primary/15 pt-5">
                 <h3 className="font-display text-xl text-heading">{w.title}</h3>

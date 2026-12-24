@@ -417,10 +417,10 @@ export default function PublicPageEditor() {
         </div>
 
         {/* Deux colonnes : formulaire + aperçu live */}
-        <div className="grid lg:grid-cols-[1fr,360px] gap-5 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-[1fr,360px] gap-5 items-start">
           <div className="card-naturo space-y-8">
             <Section icon={User} title="Identité">
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <Label htmlFor="pp-name">Nom affiché</Label>
                   <Input id="pp-name" value={draft.name} onChange={(e) => set("name", e.target.value)} data-testid="input-name" />
@@ -572,7 +572,7 @@ export default function PublicPageEditor() {
             </Section>
 
             <Section icon={MapPin} title="Coordonnées" hint="La ville est indispensable pour apparaître dans les recherches locales.">
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <Label htmlFor="pp-city">Ville {cityMissing && <span className="text-amber-700 font-normal">(obligatoire pour publier)</span>}</Label>
                   <Input id="pp-city" value={draft.city} onChange={(e) => set("city", e.target.value)} data-testid="input-city" />
@@ -594,7 +594,7 @@ export default function PublicPageEditor() {
             </Section>
 
             <Section icon={Share2} title="Réseaux et site" hint="Affichés sous votre présentation, sur votre page publique.">
-              <div className="grid sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <SocialField id="pp-instagram" label="Instagram" kind="instagram" value={draft.instagram} placeholder="@pseudo ou URL"
                   onChange={(v) => set("instagram", v)} testId="input-instagram" />
                 <SocialField id="pp-facebook" label="Facebook" kind="facebook" value={draft.facebook} placeholder="URL de la page"
