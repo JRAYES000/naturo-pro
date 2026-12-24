@@ -16,7 +16,7 @@ import { invoiceFonts } from "../einvoicing/fonts";
 import { errorSummary } from "../errors";
 import { pdfText } from "../pdf-text";
 import { programStages, type ProgramSection, type ProgramStage } from "../portal";
-import { validationMessage } from "../validation-message";
+import { zodMessage } from "../zod-message";
 
 // ── Schéma d'une section de programme ────────────────────────────────────────
 const programSectionSchema = z.object({
@@ -230,7 +230,7 @@ export function registerProgrammeRoutes(app: Express): void {
   // POST /api/programmes
   app.post("/api/programmes", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = createProgramSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: validationMessage(parsed.error), errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     if (await clientInvalide(req, parsed.data.clientId)) return res.status(400).json({ message: "Client invalide" });
     if (await rendezVousInvalide(req, parsed.data.appointmentId)) return res.status(400).json({ message: "Rendez-vous introuvable." });
     const { content, ...rest } = parsed.data;
@@ -248,7 +248,7 @@ export function registerProgrammeRoutes(app: Express): void {
     const prog = await storage.getProgram(id);
     if (!prog || prog.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = patchProgramSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: validationMessage(parsed.error), errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     if (await clientInvalide(req, parsed.data.clientId)) return res.status(400).json({ message: "Client invalide" });
     if (await rendezVousInvalide(req, parsed.data.appointmentId)) return res.status(400).json({ message: "Rendez-vous introuvable." });
     const { content, ...rest } = parsed.data;

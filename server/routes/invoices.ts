@@ -19,6 +19,7 @@ import { isDuplicateKeyError, errorSummary, messageForUser } from "../errors";
 import { storage, serialiserParUser } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { sendEmail } from "../email";
+import { getClientEmailConfig } from "./helpers/email-sending";
 import {
   computeInvoiceTotals, computeItemTotal, buildPractitionerSnapshot,
   getYearFromMs, generateInvoicePdf, generateFacturxXml, renderInvoiceEmail,
@@ -31,10 +32,11 @@ import {
 import { checkInvoice } from "../einvoicing/compliance";
 import { sirenFrom, siretFrom, normalizeVatNumber } from "../einvoicing/identifiers";
 import {
-  createInvoiceFromAppointment, clientBillingFields, creditedCentsOf, documentEmailConfig, settleCreditNotes, unsettleCreditNotes,
+  createInvoiceFromAppointment, clientBillingFields, creditedCentsOf, settleCreditNotes, unsettleCreditNotes,
 } from "./helpers/invoices";
 import { reportPaymentIfTransmitted } from "../einvoicing/service";
 import { publicDocumentUrl, invoicePayable } from "../public-documents";
+import { zodMessage } from "../zod-message";
 import { dueCents } from "@shared/invoice-amounts";
 import type { Invoice, User } from "@shared/schema-active";
 
@@ -80,12 +82,7 @@ async function assertOwnReferences(userId: number, clientId?: number | null, app
 
 const tooLong = (what: string, max: number) => `${what} : ${max} caractères au maximum.`;
 const text = (what: string, max: number) => z.string().max(max, tooLong(what, max));
-
-/** Premier message de zod : il est écrit pour la praticienne, le détail reste dans `errors`. */
-const invalid = (error: z.ZodError) => ({
-  message: error.issues.find((i) => i.code === "custom" || i.code === "too_big" || i.code === "too_small")?.message ?? "Données invalides",
-  errors: error.flatten(),
-});
+const LABELS = { quantity: "Quantité", unitPriceCents: "Prix unitaire", discountCents: "Remise", issueDate: "Date d'émission", dueDate: "Échéance", clientId: "Cliente" };
 
 export function registerInvoiceRoutes(app: Express): void {
   // GET /api/invoices?status=&from=&to=&clientId=
@@ -180,7 +177,7 @@ export function registerInvoiceRoutes(app: Express): void {
   // POST /api/invoices — brouillon de facture (numéro provisoire) ou devis
   app.post("/api/invoices", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = invoiceCreateSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json(invalid(parsed.error));
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const data = parsed.data;
     await assertOwnReferences(req.userId!, data.clientId, data.appointmentId);
     const user = await storage.getUserById(req.userId!);
@@ -502,7 +499,7 @@ export function registerInvoiceRoutes(app: Express): void {
     const inv = await storage.getInvoice(id);
     if (!inv || inv.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = invoicePatchSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json(invalid(parsed.error));
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const data = parsed.data;
 
     // Statuts du devis : réservés au devis, et un devis n'est jamais « émis » ni « payé ».
@@ -681,7 +678,7 @@ export function registerInvoiceRoutes(app: Express): void {
     if (!inv.clientEmail) return res.status(400).json({ message: "Ajoutez l'adresse e-mail de la cliente avant d'envoyer." });
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
-    const cfg = documentEmailConfig(user);
+    const cfg = getClientEmailConfig(user);
     if (!cfg) return res.status(400).json({ message: "L'envoi d'e-mails n'est pas disponible. Téléchargez le PDF ou copiez le lien du document." });
 
     const wasDraft = inv.status === "draft";

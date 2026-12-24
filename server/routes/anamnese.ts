@@ -15,13 +15,14 @@ import { genToken } from "./helpers/tokens";
 import { SYSTEM_PROMPT, completeText, AI_DAILY_LIMIT } from "../mistral";
 import { programmeFromMarkdown } from "./helpers/programme-bridge";
 import { recordEvent } from "../analytics";
-import { sendEmail } from "../email";
+import { sendEmail, sendErrorMessage } from "../email";
 import { emailButtons, emailShell } from "../email-templates/defaults";
 import { getClientEmailConfig } from "./helpers/email-sending";
 import { escapeHtml } from "../html-shell";
 import { appUrl } from "../app-url";
 import { errorSummary } from "../errors";
 import { APP_TZ, zonedDateKey } from "../timezone";
+import { zodMessage } from "../zod-message";
 import { formatHeureCabinet } from "@shared/format";
 import { ageFromBirthDate } from "@shared/solutions";
 import {
@@ -58,6 +59,8 @@ const createTemplateSchema = z.object({
 });
 
 const patchTemplateSchema = createTemplateSchema.partial().strict();
+
+const LABELS = { name: "Nom du questionnaire", label: "Question", bands: "Paliers", respondentName: "Votre nom", answers: "Réponses" };
 
 const createResponseSchema = z.object({
   templateId: z.number().int().positive(),
@@ -226,7 +229,7 @@ export function registerAnamneseRoutes(app: Express): void {
 
   app.post("/api/anamnesis-templates", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = createTemplateSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const questions = cleanQuestions(parsed.data.questions);
     const refus = checkTemplate({ ...parsed.data, questions });
     if (refus) return res.status(400).json({ message: refus });
@@ -246,7 +249,7 @@ export function registerAnamneseRoutes(app: Express): void {
     const tpl = await storage.getAnamnesisTemplate(id);
     if (!tpl || tpl.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = patchTemplateSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const questions = parsed.data.questions && cleanQuestions(parsed.data.questions);
     const refus = checkTemplate({ ...parsed.data, questions });
     if (refus) return res.status(400).json({ message: refus });
@@ -292,7 +295,7 @@ export function registerAnamneseRoutes(app: Express): void {
 
   app.post("/api/anamnesis-responses", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = createResponseSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const { templateId, clientId = null, appointmentId = null } = parsed.data;
     const userId = req.userId!;
     const tpl = await storage.getAnamnesisTemplate(templateId);
@@ -350,7 +353,7 @@ export function registerAnamneseRoutes(app: Express): void {
   ${emailButtons({ href: link, label: "Remplir le questionnaire" })}
   <p class="muted">Si le bouton ne s'ouvre pas, copiez cette adresse : ${escapeHtml(link)}</p>`, { brand: praticienne });
     const r = await sendEmail(cfg, to, subject, html, `Bonjour, merci de remplir ce questionnaire avant votre consultation : ${link}`);
-    if (!r.ok) return res.status(502).json({ message: r.error || "L'e-mail n'est pas parti, réessayez dans un instant." });
+    if (!r.ok) return res.status(502).json({ message: sendErrorMessage(r.error, cfg.provider !== "emailit") });
     res.json({ ok: true, to });
   });
 
@@ -507,7 +510,7 @@ export function registerAnamneseRoutes(app: Express): void {
     const resp = await storage.getAnamnesisResponseByToken(req.params.token);
     if (!resp) { res.status(404).json({ message: "Questionnaire introuvable" }); return null; }
     const parsed = submitAnswersSchema.safeParse(req.body);
-    if (!parsed.success) { res.status(400).json({ message: "Données invalides", errors: parsed.error.errors }); return null; }
+    if (!parsed.success) { res.status(400).json(zodMessage(parsed.error, LABELS)); return null; }
     const answers = JSON.stringify(parsed.data.answers);
     if (tooLong(answers)) {
       res.status(400).json({ message: "Vos réponses sont trop longues pour être envoyées : raccourcissez les plus détaillées." });

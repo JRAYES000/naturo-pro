@@ -12,9 +12,11 @@ import { errorSummary, GENERIC_ERROR_MESSAGE } from "../errors";
 import { unsubscribeUrl } from "../broadcast";
 import { getDefaultTemplate } from "../email-templates/defaults";
 import { renderTemplate, type TemplateVars } from "../email-templates/render";
-import { appointmentVars, appUrl, bookingLink, manageLink } from "../email-templates/appointment-vars";
+import { appUrl } from "../app-url";
+import { appointmentVars, bookingLink, manageLink } from "../email-templates/appointment-vars";
 import { getEmailConfigForUser } from "./helpers/email-sending";
 import { followupActive, getLocalDayBounds, RELANCE_DAYS } from "./helpers/reminders";
+import { zodMessage } from "../zod-message";
 
 const VALID_KINDS = ["confirmation", "reminder_d1", "cancellation", "relance"] as const;
 type ValidKind = typeof VALID_KINDS[number];
@@ -120,7 +122,7 @@ export function registerEmailTemplateRoutes(app: Express): void {
     const kind = req.params.kind;
     if (!isValidKind(kind)) return res.status(400).json({ message: "Modèle inconnu." });
     const parsed = templateSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0].message, errors: parsed.error.flatten() });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     try {
       // Enregistrer un texte n'allume pas la relance : seul l'interrupteur le fait.
       if (kind === "relance") await freezeFollowup(req.userId!);

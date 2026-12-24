@@ -12,6 +12,7 @@ import type { Express } from "express";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { hasFullAccess } from "@shared/plan-access";
+import { appUrl } from "../app-url";
 
 /** « Marie Dupont » → « Marie D. » : assez pour reconnaître, sans exposer le nom complet. */
 export function shortName(name: string | null | undefined): string {
@@ -28,11 +29,10 @@ export function referralStatus(u: { plan: string | null; trialEndsAt: number | n
 export function registerReferralRoutes(app: Express): void {
   app.get("/api/referral", requireAuth, async (req: AuthedRequest, res) => {
     const code = await storage.ensureReferralCode(req.userId!);
-    const appUrl = process.env.APP_URL || "https://app.ecole-naturo.fr";
     const filleules = await storage.listReferredUsers(req.userId!);
     res.json({
       code,
-      link: `${appUrl}/inscription?parrain=${code}`,
+      link: `${appUrl()}/inscription?parrain=${code}`,
       referrals: filleules.map((u: any) => ({ name: shortName(u.name), createdAt: u.createdAt, status: referralStatus(u), rewarded: !!u.referralRewardedAt })),
     });
   });

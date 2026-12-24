@@ -27,13 +27,10 @@ import { hasFullAccess } from "@shared/plan-access";
 import { creditedCentsOf } from "./helpers/invoices";
 import { reglerFactureDepuisSession } from "./helpers/stripe-invoice";
 import { getEmailConfigOrSystem } from "./helpers/email-sending";
+import { appUrl } from "../app-url";
 import type { Invoice } from "@shared/schema-active";
 
 const TOKEN_RE = /^[a-f0-9]{32}$/;
-
-function appUrl(): string {
-  return process.env.APP_URL || "https://app.ecole-naturo.fr";
-}
 
 function snapshotOf(inv: Invoice, user: any): PractitionerSnapshot {
   // Devis en brouillon : identité ACTUELLE (comme l'aperçu de la praticienne).
@@ -63,11 +60,11 @@ async function load(token: string) {
 
 const practitionerName = (snap: PractitionerSnapshot, user: any) => snap.companyName || snap.name || user?.name || "Votre praticienne";
 
-async function notifyPractitioner(user: any, subject: string, lines: string[], inv: Invoice) {
+async function notifyDocumentEvent(user: any, subject: string, lines: string[], inv: Invoice) {
   const cfg = getEmailConfigOrSystem(user);
   if (!cfg || !user?.email) return;
   const invoiceId = inv.id;
-  const mail = renderPractitionerNotice({ subject, lines, linkUrl: practitionerDocumentUrl(user, inv, appUrl()), linkLabel: "Voir le document" });
+  const mail = renderPractitionerNotice({ subject, lines, linkUrl: practitionerDocumentUrl(user, inv), linkLabel: "Voir le document" });
   const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
   if (!r.ok) console.error(`[public-doc] notification document=${invoiceId} : ${r.error}`);
 }
@@ -127,7 +124,7 @@ export function registerPublicDocumentRoutes(app: Express): void {
     if (inv.clientId) {
       await storage.createClientFollowup({ userId: user.id, clientId: inv.clientId, kind: "note", content: `Devis ${inv.number} accepté en ligne par ${signer}.`, occurredAt: now }).catch(() => undefined);
     }
-    void notifyPractitioner(user, `Devis ${inv.number} accepté`, [
+    void notifyDocumentEvent(user, `Devis ${inv.number} accepté`, [
       `${signer} vient d'accepter le devis ${inv.number} en ligne (bon pour accord).`,
       ...(hasFullAccess(user) ? ["Vous pouvez le convertir en facture depuis Naturo Pro."] : []),
     ], inv).catch(() => undefined);
@@ -148,7 +145,7 @@ export function registerPublicDocumentRoutes(app: Express): void {
       await storage.createClientFollowup({ userId: user.id, clientId: inv.clientId, kind: "note", content: `Devis ${inv.number} refusé en ligne${reason ? ` : « ${reason} »` : "."}`, occurredAt: now }).catch(() => undefined);
     }
     const client = inv.clientCompanyName || `${inv.clientFirstName || ""} ${inv.clientLastName || ""}`.trim() || "Votre cliente";
-    void notifyPractitioner(user, `Devis ${inv.number} refusé`, [
+    void notifyDocumentEvent(user, `Devis ${inv.number} refusé`, [
       `${client} a refusé le devis ${inv.number}.`,
       ...(reason ? [`Motif : « ${reason} »`] : []),
     ], inv).catch(() => undefined);

@@ -14,6 +14,7 @@
  *   both drivers since db.select()... always returns a Promise<Row[]>).
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import {
   users, appointmentCategories, availabilitySlots, clients, appointments,
@@ -349,9 +350,20 @@ const KEPT_WITH_INVOICES: readonly unknown[] = [
  * Node est mono-thread, donc il suffit d'enchaîner — aucune primitive de verrou.
  * Utilisé par la numérotation des factures, où lire et incrémenter le compteur
  * doivent former un tout indivisible.
+ *
+ * Une tâche lancée depuis une tâche en cours de la même praticienne passe tout de suite : placée
+ * derrière elle dans la file, elle l'attendrait, et les deux se bloqueraient pour toujours.
  */
 const filesParUser = new Map<number, Promise<unknown>>();
-export function serialiserParUser<T>(userId: number, tache: () => Promise<T>): Promise<T> {
+type Tour = { userId: number; enCours: boolean; parent?: Tour };
+const tourActuel = new AsyncLocalStorage<Tour>();
+export function serialiserParUser<T>(userId: number, action: () => Promise<T>): Promise<T> {
+  const parent = tourActuel.getStore();
+  for (let t = parent; t; t = t.parent) if (t.enCours && t.userId === userId) return action();
+  const tour: Tour = { userId, enCours: true, parent };
+  const tache = () => tourActuel.run(tour, async () => {
+    try { return await action(); } finally { tour.enCours = false; }
+  });
   const precedent = filesParUser.get(userId) ?? Promise.resolve();
   // .catch() sur le maillon précédent : un échec ne doit pas bloquer la file.
   const suivant = precedent.then(tache, tache);

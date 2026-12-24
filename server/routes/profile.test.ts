@@ -24,7 +24,7 @@ test("un refus nomme le champ, sans recopier la saisie", async () => {
   const save = await patcher(await createTestUser());
   const cases: [object, string, string][] = [
     [{ googleReviewUrl: "g.page/moi" }, "Lien d'avis Google : lien incomplet, il doit commencer par https://.", "googleReviewUrl"],
-    [{ emailFromAddress: "contact@" }, "Adresse d'expéditeur : adresse e-mail incomplète ou mal écrite.", "emailFromAddress"],
+    [{ emailFromAddress: "contact@" }, "Adresse d'expéditeur : adresse incomplète ou mal écrite.", "emailFromAddress"],
     [{ name: "  " }, "Nom affiché : à remplir.", "name"],
     [{ phone: "0".repeat(58) }, "Téléphone : 50 caractères au maximum.", "phone"],
     [{ googleReviewUrl: `https://google.com/${"a".repeat(600)}` }, "Lien d'avis Google : lien trop long, utilisez le lien court donné par Google.", "googleReviewUrl"],

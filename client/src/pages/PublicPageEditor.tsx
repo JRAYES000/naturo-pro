@@ -299,16 +299,14 @@ export default function PublicPageEditor() {
         />
         <ExampleNotice />
 
-        {/* Lot 5 (QC Page publique) — sans configuration email, les clientes qui
-            réservent ne reçoivent AUCUNE confirmation, sans que rien ne le signale. */}
-        {data?.user && !data.user.hasResendApiKey && (
+        {/* Les confirmations passent par l'envoi de Naturo Pro ; les rappels demandent la clé de la praticienne. */}
+        {data?.user && !(data.user.hasResendApiKey && data.user.emailFromAddress) && (
           <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 px-4 py-3 text-sm flex items-start gap-2" data-testid="banner-email-not-configured">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              <strong>Votre envoi d'e-mails n'est pas configuré.</strong> Les rappels de la veille à vos clientes sont{" "}
-              <strong>inactifs</strong>, et les confirmations de réservation partent, au mieux, avec l'expéditeur
-              générique Naturo Pro. Ajoutez votre clé Resend et votre adresse d'expéditeur dans{" "}
-              <Link href="/app/settings?section=rappels" className="font-semibold underline">Paramètres, E-mails et rappels</Link>.
+              <strong>Vos clientes ne reçoivent pas de rappel la veille.</strong> Les confirmations de réservation partent bien, à
+              votre nom, mais les rappels demandent votre propre clé d'envoi :{" "}
+              <Link href="/app/settings?section=rappels" className="font-semibold underline">l'ajouter dans Paramètres</Link>.
             </span>
           </div>
         )}
@@ -445,9 +443,7 @@ export default function PublicPageEditor() {
                     label="Adresse de la page"
                     error={slugErr ? <span data-testid="text-slug-error">{slugErr}</span> : errorOf("slug")}
                     help={slugChanged ? (
-                      <span className="text-amber-700" data-testid="text-slug-change-warning">
-                        {online ? "Les liens et QR codes déjà partagés ne fonctionneront plus." : "Les liens et QR codes déjà partagés ne fonctionneront plus, même une fois la page remise en ligne."}
-                      </span>
+                      <span data-testid="text-slug-change-warning">Vos anciens liens et QR codes mèneront à cette nouvelle adresse.</span>
                     ) : <span className="block truncate">{tenantPathUrl(draft.slug).replace("https://", "")}</span>}
                   >
                     <Input

@@ -7,10 +7,9 @@
 import { appointmentPayment } from "@shared/appointment-payment";
 import { clientPlaceLabel } from "@shared/appointment-place";
 import { durationLabel, formatDateHeureCabinet, formatHeureCabinet, formatJourCabinet, formatTarif } from "@shared/format";
+import { appUrl } from "../app-url";
 import { zonedDateKey, zonedParts, zonedTimeToUtc } from "../timezone";
 import type { TemplateVars } from "./render";
-
-export const appUrl = () => process.env.APP_URL || process.env.PUBLIC_URL || "https://app.ecole-naturo.fr";
 
 type Appt = {
   startAt: number; endAt?: number | null; location?: string | null; googleMeetLink?: string | null;

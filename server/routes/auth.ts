@@ -37,17 +37,18 @@ import { writeAccountExport } from "./helpers/account-export";
 import { stopSubscription } from "../subscription";
 import { passwordConfirmed } from "./two-factor";
 import { recordEvent } from "../analytics";
-import { errorSummary, isDuplicateKeyError, validationError } from "../errors";
+import { errorSummary, isDuplicateKeyError } from "../errors";
 import { signChallenge } from "../totp";
 import { TRIAL_DAYS } from "@shared/plan-access";
 import { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH, EXAMPLE_SERVICES, EXAMPLE_HOURS, isExampleService } from "@shared/account";
 import type { RouteContext } from "./_context";
+import { zodMessage } from "../zod-message";
+import { appUrl } from "../app-url";
 
 const VERIFY_LINK_MS = 24 * 60 * 60 * 1000;
 const EMAIL_NOT_SENT = "L'e-mail n'a pas pu partir. Réessayez dans quelques minutes.";
 const EMAIL_TAKEN = "Un compte existe déjà avec cette adresse e-mail.";
 
-const appUrl = () => process.env.APP_URL || "https://app.ecole-naturo.fr";
 const verifyUrl = (token: string) => `${appUrl()}/#/verify-email/${token}`;
 const firstName = (name: string) => name.split(" ")[0] || name;
 
@@ -73,7 +74,7 @@ const LABELS: Record<string, string> = {
   currentPassword: "Mot de passe actuel", bio: "Présentation", phone: "Téléphone", city: "Ville", address: "Adresse",
   specialties: "Spécialités", firstCategory: "Prestation",
 };
-const invalid = (error: z.ZodError) => ({ ...validationError(error.errors as any, LABELS), errors: error.errors });
+const invalid = (error: z.ZodError) => zodMessage(error, LABELS);
 
 const newPassword = z.string().min(MIN_PASSWORD_LENGTH).max(MAX_PASSWORD_LENGTH);
 const emailAddress = z.string().trim().max(255).email();

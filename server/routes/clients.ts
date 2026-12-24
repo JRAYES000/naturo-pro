@@ -11,10 +11,10 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
-import { insertClientSchema, clientEmailSchema } from "@shared/schema-active";
+import { clientEmailSchema } from "@shared/schema-active";
 import { CLIENT_HEALTH_FIELDS, hasFullAccess, sanitizeClientForPlan, stripClientHealthFields } from "@shared/plan-access";
 import { errorSummary } from "../errors";
-import { validationMessage } from "../validation-message";
+import { zodMessage } from "../zod-message";
 import { duplicateFinder, parseClientsCsv } from "./helpers/csv-clients";
 import { syncApptToGoogle } from "./helpers/google-sync";
 
@@ -88,11 +88,14 @@ const patchClientSchema = z.object({
   emailOptOut: z.boolean().optional(),
 }).strict();
 
+/** Création : mêmes règles, prénom et nom exigés. Archivage, désinscription et jetons ne se posent pas d'ici. */
+const createClientSchema = patchClientSchema.omit({ emailOptOut: true }).required({ firstName: true, lastName: true }).strip();
+
 // Lot 2b — journal de suivi daté.
 export const FOLLOWUP_KINDS = ["appel", "email", "message", "rencontre", "note"] as const;
 const followupSchema = z.object({
   kind: z.enum(FOLLOWUP_KINDS).default("note"),
-  content: z.string().trim().min(1, "Contenu vide").max(5000),
+  content: z.string().trim().min(1, "Écrivez ce que vous voulez noter.").max(5000),
   occurredAt: z.number().int().positive().optional(),
 });
 
@@ -171,8 +174,8 @@ export function registerClientRoutes(app: Express): void {
   app.post("/api/clients", requireAuth, async (req: AuthedRequest, res) => {
     const full = await fullAccessFor(req);
     if (!full && writesHealthData(req.body ?? {})) return res.status(402).json(HEALTH_LOCKED);
-    const parsed = insertClientSchema.safeParse(stripClientHealthFields(req.body ?? {}, full));
-    if (!parsed.success) return res.status(400).json({ message: validationMessage(parsed.error), errors: parsed.error.errors });
+    const parsed = createClientSchema.safeParse(stripClientHealthFields(req.body ?? {}, full));
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     const created = await storage.createClient(req.userId!, parsed.data);
     res.json(sanitizeClientForPlan(created as any, full));
   });
@@ -183,7 +186,7 @@ export function registerClientRoutes(app: Express): void {
     const full = await fullAccessFor(req);
     if (!full && writesHealthData(req.body ?? {}, c as any)) return res.status(402).json(HEALTH_LOCKED);
     const parsed = patchClientSchema.safeParse(stripClientHealthFields(req.body ?? {}, full));
-    if (!parsed.success) return res.status(400).json({ message: validationMessage(parsed.error), errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     const { emailOptOut, ...rest } = parsed.data;
     const patch: Record<string, unknown> = { ...rest };
     if (emailOptOut !== undefined) patch.emailOptOutAt = emailOptOut ? (c.emailOptOutAt || Date.now()) : null;
@@ -209,7 +212,7 @@ export function registerClientRoutes(app: Express): void {
     const c = await storage.getClient(id);
     if (!c || c.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = z.object({ archived: z.boolean() }).safeParse(req.body ?? {});
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides" });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     const updated = await storage.updateClient(id, { archivedAt: parsed.data.archived ? Date.now() : null } as any);
     if (parsed.data.archived) await storage.deletePortalTokensForClient(id);
     res.json(sanitizeClientForPlan(updated as any, await fullAccessFor(req)));
@@ -227,7 +230,7 @@ export function registerClientRoutes(app: Express): void {
     const c = await storage.getClient(id);
     if (!c || c.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = followupSchema.safeParse(req.body ?? {});
-    if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0]?.message || "Données invalides" });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     const created = await storage.createClientFollowup({
       userId: req.userId!, clientId: id, kind: parsed.data.kind, content: parsed.data.content,
       occurredAt: parsed.data.occurredAt ?? Date.now(),

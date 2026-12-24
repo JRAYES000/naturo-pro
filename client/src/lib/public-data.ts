@@ -25,11 +25,11 @@ export interface PublicData {
   categories: PublicCategory[];
 }
 
-/** Fiche posée dans la page par le serveur (server/static.ts), seulement si c'est bien celle demandée. */
+/** Fiche posée dans la page par le serveur (server/static.ts), si c'est bien celle demandée. Sur un sous-domaine, il n'y en a qu'une. */
 function embeddedData(slug: string): PublicData | undefined {
   try {
     const data: PublicData = JSON.parse(document.getElementById("public-data")?.textContent ?? "null");
-    return data?.naturo.slug === slug ? data : undefined;
+    return data && (slug === "_self" || data.naturo.slug === slug) ? data : undefined;
   } catch {
     return undefined;
   }

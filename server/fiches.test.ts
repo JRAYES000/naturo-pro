@@ -17,7 +17,7 @@ import { registerAppointmentRoutes } from "./routes/appointments";
 import { registerClientRoutes } from "./routes/clients";
 import { noteLines } from "./routes/compte-rendu";
 import { registerDocumentRoutes } from "./routes/documents";
-import { renderPractitionerNotice } from "./routes/helpers/practitioner-notice";
+import { renderClientActivityNotice } from "./routes/helpers/practitioner-notice";
 import { registerNotesImportRoutes } from "./routes/notes-import";
 import { registerPortalRoutes, renderPortalLinkEmail } from "./routes/portal";
 import { generateProgramPdf, periodText, registerProgrammeRoutes, stageText } from "./routes/programmes";
@@ -92,7 +92,7 @@ test("fiche : poids à virgule arrondi, champ fautif nommé", async () => {
   const ko = await api("PATCH", `/api/clients/${c.id}`, { postalCode: "97400 Saint-Denis de la Réunion" });
   assert.equal(ko.status, 400);
   assert.equal(ko.body.message, "Code postal : 20 caractères au maximum.");
-  assert.match((await api("PATCH", `/api/clients/${c.id}`, { email: "pas-une-adresse" })).body.message, /^E-mail : adresse à corriger/);
+  assert.match((await api("PATCH", `/api/clients/${c.id}`, { email: "pas-une-adresse" })).body.message, /^E-mail : adresse incomplète ou mal écrite/);
 });
 
 test("fiche sans abonnement : une donnée de santé modifiée est refusée, une correction de téléphone passe", async () => {
@@ -307,7 +307,7 @@ test("PDF : signes hors police remplacés, période et durée écrites", () => {
 test("e-mails : adresse durable dans l'invitation, aucun contenu de santé dans l'avis", () => {
   const mail = renderPortalLinkEmail({ practitionerName: "Marie", url: "https://a/x", loginUrl: "https://a/#/espace/connexion/marie", invite: true, validity: "7 jours" });
   assert.match(mail.text, /espace\/connexion\/marie/);
-  const avis = renderPractitionerNotice("releve", "Léa <b>", "https://a/#/app/clients/1");
+  const avis = renderClientActivityNotice("releve", "Léa <b>", "https://a/#/app/clients/1");
   assert.match(avis.html, /Léa &lt;b&gt;/);
   assert.match(avis.text, /se lit seulement dans Naturo Pro/);
 });

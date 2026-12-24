@@ -94,7 +94,7 @@ test("changer d'adresse : l'ancienne sert jusqu'au clic, puis la nouvelle", asyn
   const change = (email: string, password = TEST_PASSWORD) => call("POST", "/api/auth/change-email", { email, password });
   assert.equal((await change(next, "faux")).status, 403);
   assert.equal((await change(taken.email)).status, 409);
-  assert.equal((await change("pas-une-adresse")).data.message, "Adresse e-mail : adresse e-mail incomplète ou mal écrite.");
+  assert.equal((await change("pas-une-adresse")).data.message, "Adresse e-mail : adresse incomplète ou mal écrite.");
   assert.equal((await change(next)).status, 502, "rien ne part : la demande est annulée");
   assert.equal((await storage.getUserById(u.id))!.pendingEmail, null);
 

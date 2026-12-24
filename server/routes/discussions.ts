@@ -10,6 +10,7 @@ import {
 } from "../naturobot";
 import { errorSummary } from "../errors";
 import { AI_LIMIT_MESSAGE, aiUsageDay, reserveAiCredit } from "./helpers/ai-credit";
+import { zodMessage } from "../zod-message";
 import { CHAT_MAX_CHARS, CHAT_TOO_LONG_MESSAGE, DISCUSSION_DEFAULT_TITLE } from "@shared/naturobot";
 import type { AiDiscussion } from "@shared/schema";
 
@@ -26,7 +27,7 @@ const patchSchema = z.object({
   theme: z.string().max(120).nullable().optional(),
   clientId: z.number().int().positive().nullable().optional(),
 });
-const messageSchema = z.object({ message: z.string().trim().min(1).max(CHAT_MAX_CHARS) });
+const messageSchema = z.object({ message: z.string().trim().min(1, "Écrivez votre question.").max(CHAT_MAX_CHARS, CHAT_TOO_LONG_MESSAGE) });
 const feedbackSchema = z.object({ value: z.union([z.literal(1), z.literal(-1), z.literal(0)]) });
 
 // Vérifie que la discussion existe et appartient à la praticienne.
@@ -58,7 +59,7 @@ export function registerDiscussionRoutes(app: Express): void {
   app.post("/api/saved-replies", requireAuth, async (req: AuthedRequest, res) => {
     const schema = z.object({ title: z.string().min(1).max(255), content: z.string().min(1).max(50_000) });
     const parsed = schema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     res.status(201).json(await storage.createAiSavedReply({ ...parsed.data, userId: req.userId! }));
   });
 
@@ -71,7 +72,7 @@ export function registerDiscussionRoutes(app: Express): void {
 
   app.post("/api/discussions", requireAuth, async (req: AuthedRequest, res) => {
     const p = createSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error));
     let clientId = p.data.clientId ?? null;
     if (clientId != null) {
       const c = await storage.getClient(clientId);
@@ -85,7 +86,7 @@ export function registerDiscussionRoutes(app: Express): void {
     const d = await ownDiscussion(req, Number(req.params.id));
     if (!d) return res.status(404).json({ message: "Discussion introuvable" });
     const p = patchSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error));
     if (p.data.clientId != null) {
       const c = await storage.getClient(p.data.clientId);
       if (!c || c.userId !== req.userId) return res.status(403).json({ message: "Cliente introuvable" });
@@ -136,10 +137,7 @@ export function registerDiscussionRoutes(app: Express): void {
     const d = await ownDiscussion(req, Number(req.params.id));
     if (!d) return res.status(404).json({ message: "Discussion introuvable" });
     const p = messageSchema.safeParse(req.body);
-    if (!p.success) {
-      const tooLong = p.error.issues.some((i) => i.code === "too_big");
-      return res.status(400).json({ message: tooLong ? CHAT_TOO_LONG_MESSAGE : "Données invalides" });
-    }
+    if (!p.success) return res.status(400).json(zodMessage(p.error));
     await streamReply(req, res, d, p.data.message);
   });
 
@@ -162,7 +160,7 @@ export function registerDiscussionRoutes(app: Express): void {
     const d = await ownDiscussion(req, Number(req.params.id));
     if (!d) return res.status(404).json({ message: "Discussion introuvable" });
     const p = feedbackSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error));
     const msgs = await storage.listDiscussionMessages(d.id);
     const i = msgs.findIndex((m) => m.id === Number(req.params.messageId));
     if (i < 0 || msgs[i].role !== "assistant") return res.status(404).json({ message: "Réponse introuvable" });

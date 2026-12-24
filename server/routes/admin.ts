@@ -16,6 +16,7 @@ import {
   type AuthedRequest,
 } from "../auth";
 import { publicUser } from "./helpers/tokens";
+import { zodMessage } from "../zod-message";
 
 /** Une connexion à la place d'une praticienne sert à dépanner : une heure, pas trente jours. */
 export const IMPERSONATION_TTL_MS = 60 * 60 * 1000;
@@ -68,7 +69,7 @@ export function registerAdminRoutes(app: Express): void {
   app.patch("/api/admin/users/:id", requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);
     const parsed = patchAdminUserSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, { days: "Nombre de jours", trialEndsAt: "Fin de l'essai" }));
     const existing = await storage.getUserById(id);
     if (!existing) return res.status(404).json({ message: "Utilisateur introuvable" });
     // Stripe continue de prélever : la remettre en essai ou en gratuit lui couperait l'accès
@@ -99,7 +100,7 @@ export function registerAdminRoutes(app: Express): void {
   app.post("/api/admin/users/:id/extend-trial", requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);
     const parsed = extendTrialSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, { days: "Nombre de jours", trialEndsAt: "Fin de l'essai" }));
     const target = await storage.getUserById(id);
     if (!target) return res.status(404).json({ message: "Utilisateur introuvable" });
     if (target.plan === "active") {

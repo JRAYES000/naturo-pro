@@ -6,6 +6,7 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
+import { zodMessage } from "../zod-message";
 import { insertPackageSchema } from "@shared/schema-active";
 
 export const patchPackageSchema = z.object({
@@ -15,6 +16,8 @@ export const patchPackageSchema = z.object({
   priceCents: z.number().int().min(0).optional(),
   notes: z.string().nullable().optional(),
 }).strict();
+
+const LABELS = { name: "Nom du forfait", totalSessions: "Nombre de séances", usedSessions: "Séances faites" };
 
 /** Total trop petit pour les séances déjà faites : message, ou null si les deux nombres s'accordent. */
 export function sessionsConflict(total: number, used: number): string | null {
@@ -41,7 +44,7 @@ export function registerPackageRoutes(app: Express): void {
   // Création d'un forfait
   app.post("/api/packages", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = insertPackageSchema.safeParse({ ...req.body, userId: req.userId });
-    if (!parsed.success) return res.status(400).json({ message: "Invalide", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const data = { ...parsed.data };
     // Le client doit appartenir à ce praticien (même contrôle que sur GET/PATCH/DELETE
     // ci-dessous, absent ici jusqu'alors : un clientId inexistant ou d'une autre
@@ -83,7 +86,7 @@ export function registerPackageRoutes(app: Express): void {
     const pkg = await storage.getPackage(id);
     if (!pkg || pkg.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = patchPackageSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const patch = parsed.data;
     const conflict = sessionsConflict(patch.totalSessions ?? pkg.totalSessions, patch.usedSessions ?? pkg.usedSessions);
     if (conflict) return res.status(400).json({ message: conflict });

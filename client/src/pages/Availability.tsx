@@ -235,9 +235,9 @@ function BookingRulesSection() {
   if (!data?.user) return error ? <LoadError what="vos règles de réservation" error={error} onRetry={refetch} /> : <Loading variant="list" count={1} />;
 
   const u: Record<string, any> = save.isPending ? { ...data.user, ...save.variables } : data.user;
-  const select = (label: string, value: number | null, options: Choice[], onChange: (v: number | null) => void, testid: string, help?: string) => {
+  const select = (label: string, value: number | null, options: Choice[], unit: string, onChange: (v: number | null) => void, testid: string, help?: string) => {
     // Une valeur posée autrement (72 h, 45 jours) reste affichée au lieu de laisser voir la première ligne.
-    const known = options.some(([v]) => v === value) ? options : [[value, String(value)] as Choice, ...options];
+    const known = options.some(([v]) => v === value) ? options : [[value, `${value} ${unit}`] as Choice, ...options];
     return (
       <Field label={label} help={help}>
         <select
@@ -257,9 +257,9 @@ function BookingRulesSection() {
         <p className="text-sm text-muted-foreground">Chaque réglage est enregistré dès que vous le changez.</p>
       </div>
       <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3 sm:items-start">
-        {select("Délai avant un rendez-vous", u.bookingMinNoticeHours ?? 2, NOTICE_CHOICES, (v) => save.mutate({ bookingMinNoticeHours: v ?? 0 }), "select-min-notice")}
-        {select("Réservable jusqu'à", u.bookingMaxDaysAhead || null, AHEAD_CHOICES, (v) => save.mutate({ bookingMaxDaysAhead: v }), "select-max-ahead")}
-        {select("Annulation ou report en ligne", u.bookingCancelNoticeHours || 0, CANCEL_CHOICES, (v) => save.mutate({ bookingCancelNoticeHours: v ?? 0 }), "select-cancel-notice", "Passé ce délai, la cliente doit vous contacter.")}
+        {select("Délai avant un rendez-vous", u.bookingMinNoticeHours ?? 2, NOTICE_CHOICES, "h", (v) => save.mutate({ bookingMinNoticeHours: v ?? 0 }), "select-min-notice")}
+        {select("Réservable jusqu'à", u.bookingMaxDaysAhead || null, AHEAD_CHOICES, "jours", (v) => save.mutate({ bookingMaxDaysAhead: v }), "select-max-ahead")}
+        {select("Annulation ou report en ligne", u.bookingCancelNoticeHours || 0, CANCEL_CHOICES, "h avant", (v) => save.mutate({ bookingCancelNoticeHours: v ?? 0 }), "select-cancel-notice", "Passé ce délai, la cliente doit vous contacter.")}
       </div>
       <label className="flex cursor-pointer items-start gap-3">
         <Checkbox checked={!!u.bookingRequiresApproval} onCheckedChange={(v) => save.mutate({ bookingRequiresApproval: !!v })} aria-label="Valider chaque demande avant confirmation" data-testid="checkbox-requires-approval" />

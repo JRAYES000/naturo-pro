@@ -6,6 +6,7 @@ import { extractText } from "../pdf";
 import { chunkText, embedTexts, invalidateVectorCache } from "../rag";
 import { errorSummary } from "../errors";
 import { NATUROBOT_FEEDBACK_EVENT, reviewFeedback } from "../naturobot";
+import { zodMessage } from "../zod-message";
 
 const MAX_BASE64 = 28_000_000; // ~20 Mo de fichier (base64 ≈ ×1,34)
 const instrSchema = z.object({ instructions: z.string().max(20000) });
@@ -24,7 +25,7 @@ export function registerAssistantAdminRoutes(app: Express): void {
   });
   app.put("/api/admin/assistant/instructions", requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const p = instrSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error, { instructions: "Consignes" }));
     await storage.setAssistantInstructions(p.data.instructions);
     res.json({ ok: true });
   });
@@ -33,7 +34,7 @@ export function registerAssistantAdminRoutes(app: Express): void {
   });
   app.post("/api/admin/assistant/documents", requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const p = docSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides", errors: p.error.errors });
+    if (!p.success) return res.status(400).json(zodMessage(p.error, { folder: "Dossier", dataBase64: "Fichier" }));
     const { title, filename, mimeType, dataBase64, text, folder } = p.data;
     if (!text && !dataBase64) return res.status(400).json({ message: "Fournir un texte ou un fichier." });
     const file = { title, filename: filename ?? null, mimeType: mimeType ?? null, folder: folder ?? null };

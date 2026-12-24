@@ -93,8 +93,8 @@ test("devis : l'accord porte sur la version affichée", () => {
 
 test("lien de la praticienne : le document public quand ses factures sont fermées", () => {
   const inv = { id: 7, publicToken: "a".repeat(32) };
-  assert.match(practitionerDocumentUrl({ plan: "active" } as any, inv, "https://app"), /#\/app\/invoices\/7$/);
-  assert.match(practitionerDocumentUrl({ plan: "free" } as any, inv, "https://app"), /\/api\/public\/doc\/a{32}$/);
+  assert.match(practitionerDocumentUrl({ plan: "active" } as any, inv), /#\/app\/invoices\/7$/);
+  assert.match(practitionerDocumentUrl({ plan: "free" } as any, inv), /\/api\/public\/doc\/a{32}$/);
 });
 
 test("états d'un devis et documents visibles", () => {

@@ -14,6 +14,7 @@ import { emailButtons, emailShell, FOOTER_SYSTEM } from "./email-templates/defau
 import { formatDateCabinet } from "@shared/format";
 import { dueCents } from "@shared/invoice-amounts";
 import { hasFullAccess, type PlanFields } from "@shared/plan-access";
+import { appUrl } from "./app-url";
 
 type DocLike = {
   docType?: string | null;
@@ -69,18 +70,17 @@ export function publiclyVisible(doc: DocLike): boolean {
   return doc.docType === "devis" || doc.status !== "draft";
 }
 
-export function publicDocumentUrl(token: string, appUrl = process.env.APP_URL || "https://app.ecole-naturo.fr"): string {
-  return `${appUrl}/api/public/doc/${token}`;
+/** `base` vide : un lien relatif, pour une page déjà ouverte sur l'application. */
+export function publicDocumentUrl(token: string, base = appUrl()): string {
+  return `${base}/api/public/doc/${token}`;
 }
 
 /**
  * Lien envoyé à la praticienne. Les pages Factures sont réservées à l'abonnement : sans lui, le lien
  * ouvrirait une page d'offre au lieu du document.
  */
-export function practitionerDocumentUrl(
-  user: PlanFields, inv: { id: number; publicToken?: string | null }, appUrl = process.env.APP_URL || "https://app.ecole-naturo.fr",
-): string {
-  return hasFullAccess(user) || !inv.publicToken ? `${appUrl}/#/app/invoices/${inv.id}` : publicDocumentUrl(inv.publicToken, appUrl);
+export function practitionerDocumentUrl(user: PlanFields, inv: { id: number; publicToken?: string | null }): string {
+  return hasFullAccess(user) || !inv.publicToken ? `${appUrl()}/#/app/invoices/${inv.id}` : publicDocumentUrl(inv.publicToken);
 }
 
 const CSS = `

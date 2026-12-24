@@ -19,13 +19,12 @@ import { type AuthedRequest } from "../auth";
 import { formatRdvDate } from "../email";
 import { createCheckoutSession, retrieveCheckoutSession } from "../stripe";
 import { zodMessage } from "../zod-message";
-import { buildIcsForAppointment } from "../ics";
 import { appointmentPlace } from "@shared/appointment-place";
 import { appointmentPayment } from "@shared/appointment-payment";
 import { bookingContactSchema, homeLocation } from "@shared/booking-form";
 import { formatPrice } from "@shared/format";
 import type { Appointment, AppointmentCategory } from "@shared/schema-active";
-import { getEmailConfigOrSystem, sendBookingConfirmationEmail, sendNewBookingNotificationEmail, sendBookingPendingEmail } from "./helpers/email-sending";
+import { appointmentIcs, getEmailConfigOrSystem, sendBookingConfirmationEmail, sendNewBookingNotificationEmail, sendBookingPendingEmail } from "./helpers/email-sending";
 import { acompteDemande, acompteEncaisse, annulerRdvParCliente, deplacerRdv, dureeRdv, estAnnule, reserver } from "./helpers/booking";
 import { bookingRules, clampSlotWindow, creneauProposable, creneauxLibres } from "./helpers/booking-slots";
 import { creerRdvDepuisSessionPayee } from "./helpers/stripe-booking";
@@ -366,18 +365,8 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     const u = appt && (await storage.getUserById(appt.userId));
     if (!appt || !u || estAnnule(appt) || appt.status === "pending") return res.status(404).json({ message: "Lien invalide ou expiré" });
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-    res.type("text/calendar").set("Content-Disposition", 'attachment; filename="rendez-vous.ics"').send(buildIcsForAppointment({
-      uid: `${appt.id}@app.ecole-naturo.fr`,
-      startMs: appt.startAt,
-      durationMin: dureeRdv(appt, cat),
-      summary: `${cat?.name || "Rendez-vous"} avec ${u.name}`,
-      description: `Déplacer ou annuler : ${APP_URL}${manageLink(req.params.token)}`,
-      location: placeOf(appt, cat, u).label,
-      organizerName: u.name,
-      organizerEmail: u.email,
-      attendeeName: `${appt.clientFirstName || ""} ${appt.clientLastName || ""}`.trim() || "Cliente",
-      attendeeEmail: appt.clientEmail || u.email,
-    }));
+    res.type("text/calendar").set("Content-Disposition", 'attachment; filename="rendez-vous.ics"')
+      .send(appointmentIcs(u, appt, cat, { manageUrl: `${APP_URL}${manageLink(req.params.token)}` }));
   });
 
   app.post("/api/public/manage/:token/cancel", async (req, res) => {

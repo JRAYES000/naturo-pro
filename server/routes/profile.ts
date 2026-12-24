@@ -13,7 +13,7 @@ import { jetonGoogleActif } from "../google";
 import { publicUser } from "./helpers/tokens";
 import { isIndexable, missingForIndexing } from "../seo-pages";
 import { normalizeVatNumber } from "../einvoicing/identifiers";
-import { validationError } from "../errors";
+import { zodMessage } from "../zod-message";
 import { MAX_KEY_LENGTH } from "../user-keys";
 import { isExampleCatalog, isExampleHours } from "@shared/account";
 
@@ -29,7 +29,7 @@ const secretKey = z.preprocess(
 
 export const profilePatchSchema = z.object({
   name: z.string().trim().min(1).max(255).optional(),
-  slug: z.string().min(1).regex(/^[a-z0-9-]+$/).optional(),
+  slug: z.string().min(1).regex(/^[a-z0-9-]+$/, "lettres minuscules, chiffres et tirets seulement").optional(),
   bio: z.string().optional(),
   phone: text(50),
   address: z.string().nullable().optional(),
@@ -131,10 +131,7 @@ export function registerProfileRoutes(app: Express): void {
 
   app.patch("/api/profile", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = profilePatchSchema.safeParse(req.body);
-    if (!parsed.success) {
-      const issues = parsed.error.errors;
-      return res.status(400).json({ ...validationError(issues as any, LABELS, "Invalide"), errors: issues });
-    }
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const current = await storage.getUserById(req.userId!);
     if (!current) return res.status(401).json({ message: "Non authentifié" });
     const patch: any = { ...parsed.data };

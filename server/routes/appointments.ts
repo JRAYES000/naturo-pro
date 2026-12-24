@@ -19,6 +19,7 @@ import { createInvoiceFromAppointment } from "./helpers/invoices";
 import { notifyClientOfChange } from "./helpers/appointment-notice";
 import { formatRdvDate } from "../email";
 import { appointmentIcs, sendBookingConfirmationEmail, sendBookingRefusedEmail } from "./helpers/email-sending";
+import { zodMessage } from "../zod-message";
 
 // Mass-assignment whitelists (Phase 3 Lot 1 — security hardening).
 // Ces schémas Zod limitent les champs modifiables via PATCH/POST, empêchant
@@ -57,12 +58,6 @@ const createAppointmentSchema = patchAppointmentSchema.omit({ notifyClient: true
 }).strip();
 
 const FIN_AVANT_DEBUT = "L'heure de fin doit être après l'heure de début.";
-
-/** Message du premier champ refusé, lisible à l'écran. */
-const premierMessage = (e: z.ZodError) => {
-  const m = e.errors[0]?.message ?? "";
-  return /[éèàç]|https|trop/.test(m) ? `${m}.` : "Données invalides";
-};
 
 const noteContentSchema = z.object({
   motif: z.string().nullable().optional(),
@@ -164,7 +159,7 @@ export function registerAppointmentRoutes(app: Express): void {
   app.post("/api/appointments", requireAuth, async (req: AuthedRequest, res) => {
     const userId = req.userId!;
     const parsed = createAppointmentSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: premierMessage(parsed.error), errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, { occurrences: "Nombre de séances", googleMeetLink: "Lien de visio" }));
     const { force, recurrence, occurrences, ...data } = parsed.data;
     if (data.endAt <= data.startAt) return res.status(400).json({ message: FIN_AVANT_DEBUT });
     if (!(await referencesValides(userId, data.clientId, data.categoryId))) {
@@ -207,7 +202,7 @@ export function registerAppointmentRoutes(app: Express): void {
     const a = await storage.getAppointment(id);
     if (!a || a.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = patchAppointmentSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: premierMessage(parsed.error), errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, { occurrences: "Nombre de séances", googleMeetLink: "Lien de visio" }));
     if (!(await referencesValides(req.userId!, parsed.data.clientId, parsed.data.categoryId))) {
       return res.status(400).json({ message: "Cliente ou prestation introuvable" });
     }
@@ -315,7 +310,7 @@ export function registerAppointmentRoutes(app: Express): void {
     // base : rubriques telles qu'elles étaient à l'ouverture. Changées depuis un autre appareil, elles
     // ne sont pas écrasées. Facultatif : sans lui, le dernier enregistrement l'emporte.
     const parsed = noteContentSchema.extend({ base: noteContentSchema.optional() }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     const { base, ...contenu } = parsed.data;
     // Un enregistrement à la fois : deux simultanés créaient deux notes, dont une seule restait visible.
     const { conflit, note } = await serialiserParUser(req.userId!, async () => {
@@ -349,7 +344,7 @@ export function registerAppointmentRoutes(app: Express): void {
     const n = await storage.getNote(id);
     if (!n || n.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
     const parsed = noteContentSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     res.json(await storage.updateNote(id, { ...parsed.data, updatedAt: Date.now() } as any));
   });
 

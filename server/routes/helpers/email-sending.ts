@@ -14,7 +14,8 @@ import { sendEmail, getSystemEmailConfig, formatRdvDate, type EmailConfig, type 
 import { buildIcsForAppointment } from "../../ics";
 import { emailButtons, emailShell, FOOTER_REPLY, FOOTER_SYSTEM } from "../../email-templates/defaults";
 import { renderUserTemplate } from "../../email-templates/render-user";
-import { appointmentMinutes, appointmentVars, appUrl, bookingLink, manageLink } from "../../email-templates/appointment-vars";
+import { appUrl } from "../../app-url";
+import { appointmentMinutes, appointmentVars, bookingLink, manageLink } from "../../email-templates/appointment-vars";
 import { appointmentPlace } from "@shared/appointment-place";
 import { formatPrice } from "@shared/format";
 
@@ -44,8 +45,10 @@ export function getEmailConfigOrSystem(u: any): EmailConfig | null {
   return getEmailConfigForUser(u) ?? getSystemEmailConfig();
 }
 
-/** Fichier agenda d'un rendez-vous, ou son retrait. */
-export function appointmentIcs(user: any, appt: any, cat: any, opts: { cancelled?: boolean; attendeeName?: string; attendeeEmail?: string } = {}): string {
+/** Fichier agenda d'un rendez-vous, ou son retrait. `manageUrl` : le lien pour déplacer ou annuler, réservé à la cliente. */
+export function appointmentIcs(
+  user: any, appt: any, cat: any, opts: { cancelled?: boolean; attendeeName?: string; attendeeEmail?: string; manageUrl?: string } = {},
+): string {
   const practitioner = user?.name || user?.email || "Votre praticienne";
   const place = appointmentPlace(appt.location || cat?.location, user ?? {});
   const meet: string = appt.googleMeetLink || "";
@@ -56,7 +59,7 @@ export function appointmentIcs(user: any, appt: any, cat: any, opts: { cancelled
     startMs: appt.startAt,
     durationMin: appointmentMinutes(appt, cat),
     summary: `${practitioner} — ${cat?.name || "Consultation"}`,
-    description: [cat?.name || "Consultation", `Avec ${practitioner}`, meet ? `Rejoindre la visio : ${meet}` : ""].filter(Boolean).join("\n"),
+    description: [cat?.name || "Consultation", `Avec ${practitioner}`, meet ? `Rejoindre la visio : ${meet}` : "", opts.manageUrl ? `Déplacer ou annuler : ${opts.manageUrl}` : ""].filter(Boolean).join("\n"),
     location: place.kind === "visio" && meet ? meet : place.label,
     organizerName: practitioner,
     organizerEmail: user?.email || "",
@@ -101,7 +104,7 @@ async function sendAppointmentMail(kind: "confirmation" | "cancellation", user: 
   }
   const mail = await renderUserTemplate(user.id, kind, vars, { note });
   const r = await sendEmail(cfg, to, mail.subject, mail.html, mail.text, [
-    appointmentIcsAttachment(user, appt, cat, { cancelled, attendeeName: vars["client.name"], attendeeEmail: to }),
+    appointmentIcsAttachment(user, appt, cat, { cancelled, attendeeName: vars["client.name"], attendeeEmail: to, manageUrl: vars.cancelLink }),
   ]);
   if (!r.ok) console.error(`[booking-${kind}] échec user=${user.id} rdv=${appt.id} : ${r.error}`);
   return r.ok;

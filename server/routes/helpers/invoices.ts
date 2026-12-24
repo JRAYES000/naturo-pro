@@ -15,23 +15,8 @@ import {
 } from "../../invoices";
 import { provisionalNumber, clientKind } from "../../einvoicing/document";
 import { sirenFrom, siretFrom, normalizeVatNumber } from "../../einvoicing/identifiers";
-import { getSystemEmailConfig, type EmailConfig } from "../../email";
-import { getEmailConfigForUser } from "./email-sending";
 import { appointmentInvoiceAmounts, creditedByInvoice } from "@shared/invoice-amounts";
 import type { Client, Invoice } from "@shared/schema-active";
-
-/**
- * Envoi d'un devis ou d'une facture. Sans clé personnelle, le système envoie, mais au nom de la
- * praticienne et avec son adresse de réponse : la cliente doit la reconnaître et pouvoir répondre.
- */
-export function documentEmailConfig(
-  user: { name?: string | null; email?: string | null; emailFromName?: string | null; emailReplyTo?: string | null },
-  system = getSystemEmailConfig(),
-): EmailConfig | null {
-  const own = getEmailConfigForUser(user);
-  if (own || !system) return own;
-  return { ...system, fromName: user.emailFromName || user.name || system.fromName, replyTo: user.emailReplyTo || user.email };
-}
 
 /** Cumul des avoirs émis sur une facture. */
 export async function creditedCentsOf(inv: Pick<Invoice, "id" | "docType">): Promise<number> {

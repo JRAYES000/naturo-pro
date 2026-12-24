@@ -12,6 +12,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import crypto from "node:crypto";
 import type { VatRegime } from "./document";
+import { appUrl } from "../app-url";
 
 export interface SuperPdpConfig {
   clientId: string;
@@ -22,11 +23,10 @@ export interface SuperPdpConfig {
 
 export function superPdpConfig(env = process.env): SuperPdpConfig | null {
   if (!env.SUPERPDP_CLIENT_ID) return null;
-  const appUrl = (env.APP_URL || env.PUBLIC_URL || "http://localhost:3000").replace(/\/$/, "");
   return {
     clientId: env.SUPERPDP_CLIENT_ID,
     clientSecret: env.SUPERPDP_CLIENT_SECRET || null,
-    redirectUri: env.SUPERPDP_REDIRECT_URI || `${appUrl}/api/einvoicing/superpdp/callback`,
+    redirectUri: env.SUPERPDP_REDIRECT_URI || `${appUrl(env)}/api/einvoicing/superpdp/callback`,
     baseUrl: (env.SUPERPDP_BASE_URL || "https://api.superpdp.tech").replace(/\/$/, ""),
   };
 }

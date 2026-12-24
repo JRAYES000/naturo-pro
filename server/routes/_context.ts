@@ -13,6 +13,7 @@ import { APP_TZ } from "../timezone";
 import {
   authLimiter, loginLimiter, signupLimiter, bookingLimiter, apiLimiter, publicLimiter, adminLimiter,
 } from "./limiters";
+import { appUrl } from "../app-url";
 
 export interface RouteContext {
   authLimiter: RequestHandler;
@@ -37,7 +38,7 @@ export function createContext(): RouteContext {
     publicLimiter,
     adminLimiter,
     BASE_DOMAIN: (process.env.BASE_DOMAIN || "app.ecole-naturo.fr").toLowerCase(),
-    APP_URL: process.env.APP_URL || "https://app.ecole-naturo.fr",
+    APP_URL: appUrl(),
     TZ: APP_TZ,
   };
 }

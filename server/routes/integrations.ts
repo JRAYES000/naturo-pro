@@ -23,6 +23,7 @@ import { zonedTimeKey } from "../timezone";
 import { getLocalDayBounds } from "./helpers/reminders";
 import { manageLink } from "../email-templates/appointment-vars";
 import { errorSummary } from "../errors";
+import { zodMessage } from "../zod-message";
 
 export const BREVO_PURPOSE = "brevo-api-key";
 
@@ -103,7 +104,7 @@ export function registerIntegrationRoutes(app: Express): void {
       smsSender: z.string().trim().max(11).nullable().optional(),
       smsRemindersEnabled: z.boolean().optional(),
     }).safeParse(req.body ?? {});
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides" });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, { smsSender: "Nom d'expéditeur", listId: "Liste" }));
     const u: any = await storage.getUserById(req.userId!);
     if (!brevoKeyOf(u)) return res.status(409).json({ message: "Connectez d'abord votre compte Brevo." });
     const d = parsed.data;

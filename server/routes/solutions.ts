@@ -14,6 +14,7 @@ import { completeJson, AI_DAILY_LIMIT } from "../mistral";
 import { zonedDateKey } from "../timezone";
 import { SOLUTION_CATEGORIES, SAFETY_KEYS, serializeSafety, serializeList } from "@shared/solutions";
 import { buildSolutionDraftMessages, parseSolutionDraft } from "../solutions-ai";
+import { zodMessage } from "../zod-message";
 
 const safetySchema = z.record(z.enum(SAFETY_KEYS as [string, ...string[]]), z.enum(["ci", "prudence"])).nullable().optional();
 
@@ -32,6 +33,11 @@ const solutionBodySchema = z.object({
   synergies: z.array(z.string().max(255)).max(20).nullable().optional(),
   sources: z.string().max(2000).nullable().optional(),
 });
+
+const LABELS = {
+  properties: "Propriétés", contraindications: "Contre-indications", usageNotes: "Conseils d'utilisation", form: "Forme",
+  cureDuration: "Durée de cure", synergies: "Synergies", sources: "Sources", safety: "Précautions",
+};
 
 type SolutionBody = Partial<z.infer<typeof solutionBodySchema>>;
 
@@ -80,7 +86,7 @@ export function registerSolutionRoutes(app: Express): void {
   // Création d'une entrée perso
   app.post("/api/solutions", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = solutionBodySchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     const sol = await storage.createNaturalSolution({ ...(toColumns(parsed.data) as any), userId: req.userId! });
     res.json(sol);
   });
@@ -93,7 +99,7 @@ export function registerSolutionRoutes(app: Express): void {
       return res.status(404).json({ message: "Solution introuvable ou non modifiable" });
     }
     const parsed = solutionBodySchema.partial().safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides", errors: parsed.error.errors });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, LABELS));
     res.json(await storage.updateNaturalSolution(id, toColumns(parsed.data) as any));
   });
 

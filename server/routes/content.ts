@@ -8,6 +8,7 @@ import { streamContentStudio, streamContentRewrite, REWRITE_ACTIONS, suggestCont
 import { errorSummary } from "../errors";
 import { generateBackgroundImage } from "../openrouter-image";
 import { AI_LIMIT_MESSAGE, reserveAiCredit, type AiCredit } from "./helpers/ai-credit";
+import { zodMessage } from "../zod-message";
 import type { User } from "@shared/schema";
 
 const CHANNELS = ["instagram", "facebook"] as const;
@@ -54,6 +55,11 @@ const profileSchema = z.object({
   marketingTone: z.string().max(64).nullable().optional(),
   marketingAudience: z.string().max(255).nullable().optional(),
 });
+
+const LABELS = {
+  topic: "Sujet", themes: "Thèmes", slidesJson: "Visuels", backgroundImage: "Image de fond", publishedAt: "Date de publication",
+  marketingTone: "Ton", marketingAudience: "Public visé",
+};
 
 const voiceOf = (user: User) => ({
   name: user.name, specialties: user.specialties, city: user.city,
@@ -109,7 +115,7 @@ export function registerContentRoutes(app: Express): void {
   // Suggestions d'angles (Feature 2).
   app.post("/api/content/suggest", requireAuth, async (req: AuthedRequest, res) => {
     const p = suggestSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error, LABELS));
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(404).json({ message: "Compte introuvable" });
     const credit = await reserveAiCredit(req.userId!);
@@ -122,7 +128,7 @@ export function registerContentRoutes(app: Express): void {
   // Génération streamée d'un contenu (plain-text stream, comme les discussions).
   app.post("/api/content/generate", requireAuth, async (req: AuthedRequest, res) => {
     const p = generateSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error, LABELS));
     // topicType est validé mais non utilisé côté serveur : la génération est pilotée par `topic` ;
     // il est conservé dans le contrat pour l'intention côté client (UX) et la compatibilité future.
     const { channel, format, topic } = p.data;
@@ -149,7 +155,7 @@ export function registerContentRoutes(app: Express): void {
   // Retouche rapide d'un contenu déjà généré (plus court, plus chaleureux…), streamée.
   app.post("/api/content/rewrite", requireAuth, async (req: AuthedRequest, res) => {
     const p = rewriteSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error, LABELS));
     const signal = abortOnClose(res);
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(404).json({ message: "Compte introuvable" });
@@ -168,7 +174,7 @@ export function registerContentRoutes(app: Express): void {
   // Carrousel en images : structure le texte en slides + génère 1 fond IA (hybride).
   app.post("/api/content/slides", requireAuth, async (req: AuthedRequest, res) => {
     const p = slidesSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error, LABELS));
 
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(404).json({ message: "Compte introuvable" });
@@ -190,7 +196,7 @@ export function registerContentRoutes(app: Express): void {
   });
   app.post("/api/content/posts", requireAuth, async (req: AuthedRequest, res) => {
     const p = savePostSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error, LABELS));
     const post = await storage.createContentPost({ userId: req.userId!, ...p.data, theme: p.data.theme ?? null });
     res.json(post);
   });
@@ -206,7 +212,7 @@ export function registerContentRoutes(app: Express): void {
     const existing = await storage.getContentPost(Number(req.params.id));
     if (!existing || existing.userId !== req.userId) return res.status(404).json({ message: "Contenu introuvable" });
     const p = patchPostSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error, LABELS));
     const patch = p.data;
     // Marquer « Publié » garde la date prévue quand elle est passée ; sinon c'est aujourd'hui.
     if (patch.status === "publie" && patch.publishedAt === undefined && existing.publishedAt && existing.publishedAt <= Date.now()) {
@@ -233,7 +239,7 @@ export function registerContentRoutes(app: Express): void {
   });
   app.put("/api/content/profile", requireAuth, async (req: AuthedRequest, res) => {
     const p = profileSchema.safeParse(req.body);
-    if (!p.success) return res.status(400).json({ message: "Données invalides" });
+    if (!p.success) return res.status(400).json(zodMessage(p.error, LABELS));
     await storage.updateUserMarketing(req.userId!, {
       marketingTone: p.data.marketingTone ?? null,
       marketingAudience: p.data.marketingAudience ?? null,

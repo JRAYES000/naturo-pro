@@ -24,6 +24,8 @@ import {
 } from "../stripe-subscription";
 import { applySubscription, rewardFirstPayment } from "../subscription";
 import { publicUser } from "./helpers/tokens";
+import { zodMessage } from "../zod-message";
+import { appUrl } from "../app-url";
 
 const trackSchema = z.object({
   event: z.enum(["subscribe_click", "paid_screen_viewed"]),
@@ -74,7 +76,6 @@ export function registerBillingRoutes(app: Express): void {
       if ("error" in r) return stripeDown(res, "arrêt de l'abonnement impayé", r.error);
     }
 
-    const appUrl = process.env.APP_URL || process.env.PUBLIC_URL || "https://app.ecole-naturo.fr";
     const out = await createSubscriptionCheckoutSession({
       secretKey: cfg.secretKey,
       priceId: cfg.priceId,
@@ -84,8 +85,8 @@ export function registerBillingRoutes(app: Express): void {
       trialEndsAt: firstChargeAt(user),
       // Paramètre avant le hash : après, il ferait partie du nom de la page (« Page introuvable »).
       // Stripe remplace {CHECKOUT_SESSION_ID} par l'identifiant de la session.
-      successUrl: `${appUrl}/?billing=success&session_id={CHECKOUT_SESSION_ID}#/app`,
-      cancelUrl: `${appUrl}/?billing=cancel#/app`,
+      successUrl: `${appUrl()}/?billing=success&session_id={CHECKOUT_SESSION_ID}#/app`,
+      cancelUrl: `${appUrl()}/?billing=cancel#/app`,
     });
     if ("error" in out) return stripeDown(res, "create-checkout-session", out.error);
     res.json({ id: out.id, url: out.url });
@@ -129,7 +130,7 @@ export function registerBillingRoutes(app: Express): void {
 
   app.post("/api/billing/track", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = trackSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Données invalides" });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     recordEvent(req.userId!, parsed.data.event, parsed.data.source ? { source: parsed.data.source } : undefined);
     res.json({ ok: true });
   });

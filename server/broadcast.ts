@@ -11,6 +11,7 @@
 
 import { escapeHtml as esc } from "./html-shell";
 import { emailShell } from "./email-templates/defaults";
+import { appUrl } from "./app-url";
 
 export const BROADCAST_LIMITS = {
   /** Messages groupés par praticienne sur 24 h glissantes. */
@@ -104,6 +105,6 @@ export function unsubscribeHeaders(url: string): Record<string, string> {
   return { "List-Unsubscribe": `<${url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
 }
 
-export function unsubscribeUrl(token: string, appUrl = process.env.APP_URL || "https://app.ecole-naturo.fr"): string {
-  return `${appUrl}/api/public/unsubscribe/${token}`;
+export function unsubscribeUrl(token: string): string {
+  return `${appUrl()}/api/public/unsubscribe/${token}`;
 }

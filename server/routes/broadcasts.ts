@@ -20,6 +20,7 @@ import {
 } from "../broadcast";
 import { errorSummary } from "../errors";
 import { getClientEmailConfig, getEmailConfigForUser } from "./helpers/email-sending";
+import { zodMessage } from "../zod-message";
 import type { Client, ClientBroadcast } from "@shared/schema-active";
 
 const practitionerName = (user: any) => user.emailFromName || user.name || "votre praticienne";
@@ -122,7 +123,7 @@ export function registerBroadcastRoutes(app: Express): void {
 
   app.post("/api/broadcasts/test", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = messageSchema.safeParse(req.body ?? {});
-    if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0]?.message || "Message incomplet." });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, { subject: "Objet", body: "Message" }));
     const user = await storage.getUserById(req.userId!);
     if (!user?.email) return res.status(400).json({ message: "Votre compte n'a pas d'adresse e-mail." });
     const cfg = getClientEmailConfig(user);
@@ -137,7 +138,7 @@ export function registerBroadcastRoutes(app: Express): void {
 
   app.post("/api/broadcasts", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = messageSchema.safeParse(req.body ?? {});
-    if (!parsed.success) return res.status(400).json({ message: parsed.error.errors[0]?.message || "Message incomplet." });
+    if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, { subject: "Objet", body: "Message" }));
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).json({ message: "Non authentifié" });
     if (!getClientEmailConfig(user)) return res.status(400).json({ message: "L'envoi d'e-mails n'est pas configuré." });

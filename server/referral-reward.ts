@@ -14,6 +14,7 @@ import { storage } from "./storage";
 import { sendEmail, getSystemEmailConfig } from "./email";
 import { getSubscriptionConfig, createCustomerCredit } from "./stripe-subscription";
 import { renderPractitionerNotice } from "./public-documents";
+import { appUrl } from "./app-url";
 
 export const REFERRAL_REWARD_DAYS = 30;
 /** Prix d'un mois d'abonnement, en centimes (crédit Stripe). */
@@ -54,8 +55,7 @@ function rewardMessage(r: GrantResult, quoi: string): string {
 async function notify(user: any, lines: string[]) {
   const cfg = getSystemEmailConfig();
   if (!cfg || !user?.email || !lines.length) return;
-  const appUrl = process.env.APP_URL || "https://app.ecole-naturo.fr";
-  const mail = renderPractitionerNotice({ subject: "Un mois offert grâce au parrainage", lines, linkUrl: `${appUrl}/#/app/settings`, linkLabel: "Voir mon parrainage" });
+  const mail = renderPractitionerNotice({ subject: "Un mois offert grâce au parrainage", lines, linkUrl: `${appUrl()}/#/app/settings`, linkLabel: "Voir mon parrainage" });
   const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
   if (!r.ok) console.error(`[parrainage] email non envoyé user=${user.id} : ${r.error}`);
 }

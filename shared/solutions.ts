@@ -229,7 +229,7 @@ function concernsClient(clause: string, word: string, relativeVerb = "(?:sous|pr
   const w = `${escapeRegExp(word)}`;
   if (new RegExp(`(?:^|[^a-z])${NEGATED}${w}`).test(clause)) return false;
   if (new RegExp(`(?:^|[^a-z])${RELATIVE}(?: (?!et |je |j'|moi )\\S+){0,2} ${relativeVerb}${ARTICLE}${w}`).test(clause)) return false;
-  return !new RegExp(`${w}[^,;]{0,30} (?<!pas |jamais |non )(?:arretee?s?|stoppee?s?)(?: |\\)|$)(?!(?:le |la |les |de )(?!\\d))`).test(clause);
+  return !new RegExp(`${w}(?:(?!(?:pas|jamais|non) (?:arrete|stoppe))[^,;]){0,30} (?:arretee?s?|stoppee?s?)(?: |\\)|$)(?!(?:le |la |les |de )(?!\\d))`).test(clause);
 }
 
 const PREGNANT = /(?:^|[^a-z])enceinte|grossesse (?:en cours|actuelle)/;

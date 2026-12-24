@@ -34,12 +34,9 @@ import { emailButtons, emailShell } from "../email-templates/defaults";
 import { getClientEmailConfig } from "./helpers/email-sending";
 import { notifyPractitioner } from "./helpers/practitioner-notice";
 import { bookingLimiter } from "./limiters";
+import { appUrl } from "../app-url";
 
 type PortalRequest = Request & { portal?: { userId: number; clientId: number; tokenHash: string } };
-
-function appUrl(): string {
-  return process.env.APP_URL || "https://app.ecole-naturo.fr";
-}
 
 const loginUrl = (slug: string) => `${appUrl()}/#/espace/connexion/${slug}`;
 

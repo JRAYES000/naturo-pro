@@ -12,7 +12,7 @@ import { errorResponse } from "../errors";
 import { registerInvoiceRoutes } from "./invoices";
 import { registerPackageRoutes } from "./packages";
 import { registerStatsRoutes } from "./stats";
-import { documentEmailConfig } from "./helpers/invoices";
+import { getClientEmailConfig } from "./helpers/email-sending";
 
 let user: any;
 let other: any;
@@ -204,11 +204,17 @@ test("envoi refusé : la facture est émise, le message le dit, et le renvoi ré
 });
 
 test("sans clé personnelle, l'e-mail part au nom de la praticienne avec son adresse de réponse", () => {
-  const system = { apiKey: "k", fromAddress: "app@example.invalid", fromName: "Naturo Pro" } as any;
-  const cfg = documentEmailConfig({ name: "Marie", email: "marie@example.invalid" }, system)!;
-  assert.equal(cfg.fromName, "Marie");
-  assert.equal(cfg.replyTo, "marie@example.invalid");
-  assert.equal(documentEmailConfig({ name: "Marie" }, null), null);
+  const before = { ...process.env };
+  try {
+    Object.assign(process.env, { EMAILIT_API_KEY: "k", MAIL_FROM: "app@example.invalid", MAIL_FROM_NAME: "Naturo Pro" });
+    const cfg = getClientEmailConfig({ id: 1, name: "Marie", email: "marie@example.invalid" })!;
+    assert.deepEqual([cfg.fromAddress, cfg.fromName, cfg.replyTo], ["app@example.invalid", "Marie", "marie@example.invalid"]);
+    delete process.env.EMAILIT_API_KEY;
+    delete process.env.RESEND_API_KEY;
+    assert.equal(getClientEmailConfig({ id: 1, name: "Marie" }), null);
+  } finally {
+    process.env = before;
+  }
 });
 
 test("forfait : séance rendue, total jamais sous les séances faites", async () => {
