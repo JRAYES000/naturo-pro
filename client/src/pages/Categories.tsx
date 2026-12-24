@@ -1,233 +1,302 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { Plus, Pencil, Trash2, Tag, Video, AlertTriangle } from "lucide-react";
+import { Link } from "wouter";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { AlertTriangle, Pencil, Plus, Tag, Trash2, Video } from "lucide-react";
+import { appointmentPlace } from "@shared/appointment-place";
+import { FREE_CATEGORY_LIMIT } from "@shared/plan-access";
+import type { AppointmentCategory, AvailabilitySlot } from "@shared/schema";
 import { AppLayout } from "@/components/AppLayout";
-import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
-import { HelpNote, HelpTip } from "@/components/HelpNote";
-import { PageHeader } from "@/components/PageHeader";
-import { ExampleNotice } from "@/components/ExampleNotice";
 import { EmptyState } from "@/components/EmptyState";
-import { useConfirm } from "@/hooks/use-confirm";
+import { ExampleNotice } from "@/components/ExampleNotice";
+import { FeatureGateInline } from "@/components/FeatureGate";
+import { Field } from "@/components/Field";
+import { GoogleStatusBanner, useGoogleStatus } from "@/components/GoogleStatusBanner";
+import { HelpNote, HelpTip } from "@/components/HelpNote";
+import { LoadError } from "@/components/LoadError";
+import { Loading } from "@/components/Loading";
+import { NumberField, PriceField } from "@/components/NumberField";
+import { PageHeader } from "@/components/PageHeader";
+import { StatusBadge } from "@/components/StatusBadge";
+import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Badge } from "@/components/ui/badge";
+import { Textarea } from "@/components/ui/textarea";
+import { useConfirm } from "@/hooks/use-confirm";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/lib/auth";
+import { durationLabel, publicPrice } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { formatPrice, durationLabel } from "@/lib/format";
-import type { AppointmentCategory } from "@shared/schema";
-import { GoogleStatusBanner, useGoogleStatus } from "@/components/GoogleStatusBanner";
+import { longestSlotMinutes } from "@/lib/week-hours";
+
+const LIST = ["/api/categories"];
+const MIN_DURATION = 5;
 
 export default function CategoriesPage() {
   const { toast } = useToast();
   const confirm = useConfirm();
-  const { data: cats = [] } = useQuery<AppointmentCategory[]>({ queryKey: ["/api/categories"] });
+  const { user } = useAuth();
+  const { data: cats, error, refetch } = useQuery<AppointmentCategory[]>({ queryKey: LIST });
+  const { data: google } = useGoogleStatus();
   const [editing, setEditing] = useState<AppointmentCategory | "new" | null>(null);
+  // Prestation que la suppression a refusée parce que des rendez-vous l'utilisent.
+  const [inUse, setInUse] = useState<{ cat: AppointmentCategory; message: string } | null>(null);
 
   const delMut = useMutation({
-    mutationFn: async ({ id, force }: { id: number; force?: boolean }) =>
-      apiRequest("DELETE", `/api/categories/${id}${force ? "?force=1" : ""}`),
-    onMutate: async ({ id }) => {
-      await queryClient.cancelQueries({ queryKey: ["/api/categories"] });
-      const prev = queryClient.getQueryData<AppointmentCategory[]>(["/api/categories"]);
-      queryClient.setQueryData(["/api/categories"], (old: any) => (old ?? []).filter((it: any) => it.id !== id));
-      return { prev };
+    mutationFn: ({ cat, force }: { cat: AppointmentCategory; force?: boolean }) =>
+      apiRequest("DELETE", `/api/categories/${cat.id}${force ? "?force=1" : ""}`),
+    onSuccess: () => { setInUse(null); toast({ title: "Prestation supprimée", variant: "success" }); },
+    onError: (e: Error & { status?: number }, { cat }) => {
+      if (e.status === 409) setInUse({ cat, message: e.message });
+      else toast({ title: "Suppression impossible", description: e.message, variant: "destructive" });
     },
-    onSuccess: () => { toast({ title: "Prestation supprimée", variant: "success" }); },
-    onError: async (e: any, vars, ctx: any) => {
-      if (ctx?.prev) queryClient.setQueryData(["/api/categories"], ctx.prev);
-      // Lot 5 (QC Prestation) — la prestation est utilisée par des RDV : proposer
-      // la désactivation (l'interrupteur existe dans le formulaire) ou forcer.
-      if (e?.status === 409) {
-        const forcer = await confirm({
-          title: "Prestation utilisée par des rendez-vous",
-          description: `${e.message}`,
-          confirmLabel: "Supprimer quand même",
-          cancelLabel: "Garder (je vais la désactiver)",
-          destructive: true,
-        });
-        if (forcer) delMut.mutate({ id: vars.id, force: true });
-        return;
-      }
-      toast({ title: "Erreur", description: e?.message || "Suppression impossible.", variant: "destructive" });
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/categories"] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: LIST }),
   });
+  const deactivate = useMutation({
+    mutationFn: (cat: AppointmentCategory) => apiRequest("PATCH", `/api/categories/${cat.id}`, { isActive: false }),
+    onSuccess: () => {
+      setInUse(null);
+      void queryClient.invalidateQueries({ queryKey: LIST });
+      toast({ title: "Prestation désactivée", description: "Elle n'est plus proposée à la réservation en ligne.", variant: "success" });
+    },
+    onError: (e: Error) => toast({ title: "Désactivation impossible", description: e.message, variant: "destructive" }),
+  });
+
+  async function askDelete(cat: AppointmentCategory) {
+    if (await confirm({
+      title: `Supprimer « ${cat.name} » ?`,
+      description: "Cette action est définitive. Pour la retirer de la réservation en ligne sans la perdre, désactivez-la plutôt (crayon).",
+      confirmLabel: "Supprimer",
+      destructive: true,
+    })) delMut.mutate({ cat });
+  }
+
+  const googleMissing = !!google?.configured && !google.connected;
+  // Compte gratuit au plafond : le dire avant le formulaire, pas après l'avoir rempli.
+  const limitReached = !!cats && user?.hasFullAccess === false && cats.length >= FREE_CATEGORY_LIMIT;
+  const newButton = (testid: string) => (
+    <Button onClick={() => setEditing("new")} data-testid={testid}><Plus aria-hidden="true" /> Nouvelle prestation</Button>
+  );
 
   return (
     <AppLayout>
-      <div className="max-w-4xl">
-        <SubNav group="page-publique" tabs={PAGE_PUBLIQUE_TABS} />
-        <PageHeader
-          title="Prestations"
-          icon={Tag}
-          subtitle="Les types de séances que vous proposez."
-          actions={
-            <Button onClick={() => setEditing("new")} data-testid="button-new-category">
-              <Plus /> Nouvelle
-            </Button>
-          }
-        />
-        <ExampleNotice />
-
-        {/* Lot 4 (action C9) — visible surtout si une prestation Visio existe sans connexion Google */}
-        {cats.some(c => c.location === "visio") && <GoogleStatusBanner visioContext />}
-
-        <HelpNote>
-          <p>
-            Les « prestations » sont les <strong>types de séances que vous proposez</strong> :
-            par exemple « Première consultation », « Séance de suivi », « Bilan vitalité »…
-            Pour chacune, vous indiquez un <strong>nom, une durée, un tarif et un lieu</strong>.
-          </p>
-          <p>
-            C'est <strong>important</strong> : ce sont ces prestations qui s'affichent sur votre
-            page de réservation en ligne. Tant que vous n'en avez pas créé, vos clientes ne peuvent
-            pas réserver de rendez-vous.
-          </p>
-          <div>
-            <p className="font-semibold text-foreground mb-2">Comment ça marche ?</p>
-            <ol>
-              <li>Cliquez sur <strong>« Nouvelle »</strong> pour ajouter une prestation.</li>
-              <li>Remplissez le nom, la durée, le tarif et le lieu, puis enregistrez.</li>
-              <li>Utilisez le <strong>crayon</strong> pour modifier une prestation, la <strong>corbeille</strong> pour la supprimer.</li>
-            </ol>
-          </div>
-          <div>
-            <p className="flex items-center gap-2 font-semibold text-foreground mb-2"><Video className="h-4 w-4 text-primary" aria-hidden="true" />Vous proposez des séances en visio ?</p>
-            <p>
-              Choisissez le lieu <strong>« Visio »</strong> pour la prestation. Naturo Pro crée alors
-              <strong> automatiquement un lien Google Meet</strong> pour chaque rendez-vous et l'envoie
-              à votre cliente dans son email de confirmation — vous n'avez aucun lien à copier.
-            </p>
-            <p className="flex gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-destructive" aria-hidden="true" />
-              <span><strong>Indispensable :</strong> pour que cela fonctionne, vous devez d'abord
-              <strong> connecter votre Google Agenda</strong> dans la page <strong>Paramètres</strong>.
-              Sans cette connexion, aucun lien visio ne pourra être généré.</span>
-            </p>
-          </div>
-          <HelpTip>La petite pastille de couleur vous aide à repérer la prestation d'un coup d'œil dans votre agenda.</HelpTip>
-        </HelpNote>
-
-        {cats.length === 0 ? (
-          <EmptyState
-            icon={Tag}
-            title="Aucune prestation"
-            description="Créez vos premières prestations pour permettre la réservation en ligne."
-          />
-        ) : (
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {cats.map(c => (
-              <li key={c.id} className="card-naturo" data-testid={`category-${c.id}`}>
-                <div className="flex items-start justify-between gap-3 mb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full" style={{ background: c.color || "#186749" }} />
-                    <h3 className="font-bold">{c.name}</h3>
-                    {c.isActive
-                      ? <Badge className="bg-accent/30 text-primary border-0 text-xs">Actif</Badge>
-                      : <Badge variant="secondary" className="text-xs">Inactif</Badge>}
-                  </div>
-                  <div className="flex gap-1">
-                    <button aria-label="Modifier la prestation" className="h-9 w-9 inline-flex items-center justify-center rounded-md hover:bg-secondary text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" onClick={() => setEditing(c)} data-testid={`button-edit-${c.id}`}><Pencil className="h-4 w-4" /></button>
-                    <button aria-label="Supprimer la prestation" className="h-9 w-9 inline-flex items-center justify-center rounded-md hover:bg-destructive/10 text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" onClick={async () => { if (!(await confirm({ title: "Supprimer cette prestation ?", description: "Cette action est définitive. Pour la retirer de la réservation en ligne sans perdre l'historique, préférez le réglage « Prestation active » (crayon).", confirmLabel: "Supprimer", cancelLabel: "Annuler", destructive: true }))) return; delMut.mutate({ id: c.id }); }} data-testid={`button-delete-${c.id}`}><Trash2 className="h-4 w-4" /></button>
-                  </div>
-                </div>
-                {c.description && <p className="text-sm text-muted-foreground mb-3">{c.description}</p>}
-                <div className="flex items-center gap-3 text-sm">
-                  <span className="bg-secondary text-primary font-bold px-2 py-1 rounded-md">{durationLabel(c.durationMinutes)}</span>
-                  <span className="bg-accent/30 text-primary font-bold px-2 py-1 rounded-md">{formatPrice(c.priceCents)}</span>
-                  <span className="text-muted-foreground">{c.location}</span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      <CategoryDialog
-        open={!!editing} editing={editing} onClose={() => setEditing(null)}
+      <SubNav group="page-publique" tabs={PAGE_PUBLIQUE_TABS} />
+      <PageHeader
+        title="Prestations" icon={Tag} subtitle="Les séances que vos clientes peuvent réserver."
+        actions={!!cats?.length && !limitReached && newButton("button-new-category")}
       />
+      <ExampleNotice />
+
+      {cats?.some((c) => c.location === "visio") && <GoogleStatusBanner visioContext />}
+
+      <HelpNote>
+        <p>
+          Une prestation est un <strong>type de séance</strong> : « Première consultation », « Séance de suivi »…
+          Elle a un nom, une durée, un tarif et un lieu, et s'affiche sur votre page de réservation.
+          <strong> Sans prestation, personne ne peut réserver.</strong>
+        </p>
+        <p>
+          Une prestation <strong>désactivée</strong> quitte la réservation en ligne, sans effacer son historique.
+        </p>
+        <p className="flex items-start gap-2">
+          <Video className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <span>
+            Pour une séance en visio, choisissez le lieu « Visio ». Un <strong>lien Google Meet</strong> est créé pour chaque
+            rendez-vous et envoyé à la cliente, à condition d'avoir connecté Google Agenda dans les Paramètres.
+          </span>
+        </p>
+        <HelpTip>La pastille de couleur aide à repérer la prestation dans votre agenda.</HelpTip>
+      </HelpNote>
+
+      {!cats ? (
+        error ? <LoadError what="vos prestations" error={error} onRetry={refetch} /> : <Loading variant="cards" />
+      ) : cats.length === 0 ? (
+        <EmptyState
+          icon={Tag} title="Aucune prestation" description="Créez la première pour ouvrir la réservation en ligne."
+          action={newButton("button-new-category")}
+        />
+      ) : (
+        <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {cats.map((c) => (
+            <li key={c.id} className="card-naturo flex flex-col" data-testid={`category-${c.id}`}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="flex items-start gap-2 text-base [overflow-wrap:anywhere]">
+                    <span className="mt-1.5 h-3 w-3 shrink-0 rounded-full" style={{ background: c.color || "#186749" }} aria-hidden="true" />
+                    {c.name}
+                  </h2>
+                  <StatusBadge domain="availability" status={c.isActive ? "active" : "inactive"} label={c.isActive ? "Active" : "Inactive"} className="mt-2" />
+                </div>
+                <div className="-mr-2 -mt-1.5 flex shrink-0">
+                  <Button variant="ghost" size="icon" aria-label={`Modifier ${c.name}`} onClick={() => setEditing(c)} data-testid={`button-edit-${c.id}`}>
+                    <Pencil aria-hidden="true" />
+                  </Button>
+                  <Button variant="ghost" size="icon" className="text-destructive" aria-label={`Supprimer ${c.name}`} disabled={delMut.isPending} onClick={() => void askDelete(c)} data-testid={`button-delete-${c.id}`}>
+                    <Trash2 aria-hidden="true" />
+                  </Button>
+                </div>
+              </div>
+              {c.description && <p className="mt-2 text-sm text-muted-foreground">{c.description}</p>}
+              <p className="mt-3 text-sm">
+                <strong>{publicPrice(c.priceCents)}</strong>, {durationLabel(c.durationMinutes)}
+                <span className="block text-muted-foreground">{appointmentPlace(c.location, {}, "praticienne").label}</span>
+              </p>
+              {c.location === "visio" && googleMissing && (
+                <Link href="/app/settings?section=connexions" className="mt-2 inline-flex items-center text-sm font-semibold text-primary underline underline-offset-2 tactile:min-h-11" data-testid={`link-connect-google-${c.id}`}>
+                  Connecter Google Agenda
+                </Link>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {limitReached && (
+        <div className="mt-4 max-w-3xl">
+          <FeatureGateInline
+            source="categories"
+            title={`${FREE_CATEGORY_LIMIT === 1 ? "Une prestation incluse" : `${FREE_CATEGORY_LIMIT} prestations incluses`} dans le compte gratuit`}
+            description="Vous pouvez modifier la vôtre à tout moment. Passez à Naturo Pro pour en proposer d'autres."
+          />
+        </div>
+      )}
+
+      {editing && <CategoryDialog editing={editing} googleMissing={googleMissing} onClose={() => setEditing(null)} />}
+
+      <Dialog open={!!inUse} onOpenChange={(open) => { if (!open) setInUse(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Des rendez-vous utilisent cette prestation</DialogTitle>
+            <DialogDescription>{inUse?.message}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex-wrap">
+            <Button
+              variant="ghost" className="text-destructive" disabled={delMut.isPending} data-testid="button-force-delete"
+              onClick={() => inUse && delMut.mutate({ cat: inUse.cat, force: true })}
+            >
+              Supprimer quand même
+            </Button>
+            {inUse?.cat.isActive
+              ? <Button disabled={deactivate.isPending} onClick={() => deactivate.mutate(inUse.cat)} data-testid="button-deactivate">Désactiver</Button>
+              : <Button onClick={() => setInUse(null)}>Garder désactivée</Button>}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </AppLayout>
   );
 }
 
-function CategoryDialog({ open, editing, onClose }: any) {
-  const { toast } = useToast();
-  const [data, setData] = useState<any>(null);
-  // Lot 4 (action P8) — avertissement contextuel si prestation Visio sans Google connecté.
-  const { data: googleStatus } = useGoogleStatus();
+type Draft = Pick<AppointmentCategory, "name" | "description" | "color" | "isActive" | "location"> & { durationMinutes: number | null; priceCents: number | null };
 
-  if (open && data === null) {
-    setData(editing === "new"
-      ? { name: "", durationMinutes: 60, priceCents: 5000, location: "cabinet", color: "#186749", description: "", isActive: true }
-      : { ...editing }
-    );
-  }
+function CategoryDialog({ editing, googleMissing, onClose }: { editing: AppointmentCategory | "new"; googleMissing: boolean; onClose: () => void }) {
+  const { toast } = useToast();
+  const [draft, setDraft] = useState<Draft>(() => {
+    if (editing === "new") return { name: "", durationMinutes: 60, priceCents: 5000, location: "cabinet", color: "#186749", description: "", isActive: true };
+    const { name, description, durationMinutes, priceCents, color, isActive, location } = editing;
+    return { name, description, durationMinutes, priceCents, color, isActive, location };
+  });
+  const [submitted, setSubmitted] = useState(false);
+  const [refused, setRefused] = useState<{ field?: string; message: string } | null>(null);
+  const set = (patch: Partial<Draft>) => { setDraft((d) => ({ ...d, ...patch })); setRefused(null); };
+
+  // Une séance plus longue que la plus longue plage de la semaine n'a jamais de créneau.
+  const { data: slots } = useQuery<AvailabilitySlot[]>({ queryKey: ["/api/availability"] });
+  const longest = slots?.length ? longestSlotMinutes(slots) : null;
+  const tooLong = longest !== null && (draft.durationMinutes ?? 0) > longest;
+
+  const errors = {
+    name: !draft.name.trim() && "Donnez un nom à la prestation.",
+    durationMinutes: (draft.durationMinutes ?? 0) < MIN_DURATION && `Indiquez une durée d'au moins ${MIN_DURATION} minutes.`,
+    priceCents: draft.priceCents === null && "Indiquez un tarif, ou 0 si la séance est gratuite.",
+  };
+  const errorOf = (field: keyof typeof errors) => (submitted && errors[field]) || (refused?.field === field && refused.message);
 
   const mut = useMutation({
-    mutationFn: async () => {
-      // Le PATCH serveur est strict (rejette toute clé inconnue) : n'envoyer que les
-      // champs réellement éditables, pas l'objet `data` complet (qui porte id/userId
-      // en mode édition puisqu'il est initialisé depuis la catégorie existante).
-      const { name, description, durationMinutes, priceCents, color, isActive, location } = data;
-      const payload = { name, description, durationMinutes, priceCents, color, isActive, location };
-      if (editing === "new") await apiRequest("POST", "/api/categories", payload);
-      else await apiRequest("PATCH", `/api/categories/${editing.id}`, payload);
+    mutationFn: () => editing === "new"
+      ? apiRequest("POST", "/api/categories", { ...draft, name: draft.name.trim() })
+      : apiRequest("PATCH", `/api/categories/${editing.id}`, { ...draft, name: draft.name.trim() }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: LIST });
+      toast({ title: editing === "new" ? "Prestation créée" : "Prestation enregistrée", variant: "success" });
+      onClose();
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/categories"] }); toast({ title: "Enregistré", variant: "success" }); setData(null); onClose(); },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+    onError: (e: Error & { body?: { field?: string } }) => {
+      setRefused({ field: e.body?.field, message: e.message });
+      toast({ title: "Prestation non enregistrée", description: e.message, variant: "destructive" });
+    },
   });
 
+  function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setSubmitted(true);
+    const first = (Object.keys(errors) as Array<keyof typeof errors>).find((k) => errors[k]);
+    if (first) document.getElementById(`cat-${first}`)?.focus();
+    else mut.mutate();
+  }
+
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) { setData(null); onClose(); } }}>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent>
-        <DialogHeader><DialogTitle>{editing === "new" ? "Nouvelle prestation" : "Modifier"}</DialogTitle></DialogHeader>
-        {data && (
-          <div className="space-y-3 py-2">
-            <div><Label>Nom</Label><Input value={data.name} onChange={e => setData({ ...data, name: e.target.value })} data-testid="input-name" /></div>
-            <div className="grid grid-cols-2 gap-3">
-              <div><Label>Durée (min)</Label><Input type="number" value={data.durationMinutes} onChange={e => setData({ ...data, durationMinutes: Number(e.target.value) })} data-testid="input-duration" /></div>
-              <div><Label>Tarif (€)</Label><Input type="number" value={data.priceCents / 100} onChange={e => setData({ ...data, priceCents: Math.round(Number(e.target.value) * 100) })} data-testid="input-price" /></div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>Lieu</Label>
-                <Select value={data.location} onValueChange={v => setData({ ...data, location: v })}>
-                  <SelectTrigger data-testid="select-location"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="cabinet">Cabinet</SelectItem>
-                    <SelectItem value="visio">Visio</SelectItem>
-                    <SelectItem value="domicile">Domicile</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div><Label>Couleur</Label><Input type="color" value={data.color} onChange={e => setData({ ...data, color: e.target.value })} className="h-10 p-1" data-testid="input-color" /></div>
-            </div>
-            {data.location === "visio" && googleStatus?.configured && !googleStatus?.connected && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 text-amber-800 px-3 py-2 text-xs flex gap-2" data-testid="warning-visio-google">
-                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span><strong>Google Agenda n'est pas connecté :</strong> aucun lien Google Meet ne sera généré pour cette
-                prestation Visio. Connectez Google dans{" "}
-                <a href="/api/auth/google" className="underline font-semibold">Paramètres → Google Calendar</a>.</span>
-              </div>
-            )}
-            <div><Label>Description</Label><Textarea rows={2} value={data.description || ""} onChange={e => setData({ ...data, description: e.target.value })} data-testid="input-description" /></div>
-            <div className="flex items-center justify-between p-3 rounded-xl bg-secondary">
-              <div>
-                <p className="font-bold text-sm">Prestation active</p>
-                <p className="text-xs text-muted-foreground">Désactivez pour la retirer de la page de réservation en ligne, sans effacer son historique.</p>
-              </div>
-              <Switch checked={!!data.isActive} onCheckedChange={v => setData({ ...data, isActive: v })} data-testid="switch-active" />
-            </div>
-            <Button onClick={() => mut.mutate()} disabled={mut.isPending || !data.name} size="lg" className="w-full" data-testid="button-save-category">
-              {mut.isPending ? "Enregistrement…" : "Enregistrer"}
-            </Button>
+        <DialogHeader>
+          <DialogTitle>{editing === "new" ? "Nouvelle prestation" : "Modifier la prestation"}</DialogTitle>
+          <DialogDescription>Ces informations s'affichent sur votre page de réservation.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} noValidate className="space-y-4">
+          <Field label="Nom" error={errorOf("name")}>
+            <Input id="cat-name" value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Ex. : Première consultation" data-testid="input-name" />
+          </Field>
+          <div className="grid grid-cols-2 items-start gap-3">
+            <Field label="Durée (minutes)" error={errorOf("durationMinutes")}>
+              <NumberField id="cat-durationMinutes" value={draft.durationMinutes} onValueChange={(durationMinutes) => set({ durationMinutes })} data-testid="input-duration" />
+            </Field>
+            <Field label="Tarif (€)" error={errorOf("priceCents")}>
+              <PriceField id="cat-priceCents" cents={draft.priceCents} onCentsChange={(priceCents) => set({ priceCents })} data-testid="input-price" />
+            </Field>
           </div>
-        )}
+          {tooLong && (
+            <p className="text-sm text-amber-700 dark:text-amber-300" data-testid="warning-duration">
+              Votre plus longue plage d'ouverture fait {durationLabel(longest!)} : aucun créneau ne sera proposé pour cette durée.
+            </p>
+          )}
+          <div className="grid grid-cols-2 items-start gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="cat-location">Lieu</Label>
+              <Select value={draft.location ?? "cabinet"} onValueChange={(location) => set({ location })}>
+                <SelectTrigger id="cat-location" data-testid="select-location"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cabinet">Au cabinet</SelectItem>
+                  <SelectItem value="visio">En visio</SelectItem>
+                  <SelectItem value="domicile">Au domicile de la cliente</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Field label="Couleur dans l'agenda">
+              <Input type="color" value={draft.color ?? "#186749"} onChange={(e) => set({ color: e.target.value })} className="p-1" data-testid="input-color" />
+            </Field>
+          </div>
+          {draft.location === "visio" && googleMissing && (
+            <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" data-testid="warning-visio-google">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Google Agenda n'est pas connecté : aucun lien de visio ne sera créé. Enregistrez la prestation, puis connectez-le dans Paramètres.</span>
+            </p>
+          )}
+          <Field label="Description" optional>
+            <Textarea rows={2} value={draft.description ?? ""} onChange={(e) => set({ description: e.target.value })} data-testid="input-description" />
+          </Field>
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-secondary p-3">
+            <div>
+              <Label htmlFor="cat-active">Prestation active</Label>
+              <p id="cat-active-help" className="text-xs text-muted-foreground">Désactivée, elle quitte la réservation en ligne et garde son historique.</p>
+            </div>
+            <Switch id="cat-active" aria-describedby="cat-active-help" checked={!!draft.isActive} onCheckedChange={(isActive) => set({ isActive })} data-testid="switch-active" />
+          </div>
+          <Button type="submit" disabled={mut.isPending} size="lg" className="w-full" data-testid="button-save-category">
+            {mut.isPending ? "Enregistrement…" : "Enregistrer"}
+          </Button>
+        </form>
       </DialogContent>
     </Dialog>
   );

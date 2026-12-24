@@ -1,584 +1,431 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Plus, Trash2, Clock, CalendarCheck, CopyPlus } from "lucide-react";
-import { AppLayout } from "@/components/AppLayout";
-import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
-import { HelpNote, HelpTip } from "@/components/HelpNote";
-import { PageHeader } from "@/components/PageHeader";
-import { ExampleNotice } from "@/components/ExampleNotice";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
-import { useToast } from "@/hooks/use-toast";
-import { useConfirm } from "@/hooks/use-confirm";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { CalendarCheck, CalendarOff, Clock, CopyPlus, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import type { AvailabilitySlot, BlockedDate } from "@shared/schema";
-import { Label } from "@/components/ui/label";
-import { CalendarOff, ShieldCheck } from "lucide-react";
+import { AppLayout } from "@/components/AppLayout";
+import { ExampleNotice } from "@/components/ExampleNotice";
+import { Field } from "@/components/Field";
+import { HelpNote, HelpTip } from "@/components/HelpNote";
+import { LoadError } from "@/components/LoadError";
+import { Loading } from "@/components/Loading";
+import { PageHeader } from "@/components/PageHeader";
+import { SaveBar } from "@/components/SaveBar";
+import { SubNav, PAGE_PUBLIQUE_TABS } from "@/components/SubNav";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { ToastAction } from "@/components/ui/toast";
+import { useConfirm } from "@/hooks/use-confirm";
+import { useToast } from "@/hooks/use-toast";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { withIntent } from "@/lib/url-intent";
+import { DAYS, sameWeek, STANDARD_WEEK, weekErrors, type DraftSlot } from "@/lib/week-hours";
 
-const DAYS = [
-  { dow: 1, label: "Lundi" },
-  { dow: 2, label: "Mardi" },
-  { dow: 3, label: "Mercredi" },
-  { dow: 4, label: "Jeudi" },
-  { dow: 5, label: "Vendredi" },
-  { dow: 6, label: "Samedi" },
-  { dow: 0, label: "Dimanche" },
-];
-
-type DraftSlot = { dayOfWeek: number; startTime: string; endTime: string };
-
-const STANDARD_WEEK_PRESET: DraftSlot[] = [1, 2, 3, 4, 5].flatMap(dow => [
-  { dayOfWeek: dow, startTime: "09:00", endTime: "12:00" },
-  { dayOfWeek: dow, startTime: "14:00", endTime: "18:00" },
-]);
-
-/** Normalise une liste de plages pour comparaison : tri stable par jour puis heures. */
-function normalize(list: DraftSlot[]): string {
-  const sorted = [...list]
-    .map(s => [s.dayOfWeek, s.startTime, s.endTime] as const)
-    .sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]) || a[2].localeCompare(b[2]));
-  return JSON.stringify(sorted);
-}
-
-type ValidationError = { dow: number; index: number; message: string };
-
-/** Valide le draft : heure de fin > heure de début, et pas de chevauchement entre plages d'un même jour. */
-function validateDraft(draft: DraftSlot[]): ValidationError[] {
-  const errors: ValidationError[] = [];
-
-  draft.forEach((s, index) => {
-    if (s.endTime <= s.startTime) {
-      errors.push({ dow: s.dayOfWeek, index, message: "L'heure de fin doit être après l'heure de début" });
-    }
-  });
-
-  for (const day of DAYS) {
-    const dayIdx = draft.map((s, i) => ({ s, i })).filter(({ s }) => s.dayOfWeek === day.dow);
-    for (let a = 0; a < dayIdx.length; a++) {
-      for (let b = a + 1; b < dayIdx.length; b++) {
-        const s1 = dayIdx[a].s;
-        const s2 = dayIdx[b].s;
-        const overlap = s1.startTime < s2.endTime && s2.startTime < s1.endTime;
-        if (overlap) {
-          const msg = "Chevauchement avec une autre plage de ce jour";
-          if (!errors.some(e => e.index === dayIdx[a].i && e.message === msg)) {
-            errors.push({ dow: day.dow, index: dayIdx[a].i, message: msg });
-          }
-          if (!errors.some(e => e.index === dayIdx[b].i && e.message === msg)) {
-            errors.push({ dow: day.dow, index: dayIdx[b].i, message: msg });
-          }
-        }
-      }
-    }
-  }
-
-  return errors;
-}
+const NO_SLOT: DraftSlot[] = [];
 
 export default function Availability() {
   const { toast } = useToast();
   const confirm = useConfirm();
-  const { data: slots = [] } = useQuery<AvailabilitySlot[]>({ queryKey: ["/api/availability"] });
-  const [draft, setDraft] = useState<DraftSlot[]>([]);
+  const { data, error, refetch } = useQuery<AvailabilitySlot[]>({ queryKey: ["/api/availability"] });
+  const saved = useMemo<DraftSlot[]>(
+    () => data?.map(({ dayOfWeek, startTime, endTime }) => ({ dayOfWeek, startTime, endTime })) ?? NO_SLOT,
+    [data],
+  );
+  // `null` = rien de touché : la page montre l'enregistré. Un rechargement n'écrase donc pas une saisie.
+  const [edited, setEdited] = useState<DraftSlot[] | null>(null);
+  const draft = edited ?? saved;
+  const dirty = !!data && !!edited && !sameWeek(edited, saved);
+  const errors = useMemo(() => weekErrors(draft), [draft]);
   const [copyMenuFor, setCopyMenuFor] = useState<number | null>(null);
   const [copyTargets, setCopyTargets] = useState<Set<number>>(new Set());
-
-  useEffect(() => {
-    if (slots.length || draft.length === 0) {
-      setDraft(slots.map(s => ({ dayOfWeek: s.dayOfWeek, startTime: s.startTime, endTime: s.endTime })));
-    }
-  }, [slots]);
-
-  const serverSlots = useMemo<DraftSlot[]>(
-    () => slots.map(s => ({ dayOfWeek: s.dayOfWeek, startTime: s.startTime, endTime: s.endTime })),
-    [slots]
-  );
-
-  const isDirty = useMemo(() => normalize(draft) !== normalize(serverSlots), [draft, serverSlots]);
-  const errors = useMemo(() => validateDraft(draft), [draft]);
-
-  useEffect(() => {
-    function handler(e: BeforeUnloadEvent) {
-      if (isDirty) {
-        e.preventDefault();
-        e.returnValue = "";
-        return "";
-      }
-    }
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [isDirty]);
+  useUnsavedGuard(dirty);
 
   const saveMut = useMutation({
-    mutationFn: async () => apiRequest("PUT", "/api/availability", draft),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/availability"] });
+    mutationFn: async (week: DraftSlot[]) => apiRequest("PUT", "/api/availability", week),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/availability"] });
+      setEdited(null);
       toast({ title: "Disponibilités enregistrées", variant: "success" });
     },
-    onError: (e: Error) => {
-      toast({ title: "Impossible d'enregistrer", description: e.message, variant: "destructive" });
-    },
+    onError: (e: Error) => toast({ title: "Impossible d'enregistrer", description: e.message, variant: "destructive" }),
   });
 
-  const saveDisabled = (!isDirty && !saveMut.isPending) || errors.length > 0 || saveMut.isPending;
+  const add = (dow: number) => setEdited([...draft, { dayOfWeek: dow, startTime: "09:00", endTime: "12:00" }]);
+  const update = (index: number, patch: Partial<DraftSlot>) => setEdited(draft.map((s, i) => (i === index ? { ...s, ...patch } : s)));
+  const remove = (index: number) => setEdited(draft.filter((_, i) => i !== index));
 
-  function add(dow: number) {
-    setDraft([...draft, { dayOfWeek: dow, startTime: "09:00", endTime: "12:00" }]);
-  }
-  function update(idx: number, patch: any) {
-    setDraft(draft.map((s, i) => i === idx ? { ...s, ...patch } : s));
-  }
-  function remove(idx: number) {
-    setDraft(draft.filter((_, i) => i !== idx));
-  }
-
-  async function applyStandardPreset() {
-    if (draft.length > 0 && !isDirty) {
-      const ok = await confirm({
-        title: "Remplacer vos disponibilités actuelles par ce modèle ?",
-        destructive: true,
-      });
-      if (!ok) return;
-    }
-    setDraft(STANDARD_WEEK_PRESET);
+  async function applyStandardWeek() {
+    if (draft.length > 0 && !(await confirm({
+      title: "Remplacer vos horaires par la semaine type ?",
+      description: `Du lundi au vendredi, de 9 h à 12 h et de 14 h à 18 h.${dirty ? " Vos modifications non enregistrées seront perdues." : ""} Rien n'est publié avant l'enregistrement.`,
+      confirmLabel: "Remplacer",
+      destructive: true,
+    }))) return;
+    setEdited(STANDARD_WEEK);
   }
 
-  function openCopyMenu(dow: number) {
-    setCopyMenuFor(dow);
-    setCopyTargets(new Set());
-  }
-  function toggleCopyTarget(dow: number) {
-    setCopyTargets(prev => {
-      const next = new Set(prev);
-      if (next.has(dow)) next.delete(dow); else next.add(dow);
-      return next;
-    });
-  }
-  function applyCopy(sourceDow: number) {
-    const sourceSlots = draft.filter(s => s.dayOfWeek === sourceDow).map(s => ({ startTime: s.startTime, endTime: s.endTime }));
-    setDraft(prev => {
-      const withoutTargets = prev.filter(s => !copyTargets.has(s.dayOfWeek));
-      const copied = Array.from(copyTargets).flatMap(dow =>
-        sourceSlots.map(s => ({ dayOfWeek: dow, startTime: s.startTime, endTime: s.endTime }))
-      );
-      return [...withoutTargets, ...copied];
-    });
+  const toggleCopyTarget = (dow: number) => setCopyTargets((prev) => {
+    const next = new Set(prev);
+    if (!next.delete(dow)) next.add(dow);
+    return next;
+  });
+  function applyCopy(source: number) {
+    const hours = draft.filter((s) => s.dayOfWeek === source);
+    setEdited([
+      ...draft.filter((s) => !copyTargets.has(s.dayOfWeek)),
+      ...Array.from(copyTargets).flatMap((dayOfWeek) => hours.map((s) => ({ ...s, dayOfWeek }))),
+    ]);
     setCopyMenuFor(null);
-    setCopyTargets(new Set());
   }
 
   return (
     <AppLayout>
-      <div className="max-w-3xl">
+      <div className="pb-24">
         <SubNav group="page-publique" tabs={PAGE_PUBLIQUE_TABS} />
         <PageHeader
           title="Disponibilités"
-          subtitle="Vos plages horaires d'ouverture, par jour de la semaine."
+          subtitle="Les jours et les heures où vos clientes peuvent réserver."
           icon={Clock}
           actions={
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                onClick={applyStandardPreset}
-
-                data-testid="button-preset-standard"
-              >
-                <CalendarCheck /> Appliquer « Lun-Ven 9h-18h »
-              </Button>
-              <Button onClick={() => saveMut.mutate()} disabled={saveDisabled} data-testid="button-save-availability">
-                {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
-              </Button>
-            </div>
+            <Button variant="outline" className="h-auto min-h-10 w-full whitespace-normal py-2 sm:w-auto" onClick={applyStandardWeek} disabled={!data} data-testid="button-preset-standard">
+              <CalendarCheck aria-hidden="true" /> Semaine type : lun-ven, 9 h-12 h et 14 h-18 h
+            </Button>
           }
         />
         <ExampleNotice />
 
-        {isDirty && (
-          <div className="card-naturo mb-4 flex flex-wrap items-center justify-between gap-3 border border-amber-300 bg-amber-50/60 py-3" data-testid="banner-dirty">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-amber-700 bg-amber-100 rounded-full px-2 py-1">
-                Modifications non enregistrées
-              </span>
-              {errors.length > 0 && (
-                <span className="text-xs font-bold text-destructive bg-destructive/10 rounded-full px-2 py-1" data-testid="text-error-count">
-                  {errors.length} erreur{errors.length > 1 ? "s" : ""} à corriger
-                </span>
-              )}
-            </div>
-            <Button
-              size="sm"
-              onClick={() => saveMut.mutate()}
-              disabled={saveDisabled}
-
-              data-testid="button-save-availability-banner"
-            >
-              {saveMut.isPending ? "Enregistrement…" : "Enregistrer"}
-            </Button>
-          </div>
-        )}
-
-        <HelpNote>
-          <p>
-            Sur cette page, vous indiquez <strong>les jours et les heures où vous acceptez des
-            rendez-vous</strong> (par exemple : lundi de 9h à 12h, mardi de 14h à 18h…).
-          </p>
-          <p>
-            À partir de ces plages, l'application <strong>calcule toute seule les créneaux libres</strong>
-            qui seront proposés à vos clientes sur votre page de réservation. Les créneaux déjà réservés
-            n'apparaissent jamais : pas de risque de double réservation.
-          </p>
-          <div>
-            <p className="font-semibold text-foreground mb-2">Comment ça marche ?</p>
+        <div className="max-w-3xl space-y-6">
+          <HelpNote>
+            <p>
+              Indiquez <strong>les jours et les heures où vous recevez</strong>, par exemple le lundi de 9 h à 12 h.
+              L'application <strong>calcule les créneaux libres</strong> et les propose sur votre page de réservation.
+              Un créneau déjà pris n'apparaît jamais.
+            </p>
             <ol>
-              <li>Pour un jour donné, cliquez sur <strong>« Ajouter une plage »</strong>.</li>
+              <li>Pour un jour donné, choisissez <strong>« Ajouter une plage »</strong>.</li>
               <li>Indiquez l'heure de <strong>début</strong> et l'heure de <strong>fin</strong>.</li>
-              <li>Ajoutez autant de plages que nécessaire (matin, après-midi…).</li>
-              <li>Utilisez <strong>« Copier sur… »</strong> pour dupliquer les plages d'un jour vers d'autres jours.</li>
-              <li>Cliquez sur <strong>« Enregistrer »</strong> en haut à droite.</li>
+              <li><strong>« Copier sur… »</strong> reprend les plages d'un jour sur d'autres jours.</li>
+              <li>Enregistrez avec la barre qui s'affiche <strong>en bas de l'écran</strong>.</li>
             </ol>
-          </div>
-          <HelpTip>Vous pouvez modifier vos disponibilités à tout moment : les changements s'appliquent aussitôt.</HelpTip>
-        </HelpNote>
+            <HelpTip>Un changement d'horaires ne touche pas les rendez-vous déjà pris.</HelpTip>
+          </HelpNote>
 
-        <div className="card-naturo space-y-4">
-          {DAYS.map(d => {
-            const daySlots = draft.map((s, i) => ({ s, i })).filter(({ s }) => s.dayOfWeek === d.dow);
-            return (
-              <div key={d.dow} className="border-b border-border pb-3 last:border-0 last:pb-0">
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="font-bold text-primary">{d.label}</h3>
-                  <div className="flex items-center gap-3">
-                    {daySlots.length > 0 && (
-                      <button
-                        onClick={() => (copyMenuFor === d.dow ? setCopyMenuFor(null) : openCopyMenu(d.dow))}
-                        className="text-xs font-bold text-primary inline-flex items-center gap-1 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                        data-testid={`button-copy-from-${d.dow}`}
-                      >
-                        <CopyPlus className="h-3.5 w-3.5" /> Copier sur…
-                      </button>
-                    )}
-                    <button onClick={() => add(d.dow)} className="text-xs font-bold text-primary inline-flex items-center gap-1 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" data-testid={`button-add-${d.dow}`}>
-                      <Plus className="h-3.5 w-3.5" /> Ajouter une plage
-                    </button>
-                  </div>
-                </div>
-
-                {copyMenuFor === d.dow && (
-                  <div className="mb-3 rounded-md border border-border bg-muted/40 p-3" data-testid={`panel-copy-${d.dow}`}>
-                    <p className="text-xs font-semibold text-foreground mb-2">
-                      Copier les plages de {d.label} vers :
-                    </p>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
-                      {DAYS.filter(target => target.dow !== d.dow).map(target => (
-                        <label key={target.dow} className="flex items-center gap-2 text-sm">
-                          <Checkbox
-                            checked={copyTargets.has(target.dow)}
-                            onCheckedChange={() => toggleCopyTarget(target.dow)}
-                            data-testid={`checkbox-copy-target-${target.dow}`}
-                          />
-                          {target.label}
-                        </label>
-                      ))}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        onClick={() => applyCopy(d.dow)}
-                        disabled={copyTargets.size === 0}
-
-                        data-testid={`button-copy-apply-${d.dow}`}
-                      >
-                        Appliquer
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setCopyMenuFor(null)} data-testid={`button-copy-cancel-${d.dow}`}>
-                        Annuler
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {daySlots.length === 0 ? (
-                  <p className="text-sm text-muted-foreground italic">Aucune disponibilité ce jour-là.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {daySlots.map(({ s, i }) => {
-                      const slotErrors = errors.filter(e => e.index === i);
-                      const hasError = slotErrors.length > 0;
-                      return (
-                        <div key={i}>
-                          <div className="flex items-center gap-2">
-                            <Input
-                              type="time"
-                              value={s.startTime}
-                              onChange={e => update(i, { startTime: e.target.value })}
-                              className={`w-32 rounded-md ${hasError ? "border-destructive" : ""}`}
-                              data-testid={`input-start-${i}`}
-                            />
-                            <span className="text-muted-foreground">–</span>
-                            <Input
-                              type="time"
-                              value={s.endTime}
-                              onChange={e => update(i, { endTime: e.target.value })}
-                              className={`w-32 rounded-md ${hasError ? "border-destructive" : ""}`}
-                              data-testid={`input-end-${i}`}
-                            />
-                            <button onClick={() => remove(i)} aria-label="Supprimer la plage horaire" className="h-9 w-9 inline-flex items-center justify-center rounded-md text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2" data-testid={`button-remove-${i}`}>
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                          {slotErrors.map((e, ei) => (
-                            <p key={ei} className="text-xs text-destructive font-semibold mt-1" data-testid={`text-error-${i}`}>
-                              {e.message}
-                            </p>
-                          ))}
+          {!data ? (
+            error ? <LoadError what="vos horaires" error={error} onRetry={refetch} /> : <Loading variant="list" count={5} />
+          ) : (
+            <section className="card-naturo" aria-labelledby="week-title">
+              <h2 id="week-title" className="text-lg">Semaine type</h2>
+              <p className="mb-4 text-sm text-muted-foreground">Cliquez sur « Enregistrer » pour appliquer vos changements.</p>
+              <div className="space-y-4">
+                {DAYS.map((d) => {
+                  const daySlots = draft.map((s, i) => ({ s, i })).filter(({ s }) => s.dayOfWeek === d.dow);
+                  return (
+                    <div key={d.dow} className="border-b border-border pb-3 last:border-0 last:pb-0">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3">
+                        <h3 className="text-base text-primary">{d.label}</h3>
+                        <div className="-mr-3 flex flex-wrap items-center">
+                          {daySlots.length > 0 && (
+                            <Button
+                              variant="ghost" size="sm" aria-expanded={copyMenuFor === d.dow} data-testid={`button-copy-from-${d.dow}`}
+                              onClick={() => { setCopyMenuFor(copyMenuFor === d.dow ? null : d.dow); setCopyTargets(new Set()); }}
+                            >
+                              <CopyPlus aria-hidden="true" /> Copier sur…
+                            </Button>
+                          )}
+                          <Button variant="ghost" size="sm" onClick={() => add(d.dow)} data-testid={`button-add-${d.dow}`}>
+                            <Plus aria-hidden="true" /> Ajouter une plage
+                          </Button>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+                      </div>
+
+                      {copyMenuFor === d.dow && (
+                        <div className="mb-3 rounded-md bg-muted/60 p-3" data-testid={`panel-copy-${d.dow}`}>
+                          <p className="mb-2 text-sm font-semibold">Copier les plages du {d.label.toLowerCase()} sur :</p>
+                          <div className="mb-3 grid grid-cols-2 gap-x-2 gap-y-1 sm:grid-cols-3">
+                            {DAYS.filter((target) => target.dow !== d.dow).map((target) => (
+                              <label key={target.dow} className="flex cursor-pointer items-center gap-2 text-sm tactile:min-h-11">
+                                <Checkbox
+                                  checked={copyTargets.has(target.dow)} onCheckedChange={() => toggleCopyTarget(target.dow)}
+                                  data-testid={`checkbox-copy-target-${target.dow}`}
+                                />
+                                {target.label}
+                              </label>
+                            ))}
+                          </div>
+                          <p className="mb-3 text-xs text-muted-foreground">Les plages déjà saisies ces jours-là sont remplacées.</p>
+                          <div className="flex items-center gap-2">
+                            <Button size="sm" onClick={() => applyCopy(d.dow)} disabled={copyTargets.size === 0} data-testid={`button-copy-apply-${d.dow}`}>Copier</Button>
+                            <Button size="sm" variant="ghost" onClick={() => setCopyMenuFor(null)} data-testid={`button-copy-cancel-${d.dow}`}>Fermer</Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {daySlots.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">Fermé ce jour-là.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {daySlots.map(({ s, i }) => {
+                            const message = errors.get(i);
+                            const field = (key: "startTime" | "endTime", name: string, testid: string) => (
+                              <Input
+                                type="time" value={s[key]} onChange={(e) => update(i, { [key]: e.target.value })}
+                                aria-label={`${d.label}, ${name}`} aria-invalid={message ? true : undefined}
+                                aria-describedby={message ? `slot-error-${i}` : undefined}
+                                className={`min-w-0 max-w-32 flex-1 ${message ? "border-destructive" : ""}`} data-testid={testid}
+                              />
+                            );
+                            return (
+                              <div key={i}>
+                                <div className="flex items-center gap-2">
+                                  {field("startTime", "début", `input-start-${i}`)}
+                                  <span className="shrink-0 text-muted-foreground" aria-hidden="true">à</span>
+                                  {field("endTime", "fin", `input-end-${i}`)}
+                                  <Button
+                                    variant="ghost" size="icon" className="shrink-0 text-destructive" onClick={() => remove(i)}
+                                    aria-label={`Supprimer la plage du ${d.label.toLowerCase()}, ${s.startTime || "début vide"} à ${s.endTime || "fin vide"}`}
+                                    data-testid={`button-remove-${i}`}
+                                  >
+                                    <Trash2 aria-hidden="true" />
+                                  </Button>
+                                </div>
+                                {message && <p id={`slot-error-${i}`} role="alert" className="mt-1 text-sm text-destructive" data-testid={`text-error-${i}`}>{message}</p>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })}
+            </section>
+          )}
+
+          <BookingRulesSection />
+          <BlockedDatesSection />
         </div>
-
-        {/* Lot 5 (QC Disponibilité) — dates bloquées : congés et fermetures
-            ponctuelles, sans démonter le planning hebdomadaire. */}
-        <BookingRulesSection />
-
-        <BlockedDatesSection />
       </div>
+
+      <SaveBar
+        dirty={dirty} saving={saveMut.isPending} canSave={errors.size === 0}
+        onSave={() => saveMut.mutate(draft)} onDiscard={() => setEdited(null)}
+      />
     </AppLayout>
   );
 }
 
-// ─── Règles de réservation en ligne (parité naturooo) ────────────────────────
-const NOTICE_CHOICES: Array<[number, string]> = [[0, "Aucun"], [1, "1 h"], [2, "2 h"], [4, "4 h"], [12, "12 h"], [24, "24 h"], [48, "48 h"]];
-const AHEAD_CHOICES: Array<[number | null, string]> = [[14, "2 semaines"], [30, "1 mois"], [60, "2 mois"], [90, "3 mois"], [180, "6 mois"], [null, "Sans limite"]];
-const CANCEL_CHOICES: Array<[number, string]> = [[0, "Jusqu'au rendez-vous"], [12, "12 h avant"], [24, "24 h avant"], [48, "48 h avant"], [72, "72 h avant"]];
+// ─── Règles de réservation en ligne ──────────────────────────────────────────
+type Choice = [number | null, string];
+const NOTICE_CHOICES: Choice[] = [[0, "Aucun"], [1, "1 h"], [2, "2 h"], [4, "4 h"], [12, "12 h"], [24, "24 h"], [48, "48 h"]];
+const AHEAD_CHOICES: Choice[] = [[14, "2 semaines"], [30, "1 mois"], [60, "2 mois"], [90, "3 mois"], [180, "6 mois"], [null, "Sans limite"]];
+const CANCEL_CHOICES: Choice[] = [[0, "Jusqu'au rendez-vous"], [12, "12 h avant"], [24, "24 h avant"], [48, "48 h avant"], [72, "72 h avant"]];
 
 function BookingRulesSection() {
   const { toast } = useToast();
-  const { data } = useQuery<any>({ queryKey: ["/api/profile"] });
-  const u = data?.user;
+  const { data, error, refetch } = useQuery<{ user: Record<string, any> }>({ queryKey: ["/api/profile"] });
   const save = useMutation({
     mutationFn: (patch: Record<string, unknown>) => apiRequest("PATCH", "/api/profile", patch),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/profile"] });
-      toast({ title: "Règle enregistrée", variant: "success" });
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message, variant: "destructive" }),
+    onSuccess: () => toast({ title: "Règle enregistrée", variant: "success" }),
+    onError: (e: Error) => toast({ title: "Règle non enregistrée", description: e.message, variant: "destructive" }),
+    // Attendu : l'ancienne valeur ne réapparaît pas le temps du rechargement.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["/api/profile"] }),
   });
-  if (!u) return null;
-  const minNotice = typeof u.bookingMinNoticeHours === "number" ? u.bookingMinNoticeHours : 2;
-  const cancelNotice = u.bookingCancelNoticeHours || 0;
-  const select = (label: string, value: string, options: Array<[number | null, string]>, onChange: (v: number | null) => void, testid: string, hint?: string) => (
-    <div>
-      <Label>{label}</Label>
-      <select
-        className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        value={value}
-        onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
-        data-testid={testid}
-      >
-        {options.map(([v, l]) => <option key={String(v)} value={v === null ? "" : String(v)}>{l}</option>)}
-      </select>
-      {hint && <p className="text-xs text-muted-foreground mt-1">{hint}</p>}
-    </div>
-  );
+  if (!data?.user) return error ? <LoadError what="vos règles de réservation" error={error} onRetry={refetch} /> : <Loading variant="list" count={1} />;
+
+  const u: Record<string, any> = save.isPending ? { ...data.user, ...save.variables } : data.user;
+  const select = (label: string, value: number | null, options: Choice[], onChange: (v: number | null) => void, testid: string, help?: string) => {
+    // Une valeur posée autrement (72 h, 45 jours) reste affichée au lieu de laisser voir la première ligne.
+    const known = options.some(([v]) => v === value) ? options : [[value, String(value)] as Choice, ...options];
+    return (
+      <Field label={label} help={help}>
+        <select
+          className="h-10 w-full rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 md:text-sm"
+          value={value ?? ""} onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))} data-testid={testid}
+        >
+          {known.map(([v, l]) => <option key={String(v)} value={v ?? ""}>{l}</option>)}
+        </select>
+      </Field>
+    );
+  };
 
   return (
-    <div className="card-naturo mt-8 space-y-4" data-testid="section-booking-rules">
-      <div className="flex items-center gap-2">
-        <ShieldCheck className="h-5 w-5 text-primary" />
-        <h2 className="text-heading">Règles de réservation en ligne</h2>
+    <section className="card-naturo space-y-4" data-testid="section-booking-rules" aria-labelledby="rules-title">
+      <div>
+        <h2 id="rules-title" className="flex items-center gap-2 text-lg"><ShieldCheck className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" /> Règles de réservation en ligne</h2>
+        <p className="text-sm text-muted-foreground">Chaque réglage est enregistré dès que vous le changez.</p>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {select("Délai minimum avant un rendez-vous", String(minNotice), NOTICE_CHOICES, (v) => save.mutate({ bookingMinNoticeHours: v ?? 0 }), "select-min-notice")}
-        {select("Réservable jusqu'à", u.bookingMaxDaysAhead ? String(u.bookingMaxDaysAhead) : "", AHEAD_CHOICES, (v) => save.mutate({ bookingMaxDaysAhead: v }), "select-max-ahead")}
-        {select("Annulation ou report en ligne", String(cancelNotice), CANCEL_CHOICES, (v) => save.mutate({ bookingCancelNoticeHours: v ?? 0 }), "select-cancel-notice", "Passé ce délai, la cliente doit vous contacter.")}
+      <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3 sm:items-start">
+        {select("Délai minimum avant un rendez-vous", u.bookingMinNoticeHours ?? 2, NOTICE_CHOICES, (v) => save.mutate({ bookingMinNoticeHours: v ?? 0 }), "select-min-notice")}
+        {select("Réservable jusqu'à", u.bookingMaxDaysAhead || null, AHEAD_CHOICES, (v) => save.mutate({ bookingMaxDaysAhead: v }), "select-max-ahead")}
+        {select("Annulation ou report en ligne", u.bookingCancelNoticeHours || 0, CANCEL_CHOICES, (v) => save.mutate({ bookingCancelNoticeHours: v ?? 0 }), "select-cancel-notice", "Passé ce délai, la cliente doit vous contacter.")}
       </div>
-      <label className="flex items-start gap-3 cursor-pointer">
-        <Checkbox
-          checked={!!u.bookingRequiresApproval}
-          onCheckedChange={(v) => save.mutate({ bookingRequiresApproval: !!v })}
-          data-testid="checkbox-requires-approval"
-        />
+      <label className="flex cursor-pointer items-start gap-3">
+        <Checkbox checked={!!u.bookingRequiresApproval} onCheckedChange={(v) => save.mutate({ bookingRequiresApproval: !!v })} data-testid="checkbox-requires-approval" />
         <span className="text-sm">
-          <span className="font-semibold text-foreground">Valider chaque demande avant confirmation</span>
+          <span className="font-semibold">Valider chaque demande avant confirmation</span>
           <span className="block text-muted-foreground">
             La réservation arrive « en attente » : vous l'acceptez ou la refusez depuis l'agenda ou le tableau de bord. Sans réponse
             sous 48 h, elle expire et la cliente est prévenue. L'acompte en ligne ne s'applique pas aux demandes à valider.
           </span>
         </span>
       </label>
-      <label className="flex items-start gap-3 cursor-pointer">
-        <Checkbox
-          checked={u.bookingNewClientsAllowed !== false}
-          onCheckedChange={(v) => save.mutate({ bookingNewClientsAllowed: !!v })}
-          data-testid="checkbox-new-clients"
-        />
+      <label className="flex cursor-pointer items-start gap-3">
+        <Checkbox checked={u.bookingNewClientsAllowed !== false} onCheckedChange={(v) => save.mutate({ bookingNewClientsAllowed: !!v })} data-testid="checkbox-new-clients" />
         <span className="text-sm">
-          <span className="font-semibold text-foreground">Accepter les nouvelles clientes en ligne</span>
-          <span className="block text-muted-foreground">
-            Décoché, seules les clientes déjà enregistrées (même adresse email) peuvent réserver sur votre page.
-          </span>
+          <span className="font-semibold">Accepter les nouvelles clientes en ligne</span>
+          <span className="block text-muted-foreground">Décoché, seules les clientes déjà enregistrées, avec la même adresse e-mail, peuvent réserver sur votre page.</span>
         </span>
       </label>
-    </div>
+    </section>
   );
 }
 
 // ─── Indisponibilités : congés, absences, plages récurrentes ─────────────────
-const WEEKDAYS: Array<[number, string]> = [[1, "L"], [2, "M"], [3, "M"], [4, "J"], [5, "V"], [6, "S"], [0, "D"]];
 const WEEKDAY_NAMES = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+const EMPTY_BLOCK = { startDate: "", endDate: "", reason: "", allDay: true, startTime: "14:00", endTime: "18:00", weekdays: [] as number[] };
+
+const shortDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+function describeBlock(b: BlockedDate): string {
+  const period = b.startDate === b.endDate ? shortDate(b.startDate) : `du ${shortDate(b.startDate)} au ${shortDate(b.endDate)}`;
+  const days = b.weekdays ? `chaque ${b.weekdays.split(",").map((d) => WEEKDAY_NAMES[Number(d)]).join(", ")}` : "";
+  const hours = b.startTime && b.endTime ? `de ${b.startTime} à ${b.endTime}` : "journée entière";
+  return [period, days, hours].filter(Boolean).join(", ");
+}
 
 function BlockedDatesSection() {
   const { toast } = useToast();
   const confirm = useConfirm();
-  const { data: blocked = [] } = useQuery<BlockedDate[]>({ queryKey: ["/api/blocked-dates"] });
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
-  const [reason, setReason] = useState("");
-  const [allDay, setAllDay] = useState(true);
-  const [startTime, setStartTime] = useState("14:00");
-  const [endTime, setEndTime] = useState("18:00");
-  const [weekdays, setWeekdays] = useState<number[]>([]);
+  const { data: blocked, error, refetch } = useQuery<BlockedDate[]>({ queryKey: ["/api/blocked-dates"] });
+  const [form, setForm] = useState(EMPTY_BLOCK);
+  const set = (patch: Partial<typeof EMPTY_BLOCK>) => setForm((f) => ({ ...f, ...patch }));
+  const datesInverted = !!form.endDate && form.endDate < form.startDate;
+  const hoursInvalid = !form.allDay && (!form.startTime || !form.endTime || form.endTime <= form.startTime);
 
   const addMut = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/blocked-dates", {
-      startDate,
-      endDate: endDate || startDate,
-      reason: reason.trim() || null,
-      startTime: allDay ? null : startTime,
-      endTime: allDay ? null : endTime,
-      weekdays: weekdays.length ? weekdays : null,
-    }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/blocked-dates"] });
-      setStartDate(""); setEndDate(""); setReason(""); setWeekdays([]); setAllDay(true);
-      toast({ title: "Indisponibilité ajoutée", description: "Aucun créneau ne sera proposé sur cette période à la réservation en ligne.", variant: "success" });
+    mutationFn: async (): Promise<{ existing?: { count: number; firstId: number | null } }> => (await apiRequest("POST", "/api/blocked-dates", {
+      startDate: form.startDate,
+      endDate: form.endDate || form.startDate,
+      reason: form.reason.trim() || null,
+      startTime: form.allDay ? null : form.startTime,
+      endTime: form.allDay ? null : form.endTime,
+      weekdays: form.weekdays.length ? form.weekdays : null,
+    })).json(),
+    onSuccess: ({ existing }) => {
+      void queryClient.invalidateQueries({ queryKey: ["/api/blocked-dates"] });
+      setForm(EMPTY_BLOCK);
+      const n = existing?.count ?? 0;
+      if (!n) {
+        toast({ title: "Période bloquée", description: "Aucun créneau n'y est proposé à la réservation en ligne.", variant: "success" });
+        return;
+      }
+      toast({
+        title: `Période bloquée, mais ${n} rendez-vous existe${n > 1 ? "nt" : ""} déjà`,
+        description: "Ils ne sont pas annulés : prévenez vos clientes.",
+        duration: 15000,
+        action: <ToastAction altText="Voir le premier rendez-vous dans l'agenda" asChild><Link href={withIntent("/app/agenda", { id: existing?.firstId })}>Voir</Link></ToastAction>,
+      });
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message, variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Période non bloquée", description: e.message, variant: "destructive" }),
   });
 
   const delMut = useMutation({
     mutationFn: (id: number) => apiRequest("DELETE", `/api/blocked-dates/${id}`),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/blocked-dates"] });
+      void queryClient.invalidateQueries({ queryKey: ["/api/blocked-dates"] });
       toast({ title: "Indisponibilité retirée", variant: "success" });
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e?.message, variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Suppression impossible", description: e.message, variant: "destructive" }),
   });
 
-  const fmt = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
-  const describe = (b: any) => {
-    const period = b.startDate === b.endDate ? fmt(b.startDate) : `${fmt(b.startDate)} → ${fmt(b.endDate)}`;
-    const days = b.weekdays ? `chaque ${String(b.weekdays).split(",").map((d: string) => WEEKDAY_NAMES[Number(d)]).join(", ")}` : "";
-    const hours = b.startTime && b.endTime ? `de ${b.startTime} à ${b.endTime}` : "journée entière";
-    return [period, days, hours].filter(Boolean).join(" · ");
-  };
-
   return (
-    <div className="card-naturo mt-8" data-testid="section-blocked-dates">
-      <div className="flex items-center gap-2 mb-2">
-        <CalendarOff className="h-5 w-5 text-primary" />
-        <h2 className="text-heading">Indisponibilités (congés, absences, plages récurrentes)</h2>
-      </div>
-      <p className="text-sm text-muted-foreground mb-4">
-        Bloquez une période (vacances, formation…), une plage horaire, ou une plage qui revient chaque semaine
-        (par exemple tous les mercredis après-midi jusqu'en juin) : aucun créneau n'y est proposé à la réservation en ligne.
+    <section className="card-naturo" data-testid="section-blocked-dates" aria-labelledby="blocked-title">
+      <h2 id="blocked-title" className="flex items-center gap-2 text-lg"><CalendarOff className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" /> Congés et absences</h2>
+      <p className="mb-4 text-sm text-muted-foreground">
+        Une période, une plage horaire, ou une absence qui revient chaque semaine, comme le mercredi après-midi jusqu'en juin.
+        Elle est enregistrée quand vous cliquez sur « Bloquer ».
       </p>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
-        <div>
-          <Label>Du</Label>
-          <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} data-testid="input-blocked-start" />
+      <form className="mb-5 space-y-4" onSubmit={(e) => { e.preventDefault(); addMut.mutate(); }}>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <Field label="Du">
+            <Input type="date" value={form.startDate} onChange={(e) => set({ startDate: e.target.value })} data-testid="input-blocked-start" />
+          </Field>
+          <Field label="Au, inclus" optional error={datesInverted && "La fin doit être après le début."}>
+            <Input type="date" value={form.endDate} min={form.startDate || undefined} onChange={(e) => set({ endDate: e.target.value })} data-testid="input-blocked-end" />
+          </Field>
+          <Field label="Motif" optional>
+            <Input placeholder="Vacances, formation…" value={form.reason} maxLength={255} onChange={(e) => set({ reason: e.target.value })} data-testid="input-blocked-reason" />
+          </Field>
         </div>
-        <div>
-          <Label>Au (inclus)</Label>
-          <Input type="date" value={endDate} min={startDate || undefined} onChange={(e) => setEndDate(e.target.value)} data-testid="input-blocked-end" />
-        </div>
-        <div>
-          <Label>Motif (optionnel)</Label>
-          <Input placeholder="Vacances, formation…" value={reason} onChange={(e) => setReason(e.target.value)} data-testid="input-blocked-reason" />
-        </div>
-      </div>
-      <div className="flex flex-wrap items-end gap-4 mb-4">
-        <label className="flex items-center gap-2 text-sm cursor-pointer">
-          <Checkbox checked={allDay} onCheckedChange={(v) => setAllDay(!!v)} data-testid="checkbox-blocked-all-day" />
+
+        <label className="flex w-fit cursor-pointer items-center gap-2 text-sm tactile:min-h-11">
+          <Checkbox checked={form.allDay} onCheckedChange={(v) => set({ allDay: !!v })} data-testid="checkbox-blocked-all-day" />
           Journée entière
         </label>
-        {!allDay && (
-          <div className="flex items-end gap-2">
-            <div>
-              <Label>De</Label>
-              <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="w-28" data-testid="input-blocked-start-time" />
+        {!form.allDay && (
+          <div>
+            <div className="grid max-w-xs grid-cols-2 gap-3">
+              <Field label="De">
+                <Input type="time" value={form.startTime} onChange={(e) => set({ startTime: e.target.value })} data-testid="input-blocked-start-time" />
+              </Field>
+              <Field label="À">
+                <Input type="time" value={form.endTime} onChange={(e) => set({ endTime: e.target.value })} data-testid="input-blocked-end-time" />
+              </Field>
             </div>
-            <div>
-              <Label>À</Label>
-              <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="w-28" data-testid="input-blocked-end-time" />
-            </div>
+            {hoursInvalid && <p role="alert" className="mt-1 text-sm text-destructive">Indiquez deux heures, la fin après le début.</p>}
           </div>
         )}
-        <div>
-          <Label>Seulement le (facultatif)</Label>
-          <div className="flex gap-1 mt-1" role="group" aria-label="Jours de la semaine">
-            {WEEKDAYS.map(([d, l], idx) => {
-              const on = weekdays.includes(d);
+
+        <div role="group" aria-labelledby="blocked-weekdays">
+          <p id="blocked-weekdays" className="mb-1.5 text-sm font-semibold">Seulement le <span className="font-normal text-muted-foreground">(facultatif)</span></p>
+          <div className="grid max-w-sm grid-cols-7 gap-1">
+            {DAYS.map(({ dow, label }, index) => {
+              const on = form.weekdays.includes(dow);
               return (
                 <button
-                  key={d}
-                  type="button"
-                  aria-pressed={on}
-                  aria-label={WEEKDAY_NAMES[d]}
-                  onClick={() => setWeekdays(on ? weekdays.filter((x) => x !== d) : [...weekdays, d])}
-                  className={`h-9 w-9 rounded-md border text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-secondary"}`}
-                  data-testid={`button-blocked-weekday-${idx}`}
+                  key={dow} type="button" aria-pressed={on} aria-label={label} data-testid={`button-blocked-weekday-${index}`}
+                  onClick={() => set({ weekdays: on ? form.weekdays.filter((x) => x !== dow) : [...form.weekdays, dow] })}
+                  className={`h-9 rounded-md border text-sm font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 ${on ? "border-primary bg-primary text-primary-foreground" : "border-input hover:bg-secondary"}`}
                 >
-                  {l}
+                  {label[0]}
                 </button>
               );
             })}
           </div>
         </div>
-        <Button
-          onClick={() => addMut.mutate()}
-          disabled={addMut.isPending || !startDate}
 
-          data-testid="button-add-blocked"
-        >
-          <Plus /> Bloquer
+        <Button type="submit" className="w-full sm:w-auto" disabled={addMut.isPending || !form.startDate || datesInverted || hoursInvalid} data-testid="button-add-blocked">
+          <Plus aria-hidden="true" /> {addMut.isPending ? "Enregistrement…" : "Bloquer"}
         </Button>
-      </div>
+      </form>
 
-      {blocked.length === 0 ? (
-        <p className="text-sm text-muted-foreground italic">Aucune indisponibilité pour le moment.</p>
+      {!blocked ? (
+        error ? <LoadError what="vos congés" error={error} onRetry={refetch} card={false} /> : <Loading variant="list" count={2} />
+      ) : blocked.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Aucune absence prévue.</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-border border-t border-border">
           {blocked.map((b) => (
-            <li key={b.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-secondary/30 px-4 py-2.5" data-testid={`blocked-date-${b.id}`}>
-              <div className="text-sm">
-                <span className="font-bold">{describe(b)}</span>
-                {b.reason && <span className="text-muted-foreground"> — {b.reason}</span>}
+            <li key={b.id} className="flex items-center justify-between gap-3 py-2.5" data-testid={`blocked-date-${b.id}`}>
+              <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
+                <span className="block font-bold first-letter:uppercase">{describeBlock(b)}</span>
+                {b.reason && <span className="text-muted-foreground">{b.reason}</span>}
               </div>
               <Button
-                variant="outline"
-                size="icon"
-                className="h-9 w-9 text-destructive border-destructive/30 hover:bg-destructive/10"
+                variant="ghost" size="icon" className="shrink-0 text-destructive" disabled={delMut.isPending}
+                aria-label={`Retirer l'absence ${describeBlock(b)}`} data-testid={`button-delete-blocked-${b.id}`}
                 onClick={async () => {
-                  if (!(await confirm({ title: "Retirer cette indisponibilité ?", description: "Les créneaux redeviendront réservables sur cette période.", confirmLabel: "Retirer", cancelLabel: "Annuler" }))) return;
-                  delMut.mutate(b.id);
+                  if (await confirm({ title: "Retirer cette absence ?", description: "Les créneaux de cette période pourront de nouveau être réservés.", confirmLabel: "Retirer" })) delMut.mutate(b.id);
                 }}
-                aria-label="Retirer l'indisponibilité"
-                data-testid={`button-delete-blocked-${b.id}`}
               >
-                <Trash2 />
+                <Trash2 aria-hidden="true" />
               </Button>
             </li>
           ))}
         </ul>
       )}
-    </div>
+    </section>
   );
 }
