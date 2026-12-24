@@ -212,6 +212,10 @@ export function registerContentRoutes(app: Express): void {
     if (patch.status === "publie" && patch.publishedAt === undefined && existing.publishedAt && existing.publishedAt <= Date.now()) {
       patch.publishedAt = existing.publishedAt;
     }
+    // Un jour de marge : la date vient du navigateur, à midi heure locale.
+    if ((patch.status ?? existing.status) === "publie" && patch.publishedAt && patch.publishedAt > Date.now() + 86_400_000) {
+      return res.status(400).json({ message: "Un contenu publié ne peut pas porter une date à venir." });
+    }
     res.json(await storage.updateContentPost(existing.id, patch));
   });
   app.delete("/api/content/posts/:id", requireAuth, async (req: AuthedRequest, res) => {
