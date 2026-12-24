@@ -44,12 +44,12 @@ type Period = { startDate: string; endDate: string; startTime?: string | null; e
 const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 
 /** Rendez-vous à venir déjà pris sur une période qu'on bloque : rien ne les annule, il faut prévenir les clientes. */
-export async function rendezVousSurPeriode(userId: number, period: Period, now = Date.now()): Promise<{ count: number; firstStartAt: number | null }> {
+export async function rendezVousSurPeriode(userId: number, period: Period, now = Date.now()): Promise<{ count: number; firstId: number | null }> {
   const [y, m, d] = period.startDate.split("-").map(Number);
   const [ye, me, de] = period.endDate.split("-").map(Number);
   const from = Math.max(now, zonedTimeToUtc(y, m, d, 0, 0));
   const to = zonedTimeToUtc(ye, me, de + 1, 0, 0);
-  if (to <= from) return { count: 0, firstStartAt: null };
+  if (to <= from) return { count: 0, firstId: null };
   const pris = (await storage.listOverlapping(userId, from, to))
     // « blocked » : événement personnel venu de Google, aucune cliente à prévenir.
     .filter((a) => a.status !== "blocked" && a.status !== "completed")
@@ -60,7 +60,7 @@ export async function rendezVousSurPeriode(userId: number, period: Period, now =
       return isSlotBlocked(key, day.weekday, start, end, [period]);
     }))
     .sort((a, b) => a.startAt - b.startAt);
-  return { count: pris.length, firstStartAt: pris[0]?.startAt ?? null };
+  return { count: pris.length, firstId: pris[0]?.id ?? null };
 }
 
 export function registerAvailabilityRoutes(app: Express): void {

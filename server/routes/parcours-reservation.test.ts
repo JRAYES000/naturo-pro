@@ -434,7 +434,9 @@ test("bloquer une période compte les rendez-vous déjà pris, heures comprises"
   await book(at(10, 9));
   await book(at(10, 15), { email: "b@example.invalid" });
   const jour = zonedDateKey(at(10));
-  assert.deepEqual(await rendezVousSurPeriode(userId, { startDate: jour, endDate: jour }), { count: 2, firstStartAt: at(10, 9) });
+  const { count, firstId } = await rendezVousSurPeriode(userId, { startDate: jour, endDate: jour });
+  assert.equal(count, 2);
+  assert.equal((await storage.getAppointment(firstId!))!.startAt, at(10, 9));
   assert.equal((await rendezVousSurPeriode(userId, { startDate: jour, endDate: jour, startTime: "14:00", endTime: "18:00" })).count, 1);
   const autreJour = String((new Date(`${jour}T12:00:00Z`).getUTCDay() + 1) % 7);
   assert.equal((await rendezVousSurPeriode(userId, { startDate: jour, endDate: jour, weekdays: autreJour })).count, 0);

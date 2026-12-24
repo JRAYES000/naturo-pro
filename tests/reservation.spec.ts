@@ -117,12 +117,27 @@ test.describe("Tunnel de réservation", () => {
     await expect(page.getByRole("heading", { name: /C'est confirmé/i })).toBeVisible({ timeout: 15_000 });
   });
 
-  test("le bouton de confirmation reste inactif tant que le formulaire est incomplet", async ({ page }) => {
+  test("un envoi incomplet signale les champs à corriger", async ({ page }) => {
     await ouvrirPagePublique(page);
     await page.locator('[data-testid^="button-book-"]').first().click();
     await page.locator('[data-testid^="button-day-"]').first().click();
     await page.locator('[data-testid^="button-slot-"]').first().click();
-    await expect(page.getByRole("button", { name: /Confirmer le rendez-vous/i })).toBeDisabled();
+    await page.getByRole("button", { name: /Confirmer le rendez-vous/i }).click();
+    // Un bouton grisé ne disait pas ce qui manquait : les champs fautifs sont nommés, rien ne part.
+    for (const champ of ["input-firstName", "input-lastName", "input-email"]) {
+      await expect(page.getByTestId(champ)).toHaveAttribute("aria-invalid", "true");
+    }
+    await expect(page.getByTestId("input-firstName")).toBeFocused();
+    await expect(page.getByRole("heading", { name: /Vos coordonnées/i })).toBeVisible();
+  });
+
+  test("le bouton retour revient à l'étape précédente", async ({ page }) => {
+    await ouvrirPagePublique(page);
+    await page.locator('[data-testid^="button-book-"]').first().click();
+    await page.locator('[data-testid^="button-day-"]').first().click();
+    await expect(page.getByRole("heading", { name: /Choisissez un créneau/i })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: /Choisissez une date/i })).toBeVisible();
   });
 });
 
