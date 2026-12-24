@@ -10,7 +10,7 @@ import { renderClientCancellationEmail, formatRdvDate } from "../../email";
 import { appointmentMinutes } from "../../email-templates/appointment-vars";
 import { emailButtons, emailShell, FOOTER_SYSTEM } from "../../email-templates/defaults";
 import { escapeHtml } from "../../html-shell";
-import { formatPrice } from "@shared/format";
+import { formatTarif } from "@shared/format";
 import { samePerson } from "@shared/same-person";
 import type { Appointment, AppointmentCategory, Client } from "@shared/schema-active";
 import { bookingRules, creneauProposable } from "./booking-slots";
@@ -138,7 +138,7 @@ export async function annulerRdvParCliente(user: any, apptId: number, appUrl: st
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
     const acompte = acompteEncaisse(appt);
     await sendBookingCancellationEmail(user, appt, cat, acompte
-      ? `Vous aviez versé un acompte de ${formatPrice(acompte)}. Pour savoir ce qu'il devient, contactez ${user.name || "votre praticienne"}.`
+      ? `Vous aviez versé un acompte de ${formatTarif(acompte)}. Pour savoir ce qu'il devient, contactez ${user.name || "votre praticienne"}.`
       : undefined);
 
     await sendToPractitioner(user, renderClientCancellationEmail({

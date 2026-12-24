@@ -28,7 +28,7 @@ export function BookingStepIndicator({ currentStep }: { currentStep: number }) {
           const active = idx === currentStep;
           return (
             <li key={label} className="flex flex-1 items-center last:flex-none" aria-current={active ? "step" : undefined}>
-              <div className="flex flex-col items-center gap-1.5">
+              <div className="flex w-20 flex-col items-center gap-1.5">
                 <span
                   className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold ${
                     done || active ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"
@@ -39,7 +39,7 @@ export function BookingStepIndicator({ currentStep }: { currentStep: number }) {
                 </span>
                 <span className={`whitespace-nowrap text-xs font-semibold ${done || active ? "text-primary" : "text-muted-foreground"}`}>{label}</span>
               </div>
-              {idx < STEPS.length && <span className={`mx-2 mb-5 h-px flex-1 ${done ? "bg-primary" : "bg-border"}`} aria-hidden="true" />}
+              {idx < STEPS.length && <span className={`-mx-4 mb-5 h-px flex-1 ${done ? "bg-primary" : "bg-border"}`} aria-hidden="true" />}
             </li>
           );
         })}

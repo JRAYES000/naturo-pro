@@ -16,13 +16,15 @@ import type { Express, Response } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { type AuthedRequest } from "../auth";
+import { appUrl } from "../app-url";
 import { formatRdvDate } from "../email";
 import { createCheckoutSession, retrieveCheckoutSession } from "../stripe";
 import { zodMessage } from "../zod-message";
 import { appointmentPlace } from "@shared/appointment-place";
 import { appointmentPayment } from "@shared/appointment-payment";
+import { titleCase } from "@shared/display-name";
 import { bookingContactSchema, homeLocation } from "@shared/booking-form";
-import { formatPrice } from "@shared/format";
+import { formatTarif } from "@shared/format";
 import type { Appointment, AppointmentCategory } from "@shared/schema-active";
 import { appointmentMinutes, manageLink, managePath } from "../email-templates/appointment-vars";
 import { appointmentIcs, getEmailConfigOrSystem, sendBookingConfirmationEmail, sendNewBookingNotificationEmail, sendBookingPendingEmail } from "./helpers/email-sending";
@@ -38,6 +40,10 @@ export { bookingRules, clampSlotWindow, computeSlotsByDay, isDateBlocked, isSlot
 /** Stripe refuse moins de 30 minutes ; au-delà, un créneau payé en retard risque d'être déjà passé ou repris. */
 const DEPOSIT_PAGE_TTL_MS = 31 * 60000;
 
+/** Nom et ville écrits pareil sur toutes les pages d'une cliente, même saisis en majuscules. */
+const nameOf = (u: { name?: string | null } | null | undefined) => titleCase(u?.name ?? "");
+const cityOf = (u: { city?: string | null } | null | undefined) => (u?.city ? titleCase(u.city) : null);
+
 /**
  * Ce que voit une visiteuse. Le montant de l'acompte et les règles de réservation sont annoncés
  * d'avance ; jamais la clé Stripe, ni le téléphone ou l'e-mail de la praticienne.
@@ -46,8 +52,8 @@ export function publicProfile(u: any, categories: AppointmentCategory[]) {
   const rules = bookingRules(u);
   return {
     naturo: {
-      name: u.name, slug: u.slug, bio: u.bio, photoUrl: u.photoUrl,
-      city: u.city, address: u.address,
+      name: nameOf(u), slug: u.slug, bio: u.bio, photoUrl: u.photoUrl,
+      city: cityOf(u), address: u.address,
       specialties: JSON.parse(u.specialties || "[]"),
       primaryColor: u.primaryColor, accentColor: u.accentColor,
       instagram: u.instagram || null, facebook: u.facebook || null, websiteUrl: u.websiteUrl || null,
@@ -60,16 +66,16 @@ export function publicProfile(u: any, categories: AppointmentCategory[]) {
 }
 
 const placeOf = (appt: { location?: string | null }, cat: { location?: string | null } | null | undefined, u: any) =>
-  appointmentPlace(appt.location || cat?.location, u ?? {});
+  appointmentPlace(appt.location || cat?.location, { address: u?.address, city: cityOf(u) });
 
 const sendPage = (res: Response, status: number, ...args: Parameters<typeof htmlFeedbackPage>) =>
   res.status(status).type("html").send(htmlFeedbackPage(...args));
 
-/** Une page de retour a toujours une issue : reprendre rendez-vous, ou à défaut l'accueil. */
+/** Une page de retour a toujours une issue : reprendre rendez-vous, ou à défaut trouver une autre praticienne. */
 const bookAgain = (u: { slug?: string | null; publicPageEnabled?: boolean | null } | null | undefined, secondary = false): FeedbackAction =>
   u?.slug && u.publicPageEnabled
     ? { href: `/p/${u.slug}/book`, label: "Reprendre rendez-vous", secondary }
-    : { href: "/", label: "Revenir à l'accueil", secondary: true };
+    : { href: `${appUrl()}/naturopathes`, label: "Voir l'annuaire des naturopathes", secondary: true };
 
 export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
   const APP_URL = ctx.APP_URL;
@@ -126,7 +132,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     const rules = bookingRules(u);
     if (startAt < Date.now() + rules.minNoticeMs) return res.status(400).json({ message: "Ce créneau est trop proche. Choisissez-en un plus tard.", code: "SLOT_TAKEN" });
     if (!rules.newClientsAllowed && !(await storage.findClientByEmail(u.id, email))) {
-      return res.status(403).json({ message: `${u.name} ne prend pas de nouvelle cliente en ligne pour le moment. Déjà suivie ? Réservez avec l'adresse e-mail qu'elle connaît.` });
+      return res.status(403).json({ message: `${nameOf(u)} ne prend pas de nouvelle cliente en ligne pour le moment. Déjà suivie ? Réservez avec l'adresse e-mail qu'elle connaît.` });
     }
     const pris = () => res.status(409).json({ message: "Ce créneau n'est plus disponible", code: "SLOT_TAKEN" });
     if (!(await creneauProposable(u, startAt, cat.durationMinutes))) return pris();
@@ -187,7 +193,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
       return sendPage(res, 400, "error", "Lien de retour incomplet",
         "Si vous venez de payer, votre paiement est enregistré : ne payez pas une seconde fois et contactez votre praticienne.", [bookAgain(u, true)]);
     }
-    const nom = escapeHtmlMin(u.name);
+    const nom = escapeHtmlMin(nameOf(u));
 
     // Affiche ce qui existe vraiment : un rendez-vous supprimé ou annulé n'est pas « confirmé ».
     const afficher = async (appt: Appointment | undefined) => {
@@ -200,7 +206,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
       const token = await storage.ensureCancelToken(appt.id);
       return sendPage(res, 200, "success", "Votre rendez-vous est confirmé",
         `<strong>${escapeHtmlMin(formatRdvDate(appt.startAt))}</strong><br>${escapeHtmlMin(placeOf(appt, cat, u).label)}<br>avec ${nom}</p>` +
-          `<p>Votre acompte${acompteEncaisse(appt) ? ` de ${formatPrice(acompteEncaisse(appt))}` : ""} est bien reçu.`,
+          `<p>Votre acompte${acompteEncaisse(appt) ? ` de ${formatTarif(acompteEncaisse(appt))}` : ""} est bien reçu.`,
         [{ href: managePath(token), label: "Gérer mon rendez-vous" }]);
     };
 
@@ -230,7 +236,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     }
     if (r.statut === "creneau_pris" || r.statut === "donnees_invalides") {
       return sendPage(res, 200, "warning", r.statut === "creneau_pris" ? "Ce créneau n'est plus libre" : "Cette prestation n'est plus proposée",
-        `Votre paiement de ${formatPrice(Number(session.amount_total) || Number(session.metadata?.depositCents) || 0)} est arrivé, mais votre rendez-vous n'est pas réservé. ` +
+        `Votre paiement de ${formatTarif(Number(session.amount_total) || Number(session.metadata?.depositCents) || 0)} est arrivé, mais votre rendez-vous n'est pas réservé. ` +
           `${nom} est prévenue et s'en occupe avec vous. Ne payez pas une seconde fois.`,
         [bookAgain(u, true)]);
     }
@@ -263,7 +269,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     }
     const gerer = { href: managePath(await storage.ensureCancelToken(appt.id)), label: "Déplacer ou annuler", secondary: true };
     const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
-    const detail = `${date}<br>${escapeHtmlMin(placeOf(appt, cat, u).label)}${u ? `<br>avec ${escapeHtmlMin(u.name)}` : ""}`;
+    const detail = `${date}<br>${escapeHtmlMin(placeOf(appt, cat, u).label)}${u ? `<br>avec ${escapeHtmlMin(nameOf(u))}` : ""}`;
     return appt.clientConfirmedAt
       ? sendPage(res, 200, "success", "Votre venue est confirmée", detail, [gerer])
       : sendPage(res, 200, "info", "Serez-vous présente ?", detail,
@@ -281,7 +287,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     const token = req.params.token;
     const appt = await storage.getAppointmentByCancelToken(token);
     if (!appt) {
-      return sendPage(res, 404, "error", "Ce lien n'est pas valable",
+      return sendPage(res, 404, "error", "Ce lien n'est plus valable",
         "Vérifiez que le lien est complet, ou contactez votre praticienne pour annuler.", [bookAgain(null)]);
     }
     const u = await storage.getUserById(appt.userId);
@@ -298,7 +304,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
   // ────── Gestion du rendez-vous par la cliente ───────────────────────────────
 
   /** Rendez-vous modifiable par la cliente, ou la réponse de refus déjà envoyée. */
-  const aModifier = async (token: string, geste: "L'annulation" | "Le report", res: Response) => {
+  const aModifier = async (token: string, geste: "L'annulation" | "Le déplacement", res: Response) => {
     const refus = (status: number, message: string, code?: string) => { res.status(status).json({ message, code }); return null; };
     const appt = await storage.getAppointmentByCancelToken(token);
     const u = appt && (await storage.getUserById(appt.userId));
@@ -307,7 +313,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
     if (appt.startAt < Date.now()) return refus(409, "Ce rendez-vous est déjà passé", "PAST");
     const notice = bookingRules(u).cancelNoticeMs;
     if (notice && appt.startAt - Date.now() < notice) {
-      return refus(409, `${geste} en ligne n'est plus possible moins de ${notice / 3600000} h avant le rendez-vous. Contactez ${u.name}.`, "TOO_LATE");
+      return refus(409, `${geste} en ligne n'est plus possible moins de ${notice / 3600000} h avant le rendez-vous. Contactez ${nameOf(u)}.`, "TOO_LATE");
     }
     return { appt, u };
   };
@@ -321,7 +327,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
 
     const cancelled = estAnnule(appt);
     if (appt.startAt < Date.now() && !cancelled) {
-      return res.status(410).json({ message: "Ce rendez-vous est passé", practitionerName: u?.name ?? null, practitionerSlug: slug, startAt: appt.startAt });
+      return res.status(410).json({ message: "Ce rendez-vous est passé", practitionerName: nameOf(u) || null, practitionerSlug: slug, startAt: appt.startAt });
     }
     const cancelNoticeMs = bookingRules(u).cancelNoticeMs;
     const inTime = appt.startAt - Date.now() >= cancelNoticeMs;
@@ -339,7 +345,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
         place,
         meetLink: place.kind === "visio" ? appt.googleMeetLink || null : null,
         payment: appointmentPayment(appt, cat?.priceCents ?? null),
-        practitionerName: u?.name ?? null,
+        practitionerName: nameOf(u) || null,
         practitionerSlug: slug,
         practitionerPhotoUrl: u?.photoUrl || null,
         // Déjà en signature de chaque e-mail de rendez-vous : le délai dépassé, il faut pouvoir écrire.
@@ -404,11 +410,11 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
   /** Body : { newStartMs }. Le rendez-vous garde son lien de gestion, rendu dans `newToken`. */
   app.post("/api/public/manage/:token/reschedule", async (req, res) => {
     const token = req.params.token;
-    const cible = await aModifier(token, "Le report", res);
+    const cible = await aModifier(token, "Le déplacement", res);
     if (!cible) return;
     const { appt, u } = cible;
     if (appt.source === "google") {
-      return res.status(409).json({ message: `Ce rendez-vous ne se déplace pas en ligne. Contactez ${u.name}.`, code: "NOT_ONLINE" });
+      return res.status(409).json({ message: `Ce rendez-vous ne se déplace pas en ligne. Contactez ${nameOf(u)}.`, code: "NOT_ONLINE" });
     }
     const parsed = z.object({ newStartMs: z.number().int() }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json(zodMessage(parsed.error, { newStartMs: "Nouvel horaire" }));

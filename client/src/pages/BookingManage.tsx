@@ -9,19 +9,22 @@ import {
 } from "lucide-react";
 import type { AppointmentPlace } from "@shared/appointment-place";
 import type { AppointmentPayment } from "@shared/appointment-payment";
+import { dayKey } from "@shared/cabinet-period";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { civilDate, DayGrid, SlotGrid, TimezoneNotice } from "@/components/BookingSlots";
+import { DayGrid, DaysSkeleton, SlotGrid, TimezoneNotice } from "@/components/BookingSlots";
+import { DirectoryButton } from "@/components/DirectoryButton";
 import { LoadError } from "@/components/LoadError";
 import { PractitionerHeader } from "@/components/PractitionerHeader";
 import { PublicMessage } from "@/components/PublicMessage";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/hooks/use-toast";
+import { addDays, civilDate, weekLabel } from "@/lib/booking-days";
 import { brandThemeVars } from "@/lib/brand-theme";
-import { durationLabel, formatDateHeureCabinet, publicPrice } from "@/lib/format";
+import { durationLabel, formatDateHeureCabinet, formatJourCabinet, publicPrice } from "@/lib/format";
 import { apiRequest } from "@/lib/queryClient";
 
 interface ManageData {
@@ -50,10 +53,6 @@ interface ManageData {
   maxDaysAhead: number | null;
 }
 
-/** « 2026-12-28 », à la date du poste : passer par l'UTC décalait la semaine d'un jour. */
-const dayKey = (d: Date) => d.toLocaleDateString("sv-SE");
-const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-
 function ManageSkeleton() {
   return (
     <div className="leaf-bg min-h-screen" aria-busy="true" aria-label="Chargement du rendez-vous">
@@ -79,13 +78,13 @@ function ManageSlotPicker({ token, horizonDays, onSelect }: { token: string; hor
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const hours = useRef<HTMLDivElement>(null);
 
-  const from = addDays(new Date(), weekOffset * 7);
+  const from = addDays(dayKey(Date.now()), weekOffset * 7);
   const to = addDays(from, 6);
   const hasNext = (weekOffset + 1) * 7 < horizonDays;
 
   const { data, isLoading, error, refetch } = useQuery<{ slotsByDay: Record<string, string[]> }>({
-    queryKey: ["/api/public/manage", token, "slots", dayKey(from)],
-    queryFn: async () => (await apiRequest("GET", `/api/public/manage/${token}/slots?from=${dayKey(from)}&to=${dayKey(to)}`)).json(),
+    queryKey: ["/api/public/manage", token, "slots", from],
+    queryFn: async () => (await apiRequest("GET", `/api/public/manage/${token}/slots?from=${from}&to=${to}`)).json(),
   });
   const slotsByDay = data?.slotsByDay ?? {};
   const days = Object.keys(slotsByDay).sort();
@@ -99,7 +98,6 @@ function ManageSlotPicker({ token, horizonDays, onSelect }: { token: string; hor
   }, [selectedDay]);
 
   const move = (delta: number) => { setWeekOffset((w) => w + delta); setSelectedDay(null); };
-  const short = (d: Date, year?: boolean) => d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: year ? "numeric" : undefined });
 
   return (
     <div className="space-y-4">
@@ -107,16 +105,14 @@ function ManageSlotPicker({ token, horizonDays, onSelect }: { token: string; hor
         <Button variant="outline" size="icon" onClick={() => move(-1)} disabled={weekOffset === 0} aria-label="Semaine précédente" data-testid="button-previous-week">
           <ChevronLeft aria-hidden="true" />
         </Button>
-        <span className="text-center text-sm font-semibold" aria-live="polite">Du {short(from)} au {short(to, true)}</span>
+        <span className="text-center text-sm font-semibold" aria-live="polite">{weekLabel(from, to)}</span>
         <Button variant="outline" size="icon" onClick={() => move(1)} disabled={!hasNext} aria-label="Semaine suivante" data-testid="button-next-week">
           <ChevronRight aria-hidden="true" />
         </Button>
       </div>
 
       {isLoading ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-busy="true" aria-label="Chargement des créneaux">
-          {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-32 rounded-lg" />)}
-        </div>
+        <DaysSkeleton count={3} />
       ) : !data ? (
         <LoadError what="les créneaux" error={error} onRetry={refetch} />
       ) : days.length === 0 ? (
@@ -130,7 +126,7 @@ function ManageSlotPicker({ token, horizonDays, onSelect }: { token: string; hor
 
       {selectedDay && slots.length > 0 && (
         <div ref={hours} className="space-y-3 pt-2">
-          <h2 className="text-lg">Le {civilDate(selectedDay).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}</h2>
+          <h2 className="text-lg">Le {formatJourCabinet(civilDate(selectedDay))}</h2>
           <TimezoneNotice at={slots[0]} testid="text-timezone-notice-manage" />
           <SlotGrid slots={slots} testid={(iso) => `slot-${new Date(iso).getTime()}`} onSelect={(iso) => onSelect(new Date(iso).getTime())} />
         </div>
@@ -189,12 +185,16 @@ export default function BookingManage() {
     },
     onError: (e: Error & { code?: string }) => {
       setSlotMs(null);
-      refused(e.code === "SLOT_TAKEN" ? "Ce créneau n'est plus libre" : "Report impossible")(e);
+      refused(e.code === "SLOT_TAKEN" ? "Ce créneau n'est plus libre" : "Déplacement impossible")(e);
       if (e.code && e.code !== "SLOT_TAKEN") setStep("main");
     },
   });
 
   useEffect(() => { window.scrollTo(0, 0); }, [step]);
+
+  // Elle doit retrouver son rendez-vous parmi ses onglets, pas le nom du logiciel.
+  const withName = data?.appointment.practitionerName;
+  useEffect(() => { document.title = `Votre rendez-vous${withName ? ` avec ${withName}` : ""} | Naturo Pro`; }, [withName]);
 
   if (isLoading) return <ManageSkeleton />;
 
@@ -206,7 +206,7 @@ export default function BookingManage() {
           icon={CalendarClock} title="Ce rendez-vous est passé" testid="manage-page-past"
           action={body?.practitionerSlug
             ? linkButton(`/p/${body.practitionerSlug}/book`, "Reprendre rendez-vous", "default", "button-book-again")
-            : linkButton("/", "Aller à l'accueil", "outline")}
+            : <DirectoryButton />}
         >
           {body?.startAt && <p>Il était prévu le {formatDateHeureCabinet(body.startAt)}{body.practitionerName ? `, avec ${body.practitionerName}` : ""}.</p>}
         </PublicMessage>
@@ -215,8 +215,8 @@ export default function BookingManage() {
     if (status === 404 || !token) {
       return (
         <PublicMessage
-          icon={CalendarX} title="Ce lien n'est pas valable" testid="manage-page-error"
-          action={linkButton("/", "Aller à l'accueil", "outline", "button-go-home")}
+          icon={CalendarX} title="Ce lien n'est plus valable" testid="manage-page-error"
+          action={<DirectoryButton testid="button-go-home" />}
         >
           <p>Vérifiez que l'adresse est complète, ou ouvrez le dernier e-mail reçu de votre praticienne.</p>
         </PublicMessage>
@@ -247,7 +247,7 @@ export default function BookingManage() {
         action={page && (
           <>
             {linkButton(`${page}/book`, "Reprendre rendez-vous", "default", "button-book-again")}
-            {linkButton(page, `Voir la page de ${practitioner}`, "outline")}
+            {linkButton(page, "Voir sa page", "outline")}
           </>
         )}
       >
@@ -274,7 +274,7 @@ export default function BookingManage() {
         action={
           <>
             <Button size="lg" onClick={() => setStep("main")} data-testid="button-manage-new">Voir mon rendez-vous</Button>
-            {page && linkButton(page, `Voir la page de ${practitioner}`, "outline")}
+            {page && linkButton(page, "Voir sa page", "outline")}
           </>
         }
       >
@@ -301,7 +301,7 @@ export default function BookingManage() {
             <ChevronLeft aria-hidden="true" /> Mon rendez-vous
           </Button>
           <h1 className="text-2xl text-heading">Choisissez un nouveau créneau</h1>
-          <p className="mb-6 mt-1 text-muted-foreground">Rendez-vous actuel : {date}, {durationLabel(appt.duration)}.</p>
+          <p className="mb-6 mt-1 text-muted-foreground">Rendez-vous actuel : {date} ({durationLabel(appt.duration)}).</p>
           <ManageSlotPicker token={token} horizonDays={data.maxDaysAhead || 365} onSelect={setSlotMs} />
         </main>
 
@@ -324,7 +324,7 @@ export default function BookingManage() {
                 onClick={() => slotMs !== null && rescheduleMutation.mutate(slotMs)}
                 disabled={rescheduleMutation.isPending} data-testid="button-confirm-reschedule"
               >
-                {rescheduleMutation.isPending && <Loader2 className="animate-spin" aria-hidden="true" />} Confirmer le report
+                {rescheduleMutation.isPending && <Loader2 className="animate-spin" aria-hidden="true" />} Confirmer le nouvel horaire
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -375,7 +375,7 @@ export default function BookingManage() {
             <div className="flex flex-col gap-3 sm:flex-row">
               {canReschedule && (
                 <Button size="lg" className="sm:flex-1" onClick={() => setStep("reschedule")} data-testid="button-reschedule-rdv">
-                  <CalendarClock aria-hidden="true" /> Changer de date
+                  <CalendarClock aria-hidden="true" /> Déplacer le rendez-vous
                 </Button>
               )}
               {canCancel && (
@@ -384,12 +384,12 @@ export default function BookingManage() {
                 </Button>
               )}
             </div>
-            {!canReschedule && <p className="text-sm text-muted-foreground">Pour changer de date, contactez {contact}.</p>}
-            {deadline && <p className="text-sm text-muted-foreground" data-testid="text-deadline">Annulation et changement de date possibles jusqu'au {deadline}.</p>}
+            {!canReschedule && <p className="text-sm text-muted-foreground">Pour déplacer ce rendez-vous, contactez {contact}.</p>}
+            {deadline && <p className="text-sm text-muted-foreground" data-testid="text-deadline">Vous pouvez {canReschedule ? "déplacer ou annuler" : "annuler"} jusqu'au {deadline}.</p>}
           </div>
         ) : (
           <p className="rounded-lg bg-secondary/50 p-4 text-sm" data-testid="text-too-late">
-            L'annulation et le changement de date en ligne ne sont plus possibles moins de {cancelNoticeHours}&nbsp;h avant le rendez-vous. Contactez {contact}.
+            Il n'est plus possible de déplacer ou d'annuler en ligne{deadline && ` depuis le ${deadline}`}. Contactez {contact}.
           </p>
         )}
       </main>

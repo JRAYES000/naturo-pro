@@ -397,7 +397,7 @@ test("annulation : l'acompte est rappelé des deux côtés, sans promesse de rem
   assert.equal((await call("GET", `/api/public/manage/${token}`)).json.appointment.payment.kind, "deposit");
   assert.equal((await call("POST", `/api/public/manage/${token}/cancel`)).status, 200);
   assert.equal(mails.length, 2);
-  for (const m of mails) assert.match(m.html, /acompte de 18,00/i);
+  for (const m of mails) assert.match(m.html, /acompte de 18\s€/i);
   assert.match(mails.find((m) => m.to.startsWith("parcours-"))!.html, /à rembourser ou à conserver/);
   const g = (await call("GET", `/api/public/manage/${token}`)).json;
   assert.equal(g.appointment.cancelledBy, "client");
@@ -436,7 +436,22 @@ test("ouvrir le lien de présence ne confirme rien, le bouton si", async () => {
   await storage.updateAppointment(id, { status: "cancelled", clientConfirmedAt: null });
   assert.match((await call("POST", `/api/rdv/confirm/jeton-${id}`)).text, /est annulé/);
   assert.equal((await storage.getAppointment(id))!.clientConfirmedAt, null);
-  assert.equal((await call("GET", "/api/rdv/confirm/inconnu")).status, 404);
+  const mort = await call("GET", "/api/rdv/confirm/inconnu");
+  assert.equal(mort.status, 404);
+  assert.match(mort.text, /\/naturopathes">Voir l&#39;annuaire des naturopathes/);
+});
+
+test("nom et ville saisis en majuscules : écrits pareil sur la fiche, le rendez-vous et la page de présence", async () => {
+  await storage.updateUser(userId, { name: "CLAIRE PETIT", city: "LYON" } as any);
+  const fiche = (await call("GET", `/api/public/${slug}`)).json.naturo;
+  assert.deepEqual([fiche.name, fiche.city], ["Claire Petit", "Lyon"]);
+  const r = (await book(at(10))).json;
+  const rdv = (await call("GET", r.manageUrl.replace("/#/manage/", "/api/public/manage/"))).json.appointment;
+  assert.equal(rdv.practitionerName, "Claire Petit");
+  assert.match(rdv.place.label, /Lyon$/);
+  await storage.updateAppointment(r.appointment.id, { confirmToken: `majuscules-${r.appointment.id}` });
+  assert.match((await call("GET", `/api/rdv/confirm/majuscules-${r.appointment.id}`)).text, /Lyon<br>avec Claire Petit/);
+  await storage.updateUser(userId, { name: "Claire Petit", city: null } as any);
 });
 
 test("Google : l'identifiant de l'événement n'est effacé qu'après une vraie suppression", async () => {
