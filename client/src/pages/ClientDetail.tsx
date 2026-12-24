@@ -111,9 +111,9 @@ function ClientFile({ cid }: { cid: number }) {
   const clientQuery = useQuery<Client>({ queryKey: key });
   const client = clientQuery.data;
   const appts = useQuery<Appointment[]>({ queryKey: [...key, "appointments"] });
-  const followups = useQuery<ClientFollowup[]>({ queryKey: [...key, "followups"] });
   const { data: categories = [] } = useQuery<AppointmentCategory[]>({ queryKey: ["/api/categories"] });
   // Réservées à l'abonnement : sans accès le serveur les refuse, et un refus n'est pas une liste vide.
+  const followups = useQuery<ClientFollowup[]>({ queryKey: [...key, "followups"], enabled: fullAccess });
   const notes = useQuery<ConsultationNote[]>({ queryKey: [...key, "notes"], enabled: fullAccess });
   const documents = useQuery<ClientDocumentMeta[]>({ queryKey: [...key, "documents"], enabled: fullAccess });
   const allDiscussions = useQuery<AiDiscussion[]>({ queryKey: ["/api/discussions"], enabled: fullAccess });
@@ -132,7 +132,7 @@ function ClientFile({ cid }: { cid: number }) {
 
   const changes = client ? clientChanges(client, edits, fullAccess) : {};
   const dirty = Object.keys(changes).length > 0;
-  useUnsavedGuard(dirty || !!journal.trim());
+  const canLeave = useUnsavedGuard(dirty || !!journal.trim());
 
   const failed = (title: string) => (e: Error) => toast({ title, description: e.message, variant: "destructive" });
   const refresh = (part: string) => queryClient.invalidateQueries({ queryKey: ["/api/clients", cid, part] });
@@ -155,14 +155,17 @@ function ClientFile({ cid }: { cid: number }) {
 
   const remove = useMutation({
     mutationFn: async () => (await apiRequest("DELETE", `/api/clients/${cid}`)).json(),
-    onSuccess: ({ googleRestants }: { googleRestants: number }) => {
+    onSuccess: ({ googleRestants, rdvGardes }: { googleRestants: number; rdvGardes: number }) => {
       navigate("/app/clients");
       queryClient.removeQueries({ queryKey: ["/api/clients", cid] });
       for (const path of ["/api/clients", "/api/clients-last-appointment", "/api/appointments"]) void queryClient.invalidateQueries({ queryKey: [path] });
       toast({
         title: "Fiche supprimée",
-        description: googleRestants ? `${googleRestants} rendez-vous à son nom ${googleRestants > 1 ? "restent" : "reste"} dans Google Agenda : supprimez-${googleRestants > 1 ? "les" : "le"} là-bas.` : undefined,
-        variant: googleRestants ? "default" : "success",
+        description: [
+          googleRestants && `${googleRestants} rendez-vous à son nom ${googleRestants > 1 ? "restent" : "reste"} dans Google Agenda : supprimez-${googleRestants > 1 ? "les" : "le"} là-bas.`,
+          rdvGardes && `${rdvGardes} rendez-vous pris en ligne avec cette adresse, sans fiche, ${rdvGardes > 1 ? "restent dans l'agenda. Supprimez-les à la main s'ils sont" : "reste dans l'agenda. Supprimez-le à la main s'il est"} à elle.`,
+        ].filter(Boolean).join(" ") || undefined,
+        variant: googleRestants || rdvGardes ? "default" : "success",
       });
     },
     onError: failed("Suppression impossible"),
@@ -312,12 +315,12 @@ function ClientFile({ cid }: { cid: number }) {
           </ClientTabsList>
 
           <TabsContent value="timeline">
-            <FollowupForm clientId={cid} content={journal} onContentChange={setJournal} />
+            {fullAccess && <FollowupForm clientId={cid} content={journal} onContentChange={setJournal} />}
             {(appts.isError || notes.isError || followups.isError) && (
               <div className="mb-4"><LoadError what="toute la chronologie" error={appts.error ?? notes.error ?? followups.error}
                 onRetry={() => [appts, notes, followups].filter((q) => q.isError).forEach((q) => void q.refetch())} /></div>
             )}
-            {!fullAccess && <p className="mb-4 text-sm text-muted-foreground">Vos notes de consultation sont conservées et réservées à l'abonnement : elles n'apparaissent pas ici.</p>}
+            {!fullAccess && <p className="mb-4 text-sm text-muted-foreground">Vos notes de consultation et votre journal de suivi sont conservés et réservés à l'abonnement : ils n'apparaissent pas ici.</p>}
             {apptList.length + noteList.length + discussions.length + (followups.data?.length ?? 0) > 0 ? (
               <ClientTimeline appts={apptList} notes={appts.data ? noteList : []} discussions={discussions} followups={followups.data ?? []} categories={categories}
                 onDeleteFollowup={async (fid) => {
@@ -334,7 +337,7 @@ function ClientFile({ cid }: { cid: number }) {
             <section className="card-naturo">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg">Discussions avec Naturobot</h2>
-                {fullAccess && <Button size="sm" variant="outline" onClick={() => ask.mutate()} disabled={ask.isPending} data-testid="button-ask-assistant"><Sparkles /> Demander à Naturobot</Button>}
+                {fullAccess && <Button size="sm" variant="outline" onClick={async () => { if (await canLeave()) ask.mutate(); }} disabled={ask.isPending} data-testid="button-ask-assistant"><Sparkles /> Demander à Naturobot</Button>}
               </div>
               {!fullAccess ? <p className="text-sm text-muted-foreground">Vos échanges sont conservés et réservés à l'abonnement.</p>
                 : allDiscussions.isError ? <LoadError card={false} what="ces discussions" error={allDiscussions.error} onRetry={allDiscussions.refetch} />

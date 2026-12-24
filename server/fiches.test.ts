@@ -104,6 +104,12 @@ test("fiche sans abonnement : une donnée de santé modifiée est refusée, une 
     assert.equal(refus.status, 402);
     assert.equal(refus.body.code, "PLAN_UPGRADE_REQUIRED");
     assert.equal((await storage.getClient(c.id))!.phone, "0611", "rien n'est enregistré à moitié");
+    for (const allergies of [null, " "]) {
+      assert.equal((await api("PATCH", `/api/clients/${c.id}`, { allergies })).status, 402, "un champ vidé est une modification");
+    }
+    assert.equal((await storage.getClient(c.id))!.allergies, "Arachide");
+    assert.equal((await api("PATCH", `/api/clients/${c.id}`, { phone: "0633" })).status, 200);
+    assert.equal((await api("POST", "/api/clients", { firstName: "A", lastName: "B", dateOfBirth: null, allergies: "" })).status, 200, "création, champs vides");
     assert.equal((await api("POST", "/api/clients", { firstName: "A", lastName: "B", dateOfBirth: "1990-01-01" })).status, 402);
   } finally {
     await storage.updateUser(userId, { plan: "active" } as any);
@@ -245,11 +251,33 @@ test("suppression d'une fiche : aucune donnée de santé ne reste, Google signal
   const doc = (await api("POST", `/api/clients/${c.id}/documents`, { filename: "bilan.pdf", mimeType: "application/pdf", dataBase64: "QUJD" })).body;
   await storage.createProgram({ userId, clientId: c.id, title: "P", content: "[]", status: "draft" } as any);
   const res = await api("DELETE", `/api/clients/${c.id}`);
-  assert.deepEqual(res.body, { ok: true, googleRestants: 1 }, "Google non relié : l'événement y est encore");
+  assert.deepEqual(res.body, { ok: true, googleRestants: 1, rdvGardes: 0 }, "Google non relié : l'événement y est encore");
   assert.equal(await storage.getNote(seule.id), undefined);
   assert.equal(await storage.getClientDocument(doc.id), undefined);
   assert.equal((await storage.listPrograms(userId, c.id)).length, 0);
   assert.equal((await storage.getAppointment(a.id))!.clientId, null);
+});
+
+test("suppression d'une fiche : une réservation jamais reliée quitte aussi Google, celle d'un autre prénom est annoncée", async () => {
+  const email = `marie-christine-${userId}@example.invalid`;
+  const c = await newClient({ firstName: "Marie-Christine", email });
+  const enLigne = (clientFirstName: string, googleEventId: string) =>
+    newAppt(null, { clientFirstName, clientLastName: "Test", clientEmail: email.toUpperCase(), googleEventId, source: "public" });
+  const sienne = await enLigne("Marie Christine", "ev-2"), autre = await enLigne("Marie", "ev-3");
+  const res = await api("DELETE", `/api/clients/${c.id}`);
+  assert.deepEqual(res.body, { ok: true, googleRestants: 1, rdvGardes: 1 });
+  assert.equal((await storage.getAppointment(sienne.id))!.clientEmail, null);
+  assert.equal((await storage.getAppointment(autre.id))!.clientFirstName, "Marie", "dans le doute, rien n'est effacé");
+});
+
+test("suppression d'une fiche : adresse partagée avec une autre fiche ou absente, rien d'autre n'est touché", async () => {
+  const email = `famille-${userId}@example.invalid`;
+  const mere = await newClient({ email }), fille = await newClient({ email }), sans = await newClient({ email: null });
+  const libre = await newAppt(null, { clientFirstName: "Léa", clientEmail: email });
+  assert.deepEqual((await api("DELETE", `/api/clients/${mere.id}`)).body, { ok: true, googleRestants: 0, rdvGardes: 1 });
+  assert.deepEqual((await api("DELETE", `/api/clients/${sans.id}`)).body, { ok: true, googleRestants: 0, rdvGardes: 0 });
+  assert.equal((await storage.getAppointment(libre.id))!.clientFirstName, "Léa");
+  assert.ok(await storage.getClient(fille.id));
 });
 
 test("documents : nom accentué rendu entier, type mal formé neutralisé, contenu jamais renvoyé à l'envoi", async () => {
