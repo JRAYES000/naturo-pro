@@ -65,7 +65,7 @@ export default function AdminAnalytics() {
                       <div className="min-w-0">
                         <p className="font-semibold">{eventLabel(e.event)}</p>
                         <p className="break-words text-muted-foreground">
-                          <Link href={`/admin/users/${e.userId}`} className="hover:text-primary hover:underline">{e.userName || `Compte ${e.userId}`}</Link>
+                          <Link href={`/admin/users/${e.userId}`} className="hover:text-primary hover:underline tactile:-my-3 tactile:inline-block tactile:max-w-full tactile:py-3">{e.userName || `Compte ${e.userId}`}</Link>
                           {eventDetail(e.metadata) && ` · ${eventDetail(e.metadata)}`}
                         </p>
                       </div>

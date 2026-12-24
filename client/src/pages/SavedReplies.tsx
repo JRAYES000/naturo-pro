@@ -91,7 +91,7 @@ function SavedRepliesPage() {
         <EmptyState
           icon={BookMarked}
           title="Aucune réponse enregistrée"
-          description="Sous une réponse de Naturobot, le bouton « Bibliothèque » la garde ici."
+          description={"Sous une réponse de Naturobot, le bouton «\u00a0Bibliothèque\u00a0» la garde ici."}
           action={<Button asChild><Link href="/app/chat" data-testid="link-open-chat">Ouvrir une discussion</Link></Button>}
           testid="empty-saved-replies"
         />

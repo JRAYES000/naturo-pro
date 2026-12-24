@@ -92,7 +92,7 @@ export default function AdminUsers() {
                     <tr key={u.id} data-testid={`row-user-${u.id}`}>
                       {/* max-w-0 : la colonne prend la place restante, un nom ou un e-mail long passe à la ligne. */}
                       <td className="w-full max-w-0 lg:w-[38%]">
-                        <Link href={`/admin/users/${u.id}`} className="group block">
+                        <Link href={`/admin/users/${u.id}`} className="group block tactile:min-h-11">
                           <span className="block break-words font-semibold group-hover:text-primary">{u.name}</span>
                           <span className="block text-muted-foreground [overflow-wrap:anywhere]">{u.email}</span>
                         </Link>
