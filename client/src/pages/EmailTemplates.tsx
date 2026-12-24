@@ -62,7 +62,7 @@ const KIND_LABELS: Record<EmailKind, string> = {
 const KIND_DESCRIPTIONS: Record<EmailKind, string> = {
   confirmation: "Envoyé à la cliente dès que son rendez-vous est confirmé.",
   reminder_d1: "Envoyé la veille du rendez-vous, à l'heure choisie dans Paramètres.",
-  cancellation: "Envoyé à la cliente quand son rendez-vous est annulé. Vous êtes prévenue de votre côté.",
+  cancellation: "Envoyé quand votre cliente annule, ou quand vous annulez en cochant «\u00a0Prévenir la cliente par e-mail\u00a0».",
   relance: "Envoyé une fois à une cliente qui n'a pas repris rendez-vous.",
 };
 
@@ -328,7 +328,7 @@ function EmailTemplates() {
           <ul>
             <li><strong>Confirmation</strong> : juste après la réservation, avec la date, le lieu et le lien pour déplacer ou annuler.</li>
             <li><strong>Rappel</strong> : la veille, avec un bouton pour confirmer sa venue.</li>
-            <li><strong>Annulation</strong> : quand le rendez-vous est annulé.</li>
+            <li><strong>Annulation</strong> : quand votre cliente annule, ou quand vous annulez en cochant «&nbsp;Prévenir la cliente par e-mail&nbsp;».</li>
             <li><strong>Relance</strong> : 30 jours après la dernière consultation, si la cliente n'a pas repris rendez-vous. L'interrupteur de l'onglet Relance l'active ou l'arrête.</li>
           </ul>
         </div>

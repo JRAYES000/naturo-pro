@@ -760,13 +760,20 @@ function ContentLibrary({ posts, loading, onReuse, onReopen, onCreate }: { posts
       return (await apiRequest("PATCH", `/api/content/posts/${id}`, patch)).json() as Promise<ContentPost>;
     },
     onSuccess: async (post, v) => {
-      if (v.body !== undefined || v.title !== undefined) { setEditingId(null); toast({ title: "Modifications enregistrées", variant: "success" }); }
+      // Le même contenu est peut-être ouvert dans « Créer » : il suit la correction. Une version pas encore
+      // enregistrée n'est pas perdue, « Version précédente » la rend.
+      const draft = readDraft();
+      const reopened = v.body !== undefined && draft.postId === v.id;
+      const unsaved = reopened && !draft.saved ? snapshot(false) : null;
+      if (reopened) patchDraft({ ...EMPTY_RESULT, meta: draft.meta, text: v.body, postId: v.id, saved: true, previous: unsaved });
+      if (v.body !== undefined || v.title !== undefined) {
+        setEditingId(null);
+        toast({ title: "Modifications enregistrées", description: unsaved ? "La version non enregistrée ouverte dans «\u00a0Créer\u00a0» se retrouve avec «\u00a0Version précédente\u00a0»." : undefined, variant: "success" });
+      }
       else if (v.status) toast({ title: `Statut : ${STATUS_LABELS[v.status]}`, description: v.status === "a_publier" ? NOT_AUTOMATIC : undefined, variant: "success" });
       else if (v.publishedAt !== undefined) toast(v.publishedAt
         ? { title: `${post.status === "publie" ? "Publié" : "À publier vous-même"} le ${formatDateCourteCabinet(v.publishedAt)}`, description: post.status === "publie" ? undefined : NOT_AUTOMATIC, variant: "success" }
         : { title: "Date retirée", variant: "success" });
-      // Le même contenu est peut-être ouvert dans « Créer » : il suit la correction.
-      if (v.body !== undefined && readDraft().postId === v.id) patchDraft({ ...EMPTY_RESULT, meta: readDraft().meta, text: v.body, postId: v.id, saved: true, previous: null });
       await queryClient.invalidateQueries({ queryKey: POSTS_KEY });
     },
     onError: (e: Error) => {
