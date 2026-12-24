@@ -1,8 +1,7 @@
 /**
  * server/routes/helpers/google-sync.ts
  *
- * Synchronisation Google Calendar (push local→Google, import { noteHasContent } from "./notes";
-import Google→local).
+ * Synchronisation Google Calendar (push local→Google, import Google→local).
  * Extrait de server/routes.ts (Phase 4.0 — split par domaine). Comportement identique.
  */
 
@@ -14,6 +13,7 @@ import {
   listEventsFromCalendar, formatRdvDescription, estAccesRefuse, jetonGoogleActif,
   type GoogleTokens, type CalendarEventInput, type GoogleEventLite,
 } from "../../google";
+import { noteHasContent } from "./notes";
 
 // ---------- Internal helper: sync an appointment to Google Calendar ----------
 // Skip syncing RDV that originate from Google to avoid loops.
