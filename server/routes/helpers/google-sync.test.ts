@@ -59,6 +59,13 @@ test("un événement refusé par la base n'arrête ni les suivants ni les suppre
   assert.equal(await storage.getAppointmentByGoogleEventId(userId, "disparu"), undefined);
 });
 
+test("une liste Google tronquée ne supprime aucun RDV local", async () => {
+  await importFromGoogleForUser(userId, async () => [evenement("lointain")]);
+  const stats = await importFromGoogleForUser(userId, async (_t, _de, _a, _r, max) => Array(max).fill(evenement("proche")));
+  assert.equal(stats.deleted, 0);
+  assert.ok(await storage.getAppointmentByGoogleEventId(userId, "lointain"));
+});
+
 test("un RDV importé longtemps après sa fin ne déclenche pas de demande d'avis", async () => {
   const invite = [{ email: "invitee@example.invalid", displayName: "Invitée Test" }];
   const fin = Date.now() - 20 * J;

@@ -118,6 +118,10 @@ export async function syncApptToGoogle(
   return undefined;
 }
 
+// Google rend les événements du plus ancien au plus récent : à 250, un agenda chargé s'arrêtait
+// avant aujourd'hui, et les RDV à venir passaient pour supprimés.
+const MAX_EVENTS = 2500;
+
 // ---------- Internal helper: import events FROM Google Calendar ----------
 // Reconciles the user's Google Calendar with local appointments in a 6-month window.
 // - Creates local RDV from new Google events (auto-create client if invitee email matches, otherwise blocked RDV without client)
@@ -143,7 +147,7 @@ export async function importFromGoogleForUser(userId: number, lister = listEvent
 
   let events: GoogleEventLite[] | null;
   try {
-    events = await lister(tokens, rangeStart, rangeEnd, onRefresh, 250);
+    events = await lister(tokens, rangeStart, rangeEnd, onRefresh, MAX_EVENTS);
   } catch (e) {
     if (!estAccesRefuse(e)) throw e;
     // Sans ce marqueur, l'interface affiche « Connecté » alors que plus rien ne se synchronise.
@@ -269,6 +273,9 @@ export async function importFromGoogleForUser(userId: number, lister = listEvent
       console.error(`[google] user=${userId} : import de l'événement ${ev.id} échoué :`, e?.cause?.message || e?.code || "erreur inconnue");
     }
   }
+
+  // Liste tronquée : un RDV absent n'a pas forcément été supprimé dans Google.
+  if (events.length >= MAX_EVENTS) return stats;
 
   // Delete local Google-sourced RDV that no longer exist remotely (only within window)
   try {
