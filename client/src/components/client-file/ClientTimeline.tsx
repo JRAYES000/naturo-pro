@@ -16,6 +16,8 @@ const FOLLOWUP_ICONS: Record<string, LucideIcon> = { appel: Phone, email: Mail, 
 export const noteHref = (note: ConsultationNote, appts: Appointment[]) =>
   appts.some((a) => a.id === note.appointmentId) ? `/app/notes/${note.appointmentId}` : `/app/notes/sans-rendez-vous/${note.id}`;
 
+/** Titre d'une ligne qui s'ouvre. Au doigt, la zone d'appui déborde du texte sans écarter les lignes. */
+const ROW_TITLE = "inline-block font-semibold text-foreground first-letter:uppercase hover:text-primary hover:underline tactile:-my-2.5 tactile:py-2.5";
 const ROW_ACTION = "inline-flex items-center gap-1.5 text-sm font-bold text-primary hover:underline tactile:min-h-11";
 
 function Group({ title, children, testid }: { title: string; children: ReactNode; testid: string }) {
@@ -48,7 +50,7 @@ function AppointmentRow({ appt, category, withNote, testid }: { appt: Appointmen
         <StatusBadge domain="appointment" status={appt.status} />
       </>
     }>
-      <Link href={withIntent("/app/agenda", { id: appt.id })} className="inline-block font-semibold text-foreground first-letter:uppercase hover:text-primary hover:underline" title="Ouvrir dans l'agenda">
+      <Link href={withIntent("/app/agenda", { id: appt.id })} className={ROW_TITLE} title="Ouvrir dans l'agenda">
         {formatDateHeureCabinet(appt.startAt)}
       </Link>
       <p className="text-sm text-muted-foreground">
@@ -96,7 +98,7 @@ export function ClientTimeline({ appts, notes, discussions, followups, categorie
         at: at + 1,
         row: (
           <Row key={`note-${n.id}`} icon={FileText} testid={`timeline-note-${n.id}`}>
-            <Link href={noteHref(n, appts)} className="font-semibold text-foreground hover:text-primary hover:underline">{n.motif || "Note de consultation"}</Link>
+            <Link href={noteHref(n, appts)} className={ROW_TITLE}>{n.motif || "Note de consultation"}</Link>
             <p className="text-sm text-muted-foreground">Note du {formatJourCabinet(at)}</p>
             {body && <p className="line-clamp-2 text-sm text-muted-foreground">{body}</p>}
           </Row>
@@ -107,7 +109,7 @@ export function ClientTimeline({ appts, notes, discussions, followups, categorie
       at: d.updatedAt,
       row: (
         <Row key={`disc-${d.id}`} icon={Sparkles} testid={`timeline-discussion-${d.id}`}>
-          <Link href={`/app/chat/${d.id}`} className="font-semibold text-foreground hover:text-primary hover:underline">{d.title}</Link>
+          <Link href={`/app/chat/${d.id}`} className={ROW_TITLE}>{d.title}</Link>
           <p className="text-sm text-muted-foreground">Échange avec Naturobot, {formatJourCabinet(d.updatedAt)}</p>
         </Row>
       ),
@@ -116,7 +118,7 @@ export function ClientTimeline({ appts, notes, discussions, followups, categorie
       at: Math.min(f.occurredAt, Date.now()),
       row: (
         <Row key={`followup-${f.id}`} icon={FOLLOWUP_ICONS[f.kind] ?? StickyNote} testid={`timeline-followup-${f.id}`} action={
-          <Button variant="ghost" size="icon" onClick={() => onDeleteFollowup(f.id)} className="-my-1.5 -mr-2 text-destructive hover:bg-destructive/10 hover:text-destructive"
+          <Button variant="ghost" size="icon" onClick={() => onDeleteFollowup(f.id)} className="-my-1.5 -mr-2 max-w-none text-destructive hover:bg-destructive/10 hover:text-destructive"
             aria-label="Supprimer l'entrée du journal" data-testid={`button-delete-followup-${f.id}`}>
             <Trash2 aria-hidden="true" />
           </Button>

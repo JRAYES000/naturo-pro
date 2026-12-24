@@ -43,7 +43,7 @@ import type {
 } from "@shared/schema";
 
 /** Date civile : lue en UTC, sinon elle recule d'un jour aux Antilles ou au Québec. */
-const birthDate = (day: string) => new Date(day).toLocaleDateString("fr-FR", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
+const birthDate = (day: string) => formatDateCabinet(day, "UTC");
 
 export default function ClientDetail() {
   const { id } = useParams();
