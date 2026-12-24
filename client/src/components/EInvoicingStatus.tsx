@@ -15,6 +15,7 @@ import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
 import { formatPrice } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { zonedDateKey } from "@shared/zoned-time";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
 
@@ -165,7 +166,7 @@ export function EInvoicingStatus() {
   if (error && (error as { status?: number }).status !== 402) return <LoadError what="l'état de votre facturation électronique" error={error} onRetry={refetch} />;
   if (!data) return null;
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = zonedDateKey(Date.now());
   const f = data.franchise;
   const pct = f ? Math.min(100, Math.round((f.revenueCents / f.thresholdCents) * 100)) : 0;
 

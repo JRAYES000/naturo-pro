@@ -1,12 +1,27 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
+import { useBackGuard } from "@/hooks/use-back-guard";
 import { useConfirm } from "@/hooks/use-confirm";
 
 /**
- * Demande avant de quitter une page dont la saisie n'est pas enregistrée : lien interne, onglet
- * fermé, rechargement. Le bouton Retour du navigateur n'est pas retenu, il ne se bloque pas proprement.
+ * Demande avant de quitter une page dont la saisie n'est pas enregistrée : lien interne, bouton ou
+ * geste « retour », onglet fermé, rechargement. `back: false` dans une fenêtre, qui répond elle-même au retour.
  */
-export function useUnsavedGuard(dirty: boolean): void {
+export function useUnsavedGuard(dirty: boolean, { back = true } = {}): void {
   const confirm = useConfirm();
+  const askToLeave = useCallback(() => confirm({
+    title: "Quitter sans enregistrer ?",
+    description: "Les modifications de cette page seront perdues.",
+    confirmLabel: "Quitter sans enregistrer",
+    cancelLabel: "Rester sur la page",
+    destructive: true,
+  }), [confirm]);
+
+  const release = useBackGuard(dirty && back, async () => {
+    if (!(await askToLeave())) return;
+    release();
+    window.history.back();
+  });
+
   useEffect(() => {
     if (!dirty) return;
     let leaving = false;
@@ -17,14 +32,9 @@ export function useUnsavedGuard(dirty: boolean): void {
       if (!link || link.target === "_blank" || link.hasAttribute("download") || !/^https?:$/.test(link.protocol)) return;
       e.preventDefault();
       e.stopPropagation(); // avant React, qui changerait de page
-      if (await confirm({
-        title: "Quitter sans enregistrer ?",
-        description: "Les modifications de cette page seront perdues.",
-        confirmLabel: "Quitter sans enregistrer",
-        cancelLabel: "Rester sur la page",
-        destructive: true,
-      })) {
+      if (await askToLeave()) {
         leaving = true;
+        release(); // un lien ordinaire passe par l'historique : la question est déjà posée
         link.click();
       }
     };
@@ -34,5 +44,5 @@ export function useUnsavedGuard(dirty: boolean): void {
       window.removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("click", onClick, true);
     };
-  }, [dirty, confirm]);
+  }, [dirty, askToLeave, release]);
 }

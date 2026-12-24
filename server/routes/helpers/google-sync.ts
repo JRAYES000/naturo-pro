@@ -15,6 +15,7 @@ import {
   listEventsFromCalendar, formatRdvDescription, estAccesRefuse, jetonGoogleActif,
   type GoogleTokens, type CalendarEventInput, type GoogleEventLite,
 } from "../../google";
+import { errorSummary } from "../../errors";
 
 /** À remettre à zéro quand un rendez-vous change d'heure : rappel à renvoyer, présence à reconfirmer. */
 export const RAPPELS_A_ZERO = {
@@ -125,7 +126,7 @@ export async function syncApptToGoogle(
     return eventId ?? undefined;
   } catch (e: any) {
     if (estAccesRefuse(e)) await marquerAccesRefuse(userId, u.googleCalendarToken!, tokens);
-    else console.error("[google] syncApptToGoogle failed:", e?.message || e);
+    else console.error("[google] syncApptToGoogle failed:", errorSummary(e));
   }
   return undefined;
 }
@@ -288,7 +289,7 @@ async function importer(userId: number, lister: typeof listEventsFromCalendar): 
     try {
       await importerEvenement(ev);
     } catch (e: any) {
-      console.error(`[google] user=${userId} : import de l'événement ${ev.id} échoué :`, e?.cause?.message || e?.code || "erreur inconnue");
+      console.error(`[google] user=${userId} : import de l'événement ${ev.id} échoué :`, errorSummary(e));
     }
   }
 
@@ -305,7 +306,7 @@ async function importer(userId: number, lister: typeof listEventsFromCalendar): 
       stats.deleted++;
     }
   } catch (e: any) {
-    console.error("[google] delete reconciliation failed:", e?.message || e);
+    console.error("[google] delete reconciliation failed:", errorSummary(e));
   }
 
   return stats;

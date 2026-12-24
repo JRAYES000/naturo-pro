@@ -1,10 +1,9 @@
 /**
  * server/routes/cron.ts
  *
- * Crons in-process : poll Google Calendar + rappels/recap email aux heures locales.
- * Extrait de server/routes.ts (Phase 4.0 — split par domaine). Comportement identique.
- *
- * startCrons() est appelé une fois au démarrage depuis registerRoutes.
+ * Tâches périodiques : import Google, rappels et récapitulatifs aux heures choisies, paiements à
+ * rattraper, purges. startCrons() les lance une fois au démarrage, depuis registerRoutes ; le
+ * serveur en déclenche aussi une partie de l'extérieur (`POST /api/internal/run-crons`).
  */
 
 import { storage } from "../storage";
@@ -95,6 +94,26 @@ async function emailCronPass(): Promise<void> {
   }
 }
 
+/** Reprend l'agenda Google de chaque praticienne connectée. Une panne chez l'une n'arrête pas les autres. */
+export async function importGoogleForAll(): Promise<{ practitioners: number; changes: number; failures: number }> {
+  const users = (await storage.listUsersWithGoogleToken()).filter((u) => hasFullAccess(u));
+  let changes = 0;
+  let failures = 0;
+  for (const u of users) {
+    try {
+      const stats = await importFromGoogleForUser(u.id);
+      if (stats.created || stats.updated || stats.deleted) {
+        changes += stats.created + stats.updated + stats.deleted;
+        console.log(`[google-poll] user=${u.id} created=${stats.created} updated=${stats.updated} deleted=${stats.deleted} total=${stats.total}`);
+      }
+    } catch (e) {
+      failures++;
+      console.error(`[google-poll] user=${u.id} failed:`, errorSummary(e));
+    }
+  }
+  return { practitioners: users.length, changes, failures };
+}
+
 /** Expire les demandes trop anciennes (ou dont le créneau est passé). Exporté pour les tests. */
 export async function expirePendingBookings(now = Date.now()): Promise<number> {
   let n = 0;
@@ -106,11 +125,11 @@ export async function expirePendingBookings(now = Date.now()): Promise<number> {
       n++;
       const user = await storage.getUserById(a.userId);
       const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
-      if (user) await sendBookingExpiredEmail(user, a, cat).catch((e) => console.error("[booking-expire]", e?.message || e));
+      if (user) await sendBookingExpiredEmail(user, a, cat).catch((e) => console.error("[booking-expire]", errorSummary(e)));
     }
     if (n) console.log(`[booking-expire] ${n} demande(s) expirée(s)`);
   } catch (e: any) {
-    console.error("[booking-expire]", e?.message || e);
+    console.error("[booking-expire]", errorSummary(e));
   }
   return n;
 }
@@ -155,25 +174,12 @@ export async function stopCrons(): Promise<void> {
 export function startCrons(): void {
   const isProd = process.env.NODE_ENV === "production";
 
-  // ---------- In-process cron: poll Google Calendar every 15 minutes ----------
-  // Belt + braces: a Hostinger cron also hits /api/internal/sync-google-all on the same cadence.
-  // Disable in development unless explicitly enabled to avoid hammering the API while coding.
+  // ─── Import Google Agenda toutes les 15 minutes ─────────────────────────────
+  // En développement, seulement sur demande : inutile de solliciter l'API pendant qu'on code.
   const cronEnabled = isProd || process.env.ENABLE_GOOGLE_POLL === "1";
   if (cronEnabled && isGoogleConfigured()) {
     const POLL_MS = 15 * 60 * 1000;
-    every(POLL_MS, "google-poll", async () => {
-      const usersWithToken = (await storage.listUsersWithGoogleToken()).filter((u) => hasFullAccess(u));
-      for (const u of usersWithToken) {
-        try {
-          const stats = await importFromGoogleForUser(u.id);
-          if (stats.created || stats.updated || stats.deleted) {
-            console.log(`[google-poll] user=${u.id} created=${stats.created} updated=${stats.updated} deleted=${stats.deleted} total=${stats.total}`);
-          }
-        } catch (e) {
-          console.error(`[google-poll] user=${u.id} failed:`, errorSummary(e));
-        }
-      }
-    });
+    every(POLL_MS, "google-poll", importGoogleForAll);
     console.log(`[google-poll] enabled, every ${POLL_MS / 60000} min`);
   }
 
@@ -204,20 +210,20 @@ export function startCrons(): void {
       const n = await storage.purgeExpiredSessions();
       if (n) console.log(`[sessions] ${n} session(s) expirée(s) purgée(s)`);
     } catch (e: any) {
-      console.error("[sessions]", e?.message || e);
+      console.error("[sessions]", errorSummary(e));
     }
     // Base publique des médicaments : rechargée si elle date de plus d'un mois.
     if (isProd || process.env.ENABLE_BDPM_REFRESH === "1") {
       try {
         await refreshBdpmIfStale();
       } catch (e: any) {
-        console.error("[bdpm]", e?.message || e);
+        console.error("[bdpm]", errorSummary(e));
       }
     }
     try {
       await storage.purgeExpiredPortalTokens();
     } catch (e: any) {
-      console.error("[espace-cliente] purge des jetons :", e?.message || e);
+      console.error("[espace-cliente] purge des jetons :", errorSummary(e));
     }
     try {
       await storage.purgeBlockedFeatureEvents(Date.now() - 365 * PURGE_MS);
@@ -230,7 +236,7 @@ export function startCrons(): void {
       const bilan = await purgeInactiveFreeAccounts();
       if (bilan.purged) console.log(`[purge-inactifs] ${bilan.purged} compte(s) purgé(s) : ${bilan.ids.join(", ")}`);
     } catch (e: any) {
-      console.error("[purge-inactifs]", e?.message || e);
+      console.error("[purge-inactifs]", errorSummary(e));
     }
   };
   every(PURGE_MS, "purge", purger, { atStart: true });

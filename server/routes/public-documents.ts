@@ -101,7 +101,7 @@ export function registerPublicDocumentRoutes(app: Express): void {
       res.setHeader("X-Robots-Tag", "noindex, nofollow");
       res.send(pdf);
     } catch (e: any) {
-      console.error("[public-doc pdf]", e?.message || e);
+      console.error("[public-doc pdf]", errorSummary(e));
       sendHtml(res, 500, renderUnavailablePage("pdf", `/api/public/doc/${encodeURIComponent(inv.publicToken!)}`));
     }
   });

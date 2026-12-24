@@ -1,10 +1,15 @@
 import * as React from "react"
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
+import { useBackGuard } from "@/hooks/use-back-guard"
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
 
-const AlertDialog = AlertDialogPrimitive.Root
+/** Au téléphone, le geste « retour » ferme la fenêtre au lieu de quitter la page. */
+const AlertDialog = ({ open, onOpenChange, ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) => {
+  useBackGuard(!!open && !!onOpenChange, () => onOpenChange?.(false))
+  return <AlertDialogPrimitive.Root open={open} onOpenChange={onOpenChange} {...props} />
+}
 
 const AlertDialogTrigger = AlertDialogPrimitive.Trigger
 

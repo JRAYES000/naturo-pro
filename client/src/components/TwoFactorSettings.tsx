@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { QrCodeImage } from "@/components/QrCode";
+import { triggerDownload } from "@/lib/download";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useCopy } from "@/hooks/use-copy";
@@ -45,12 +46,7 @@ function BackupCodes({ codes, onDone }: { codes: string[]; onDone: () => void })
         <Button variant="outline" size="sm" onClick={() => copy(text, "Codes copiés")}>
           <Copy /> Copier
         </Button>
-        <Button variant="outline" size="sm" onClick={() => {
-          const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-          const a = document.createElement("a");
-          a.href = url; a.download = "naturo-pro-codes-de-secours.txt"; a.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }}>
+        <Button variant="outline" size="sm" onClick={() => triggerDownload("naturo-pro-codes-de-secours.txt", text, "text/plain;charset=utf-8")}>
           <Download /> Télécharger
         </Button>
         <Button size="sm" onClick={onDone} data-testid="button-backup-codes-done">J'ai noté mes codes</Button>

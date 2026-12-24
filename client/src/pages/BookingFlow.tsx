@@ -23,7 +23,7 @@ import { PractitionerHeader } from "@/components/PractitionerHeader";
 import { PublicMessage } from "@/components/PublicMessage";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { publicQuery, retryTransient, type PublicCategory } from "@/lib/public-data";
+import { publicQuery, type PublicCategory } from "@/lib/public-data";
 import { durationLabel, formatDateHeureCabinet, formatTarif, publicPrice } from "@/lib/format";
 import { brandThemeVars } from "@/lib/brand-theme";
 import { getCurrentTenant, isOnTenantSubdomain } from "@/lib/tenant";
@@ -174,7 +174,6 @@ export default function BookingFlow() {
     },
     getNextPageParam: (_last, all) => (all.length * TRANCHE_DAYS < horizonDays ? all.length * TRANCHE_DAYS : undefined),
     enabled: !!cat,
-    retry: retryTransient,
   });
   // Le jour charnière est complet dans les deux tranches.
   const slotsByDay: Record<string, string[]> = Object.assign({}, ...(avail.data?.pages ?? []));

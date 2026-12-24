@@ -8,9 +8,6 @@
  *   - GET  /api/google/status         (configuré + connecté pour le user)
  *   - POST /api/google/disconnect     (efface les tokens)
  *   - POST /api/google/sync-import    (déclencheur manuel d'import depuis l'UI)
- *
- * NB : POST /api/internal/sync-google-all vit dans le domaine internal+crons
- * (server/routes/internal.ts), pas ici.
  */
 
 import type { Express } from "express";
@@ -21,6 +18,7 @@ import {
   signState, verifyState, jetonGoogleActif, revoquerAcces,
 } from "../google";
 import { importFromGoogleForUser, detacherAncienAgenda } from "./helpers/google-sync";
+import { errorSummary } from "../errors";
 
 export function registerGoogleRoutes(app: Express): void {
   // Initiate OAuth — must be authenticated so we can attach tokens to the right user.
@@ -79,7 +77,7 @@ export function registerGoogleRoutes(app: Express): void {
       console.log("[google] tokens stored for user", state.userId, "email lu :", !!email);
       res.redirect("/?google=ok#/app/settings");
     } catch (e: any) {
-      console.error("[google] callback error:", e?.message || e);
+      console.error("[google] callback error:", errorSummary(e));
       res.redirect("/?google=error&reason=" + encodeURIComponent(e?.message || "unknown") + "#/app/settings");
     }
   });

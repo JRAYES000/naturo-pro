@@ -115,7 +115,7 @@ const LABELS: Record<string, string> = {
   emailReplyTo: "Adresse de réponse", billingCompanyName: "Raison sociale", billingSiret: "SIRET",
   billingAddress: "Adresse de facturation", billingPostalCode: "Code postal", billingCity: "Ville de facturation",
   billingCountry: "Pays", billingIban: "IBAN", billingBic: "BIC", billingVatRate: "Taux de TVA",
-  billingLegalMention: "Mention légale", billingPaymentTerms: "Conditions de paiement", billingVatNumber: "N° de TVA",
+  billingLegalMention: "Mention complémentaire", billingPaymentTerms: "Conditions de paiement", billingVatNumber: "N° de TVA",
   billingRcs: "RCS", billingShareCapital: "Capital social", billingMediatorName: "Nom du médiateur",
   billingMediatorUrl: "Site du médiateur", googleReviewUrl: "Lien d'avis Google", stripeSecretKey: "Clé Stripe",
   stripeDepositPercent: "Acompte", dashboardNote: "Note à moi-même",

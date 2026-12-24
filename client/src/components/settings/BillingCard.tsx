@@ -27,7 +27,7 @@ const LOGO_MAX = 200 * 1024;
 
 type Toggle = { value: (field: string) => boolean; set: (field: string, v: boolean) => void; pending: boolean };
 
-export function BillingCard({ form, toggle }: { form: DraftProps; toggle: Toggle }) {
+export function BillingCard({ form, toggle, fullAccess }: { form: DraftProps; toggle: Toggle; fullAccess: boolean }) {
   const { draft, edit } = form;
   const vat = draft.billingVatRegime !== "franchise";
   return (
@@ -122,7 +122,7 @@ export function BillingCard({ form, toggle }: { form: DraftProps; toggle: Toggle
           Obligatoire dès que vous accompagnez des particuliers (art. L612-1 du Code de la consommation) :
           il apparaît sur vos factures aux particuliers.
         </p>
-        <DraftInput form={form} name="billingLegalMention" label="Mention légale" placeholder="Par défaut : TVA non applicable, art. 293 B du CGI." className="sm:col-span-2" testid="input-legal-mention" />
+        <DraftInput form={form} name="billingLegalMention" label="Mention complémentaire" optional className="sm:col-span-2" help={vat ? undefined : "La mention « TVA non applicable, art. 293 B du CGI » figure déjà sur vos factures."} testid="input-legal-mention" />
         <DraftInput form={form} name="billingPaymentTerms" label="Conditions de paiement" placeholder="Ex : Paiement à réception" className="sm:col-span-2" testid="input-payment-terms" />
       </div>
 
@@ -130,9 +130,9 @@ export function BillingCard({ form, toggle }: { form: DraftProps; toggle: Toggle
         <SettingSwitch
           id="switch-auto-invoice"
           title="Facturation automatique"
-          description="Crée une facture en brouillon dès qu'un rendez-vous passe en « terminé »."
-          checked={toggle.value("autoInvoiceOnCompleted")}
-          disabled={toggle.pending}
+          description={fullAccess ? "Crée une facture en brouillon dès qu'un rendez-vous passe en « terminé »." : "Inclus dans l'abonnement."}
+          checked={fullAccess && toggle.value("autoInvoiceOnCompleted")}
+          disabled={!fullAccess || toggle.pending}
           onChange={(v) => toggle.set("autoInvoiceOnCompleted", v)}
           testid="switch-auto-invoice"
         />

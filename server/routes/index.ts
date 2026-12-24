@@ -55,6 +55,7 @@ import { registerPackageRoutes } from "./packages";
 import { registerDiscussionRoutes } from "./discussions";
 import { registerContentRoutes } from "./content";
 import { registerAssistantAdminRoutes } from "./assistant-admin";
+import { errorSummary } from "../errors";
 
 export async function registerRoutes(httpServer: Server, app: Express): Promise<Server> {
   app.use(cookieParser());
@@ -89,7 +90,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         req.tenantNotFound = true;
       }
     } catch (e: any) {
-      console.error("[subdomain-tenant]", e?.message || e);
+      console.error("[subdomain-tenant]", errorSummary(e));
     }
     next();
   });
@@ -146,7 +147,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         }
       }
     } catch (e: any) {
-      console.error("[plan-guard]", e?.message || e);
+      console.error("[plan-guard]", errorSummary(e));
     }
     next();
   });

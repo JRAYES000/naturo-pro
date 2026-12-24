@@ -1,7 +1,8 @@
 /** Éditeur d'un modèle de questionnaire : questions, choix proposés, bilan noté. */
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, Plus, Trash2, X } from "lucide-react";
+import { AutoTextarea } from "@/components/AutoTextarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -198,18 +199,6 @@ export function TemplateDialog({ editing, received, receivedWithoutCopy, onClose
   );
 }
 
-/** Zone de texte qui montre tout son contenu, y compris dans les navigateurs sans `field-sizing`. */
-function GrowingTextarea(props: React.ComponentProps<"textarea">) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || CSS.supports("field-sizing", "content")) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight + 2}px`;
-  }, [props.value]);
-  return <Textarea ref={ref} {...props} />;
-}
-
 function QuestionEditor({ question: q, index, last, scored, labelError, optionsError, onChange, onRemove, onMove }: {
   question: DraftQuestion;
   index: number;
@@ -240,7 +229,7 @@ function QuestionEditor({ question: q, index, last, scored, labelError, optionsE
             aria-label={`Supprimer la question ${n}`} data-testid={`button-remove-question-${index}`}><Trash2 /></Button>
         </div>
       </div>
-      <GrowingTextarea
+      <AutoTextarea
         id={labelId}
         className="min-h-14"
         placeholder="Ex. : Comment dormez-vous ?"

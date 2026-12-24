@@ -15,6 +15,9 @@ export type ApiError = Error & {
 export const OFFLINE_MESSAGE = "Connexion au serveur impossible. Vérifiez votre réseau, puis réessayez.";
 export const UNAVAILABLE_MESSAGE = "Le service est momentanément indisponible, réessayez dans un instant.";
 
+/** Deux nouveaux essais après une coupure ou une panne (le serveur redémarre à chaque mise en ligne) ; un refus ne change pas en réessayant. */
+export const retryTransient = (count: number, { status }: ApiError): boolean => count < 2 && (status === undefined || status >= 500);
+
 /** Pendant une mise en ligne, le proxy répond une page HTML : elle ne doit pas finir à l'écran. */
 const isReadable = (raw: string) => raw.length > 0 && raw.length < 400 && !raw.trimStart().startsWith("<");
 

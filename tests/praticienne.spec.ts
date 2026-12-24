@@ -65,6 +65,30 @@ test.describe("Navigation authentifiée", () => {
     }
   });
 
+  // Au téléphone, « retour » est le geste le plus courant : il ne doit ni perdre une saisie ni sauter une page.
+  test("le retour garde la saisie, et ferme une fenêtre sans quitter la page", async ({ page }) => {
+    const retour = () => page.evaluate(() => window.history.back());
+    await page.goto("/#/app/invoices");
+    await expect(page.getByRole("heading", { level: 1, name: /Factures/i })).toBeVisible();
+    await page.goto("/#/app/invoices/new");
+    const notes = page.locator('[aria-labelledby="invoice-notes"]');
+    await notes.fill("Séance du 12 mars");
+    await retour();
+    await page.getByRole("button", { name: "Rester sur la page" }).click();
+    await expect(notes).toHaveValue("Séance du 12 mars");
+    await expect(page).toHaveURL(/#\/app\/invoices\/new$/);
+    await retour();
+    await page.getByRole("button", { name: "Quitter sans enregistrer" }).click();
+    await expect(page).toHaveURL(/#\/app\/invoices$/);
+
+    await page.goto("/#/app/clients");
+    await page.getByTestId("button-new-client").click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await retour();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page).toHaveURL(/#\/app\/clients$/);
+  });
+
   test("aucune erreur JavaScript sur les pages principales", async ({ page }) => {
     const erreurs: string[] = [];
     page.on("pageerror", (e) => erreurs.push(`${page.url()} → ${e.message}`));

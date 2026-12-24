@@ -147,7 +147,7 @@ test("rappels SMS de la veille : envoyés une fois, uniquement aux RDV confirmé
   assert.equal(envois[0].key, "cle-brevo");
   assert.equal(envois[0].recipient, "33612345678");
   assert.equal(envois[0].sender, "Naturo");
-  assert.match(envois[0].content, /^Rappel : RDV avec Marie Test demain .+ a 12h00\. Modifier : https:\/\/.+\/#\/manage\/[a-f0-9]{32}$/);
+  assert.match(envois[0].content, /^Rappel : RDV avec Marie Test demain .+ a 12h00\. Modifier : https?:\/\/.+\/#\/manage\/[a-f0-9]{32}$/);
   assert.deepEqual(await sendSmsRemindersForUser(user, { send }), { sent: 0, skipped: 0, errors: 0 }, "déjà envoyé");
   assert.deepEqual(await sendSmsRemindersForUser({ ...user, smsRemindersEnabled: false }, { send }), { sent: 0, skipped: 0, errors: 0 });
 });

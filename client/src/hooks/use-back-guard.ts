@@ -1,55 +1,56 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
-interface Guard { ask: () => boolean | Promise<boolean>; held: boolean }
+interface Guard { onBack: () => unknown; asking: boolean }
 
 /** Fenêtres et saisies ouvertes, la dernière au-dessus : elle seule répond au retour. */
 const guards: Guard[] = [];
-/** Retours que nous avons provoqués nous-mêmes en rendant une entrée d'historique. */
-let ours = 0;
+/** Adresse de la page affichée : quand le navigateur prévient d'un retour, il a déjà changé la sienne. */
+let shown = "";
 let listening = false;
 
-function hold(guard: Guard) {
-  window.history.pushState({ backGuard: true }, "");
-  guard.held = true;
+const remember = () => { shown = window.location.href; };
+
+/** Annule le retour avant que le routeur ne le voie : la page et sa saisie restent en place. */
+function onPop(e: PopStateEvent) {
+  const top = guards[guards.length - 1];
+  if (!top || window.location.href === shown) return;
+  e.stopImmediatePropagation();
+  const { scrollX, scrollY } = window;
+  window.history.pushState(null, "", shown);
+  requestAnimationFrame(() => window.scrollTo(scrollX, scrollY));
+  if (top.asking) return;
+  top.asking = true;
+  void Promise.resolve(top.onBack()).finally(() => { top.asking = false; });
 }
 
-async function onPop() {
-  if (ours) { ours--; return; }
-  const top = guards[guards.length - 1];
-  if (!top) return;
-  top.held = false;
-  const left = await top.ask();
-  const at = guards.indexOf(top);
-  if (at < 0) return;
-  if (left) guards.splice(at, 1);
-  else hold(top);
+function listen() {
+  if (listening) return;
+  listening = true;
+  window.addEventListener("popstate", onPop, true);
+  // Émis par wouter : la page a changé elle-même son adresse (paramètre lu, puis effacé).
+  window.addEventListener("pushState", remember);
+  window.addEventListener("replaceState", remember);
 }
 
 /**
- * Bouton ou geste « retour » pendant qu'une fenêtre ou une saisie est ouverte : `onBack` est appelé
- * au lieu de changer de page. Il rend `false` quand la praticienne choisit de rester.
- * Une entrée d'historique à la même adresse absorbe le retour ; elle est rendue à la fermeture.
+ * Bouton ou geste « retour » tant que `active` : `onBack` est appelé et la page ne change pas.
+ * Pour la quitter ensuite : `release()`, puis `history.back()`.
  */
-export function useBackGuard(active: boolean, onBack: () => boolean | Promise<boolean>): void {
+export function useBackGuard(active: boolean, onBack: () => unknown): () => void {
   const latest = useRef(onBack);
   latest.current = onBack;
+  const mine = useRef<Guard | null>(null);
+  const release = useCallback(() => {
+    const at = mine.current ? guards.indexOf(mine.current) : -1;
+    if (at >= 0) guards.splice(at, 1);
+  }, []);
   useEffect(() => {
     if (!active) return;
-    if (!listening) {
-      listening = true;
-      window.addEventListener("popstate", () => void onPop());
-    }
-    const guard: Guard = { ask: () => latest.current(), held: false };
-    guards.push(guard);
-    hold(guard);
-    return () => {
-      const at = guards.indexOf(guard);
-      if (at >= 0) guards.splice(at, 1);
-      // Page déjà quittée : l'entrée courante n'est plus la nôtre, on n'y touche pas.
-      if (guard.held && window.history.state?.backGuard) {
-        ours++;
-        window.history.back();
-      }
-    };
-  }, [active]);
+    listen();
+    remember();
+    mine.current = { onBack: () => latest.current(), asking: false };
+    guards.push(mine.current);
+    return release;
+  }, [active, release]);
+  return release;
 }

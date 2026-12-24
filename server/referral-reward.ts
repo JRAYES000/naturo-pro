@@ -15,6 +15,7 @@ import { sendEmail, getSystemEmailConfig } from "./email";
 import { getSubscriptionConfig, createCustomerCredit } from "./stripe-subscription";
 import { renderPractitionerNotice } from "./public-documents";
 import { appUrl } from "./app-url";
+import { errorSummary } from "./errors";
 
 export const REFERRAL_REWARD_DAYS = 30;
 /** Prix d'un mois d'abonnement, en centimes (crédit Stripe). */
@@ -55,7 +56,7 @@ function rewardMessage(r: GrantResult, quoi: string): string {
 async function notify(user: any, lines: string[]) {
   const cfg = getSystemEmailConfig();
   if (!cfg || !user?.email || !lines.length) return;
-  const mail = renderPractitionerNotice({ subject: "Un mois offert grâce au parrainage", lines, linkUrl: `${appUrl()}/#/app/settings`, linkLabel: "Voir mon parrainage" });
+  const mail = renderPractitionerNotice({ subject: "Un mois offert grâce au parrainage", lines, linkUrl: `${appUrl()}/?section=compte#/app/settings`, linkLabel: "Voir mon parrainage" });
   const r = await sendEmail(cfg, user.email, mail.subject, mail.html, mail.text);
   if (!r.ok) console.error(`[parrainage] email non envoyé user=${user.id} : ${r.error}`);
 }
@@ -74,7 +75,7 @@ export async function rewardReferral(filleuleId: number, deps: Deps = {}): Promi
   try {
     rFilleule = await grantFreeMonth(filleule, `Parrainage : mois offert (inscrite avec le lien de ${marraine?.name || "une consœur"})`, deps);
   } catch (e: any) {
-    console.error(`[parrainage] filleule=${filleuleId} :`, e?.message || e);
+    console.error(`[parrainage] filleule=${filleuleId} :`, errorSummary(e));
   }
   let rMarraine: GrantResult | null = null;
   if (marraine) {
@@ -82,7 +83,7 @@ export async function rewardReferral(filleuleId: number, deps: Deps = {}): Promi
       rMarraine = await grantFreeMonth(marraine, `Parrainage : mois offert (${filleule.name} s'est abonnée)`, deps);
     } catch (e: any) {
       rMarraine = { mode: "skipped" };
-      console.error(`[parrainage] marraine=${marraine.id} :`, e?.message || e);
+      console.error(`[parrainage] marraine=${marraine.id} :`, errorSummary(e));
     }
   }
   console.log(`[parrainage] filleule=${filleuleId} → ${rFilleule.mode}, marraine=${marraine?.id ?? "-"} → ${rMarraine?.mode ?? "-"}`);

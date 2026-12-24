@@ -614,7 +614,10 @@ function Chat() {
   }, []);
 
   // Dictée : le texte reconnu s'ajoute à la saisie en cours.
-  const dictation = useDictation((text) => setInput((cur) => (cur.trim() ? `${cur.trimEnd()} ${text}` : text)));
+  const dictation = useDictation(
+    (text) => setInput((cur) => (cur.trim() ? `${cur.trimEnd()} ${text}` : text)),
+    (message) => toast({ title: "Dictée impossible", description: message, variant: "destructive" }),
+  );
   // « Reprendre » s'ajoute à la saisie en cours, sans l'effacer.
   const onReuse = useCallback((text: string) => {
     setInput((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${text}` : text));

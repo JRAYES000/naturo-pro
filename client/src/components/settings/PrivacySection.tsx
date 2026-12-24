@@ -8,7 +8,9 @@ import { Field } from "@/components/Field";
 import { PasswordInput } from "@/components/PasswordInput";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { useToast } from "@/hooks/use-toast";
+import { triggerDownload } from "@/lib/download";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { zonedDateKey } from "@shared/zoned-time";
 
 export function PrivacySection({ isProtected, subscribed }: { isProtected: boolean; subscribed: boolean }) {
   const { toast } = useToast();
@@ -17,14 +19,8 @@ export function PrivacySection({ isProtected, subscribed }: { isProtected: boole
   const handleExport = async () => {
     setExporting(true);
     try {
-      const url = URL.createObjectURL(await (await apiRequest("GET", "/api/auth/me/export")).blob());
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `naturo-pro-export-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const file = await (await apiRequest("GET", "/api/auth/me/export")).blob();
+      triggerDownload(`naturo-pro-export-${zonedDateKey(Date.now())}.json`, file);
       toast({ title: "Export téléchargé", description: "Le fichier est dans vos téléchargements.", variant: "success" });
     } catch (e: any) {
       toast({ title: "Export impossible", description: e.message, variant: "destructive" });

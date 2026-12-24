@@ -40,6 +40,7 @@ import { ficheConcordante } from "./booking";
 import { syncApptToGoogle } from "./google-sync";
 import { getClientEmailConfig, getEmailConfigOrSystem, sendBookingConfirmationEmail, sendNewBookingNotificationEmail } from "./email-sending";
 import { isInvoiceSession, reglerFactureDepuisSession } from "./stripe-invoice";
+import { errorSummary } from "../../errors";
 
 export type ResultatSessionPayee =
   | { statut: "cree"; appointmentId: number }
@@ -161,14 +162,14 @@ export async function creerRdvDepuisSessionPayee(
     });
     // Marqueur en échec : le rendez-vous existe, le prochain passage le retrouve et marque la session.
     await storage.markStripeSessionProcessed(user.id, sessionId, appt.id)
-      .catch((e) => console.error(`[stripe-booking] marqueur non posé, session=${sessionId}:`, e?.message || e));
+      .catch((e) => console.error(`[stripe-booking] marqueur non posé, session=${sessionId}:`, errorSummary(e)));
     return { statut: "cree", appt, cat };
   });
 
   if (r.statut === "creneau_pris" || r.statut === "donnees_invalides") {
     console.error(`[stripe-booking] acompte encaissé sans rendez-vous (${r.statut}) — praticien=${user.id} session=${sessionId}`);
     await signalerAcompteSansRdv(user, session, r.statut)
-      .catch((e) => console.error("[stripe-booking] signalement:", e?.message || e));
+      .catch((e) => console.error("[stripe-booking] signalement:", errorSummary(e)));
     return { statut: r.statut };
   }
   if (r.statut !== "cree") return { statut: "deja_traitee" };
@@ -179,12 +180,12 @@ export async function creerRdvDepuisSessionPayee(
   const appt = (await storage.getAppointment(r.appt.id)) ?? r.appt;
   if (appt.clientEmail) {
     void sendBookingConfirmationEmail(user, appt, r.cat).catch((e) =>
-      console.error("[stripe-booking] email de confirmation:", e),
+      console.error("[stripe-booking] email de confirmation:", errorSummary(e)),
     );
   }
   // Y compris pour les rendez-vous repêchés par le rattrapage périodique.
   void sendNewBookingNotificationEmail(user, appt, r.cat, { depositCents: appt.depositAmountCents }).catch((e) =>
-    console.error("[stripe-booking] notification praticienne:", e),
+    console.error("[stripe-booking] notification praticienne:", errorSummary(e)),
   );
   return { statut: "cree", appointmentId: appt.id };
 }
@@ -207,7 +208,7 @@ export async function reconcilierPaiementsStripe(
   try {
     praticiens = (await storage.listAllUsers()).filter((u: any) => u.stripeSecretKey);
   } catch (e: any) {
-    console.error("[stripe-reconcile] lecture des praticiens:", e?.message || e);
+    console.error("[stripe-reconcile] lecture des praticiens:", errorSummary(e));
     return bilan;
   }
 
@@ -236,7 +237,7 @@ export async function reconcilierPaiementsStripe(
         }
       }
     } catch (e: any) {
-      console.error(`[stripe-reconcile] praticien=${u.id}:`, e?.message || e);
+      console.error(`[stripe-reconcile] praticien=${u.id}:`, errorSummary(e));
     }
   }
   return bilan;

@@ -12,7 +12,7 @@ import type { Express } from "express";
 import crypto from "node:crypto";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { storage } from "../storage";
-import { messageForUser } from "../errors";
+import { messageForUser, errorSummary } from "../errors";
 import { buildPractitionerSnapshot } from "../invoices";
 import { checkSeller, type ComplianceIssue } from "../einvoicing/compliance";
 import { effectiveVatRegime } from "../einvoicing/document";
@@ -157,13 +157,13 @@ export function registerEInvoicingRoutes(app: Express): void {
   // il ne transite jamais par la plateforme, contrairement au state.
   app.get("/api/einvoicing/superpdp/connect", requireAuth, async (req: AuthedRequest, res) => {
     const cfg = superPdpConfig();
-    if (!cfg) return res.redirect("/?einvoicing=indisponible#/app/settings");
+    if (!cfg) return res.redirect("/?section=facturation&einvoicing=indisponible#/app/settings");
     const user = await storage.getUserById(req.userId!);
     if (!user) return res.status(401).end();
     const { verifier, challenge } = pkcePair();
     const nonce = crypto.randomBytes(12).toString("base64url");
     const state = signState({ userId: user.id, n: nonce });
-    if (!state) return res.redirect("/?einvoicing=erreur#/app/settings");
+    if (!state) return res.redirect("/?section=facturation&einvoicing=erreur#/app/settings");
     res.cookie(PKCE_COOKIE, sealToken(JSON.stringify({ v: verifier, n: nonce })), {
       httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production",
       maxAge: 10 * 60 * 1000, path: PKCE_COOKIE_PATH,
@@ -174,7 +174,7 @@ export function registerEInvoicingRoutes(app: Express): void {
   });
 
   app.get("/api/einvoicing/superpdp/callback", async (req: AuthedRequest, res) => {
-    const fail = (why: string) => res.redirect(`/?einvoicing=erreur&raison=${encodeURIComponent(why)}#/app/settings`);
+    const fail = (why: string) => res.redirect(`/?section=facturation&einvoicing=erreur&raison=${encodeURIComponent(why)}#/app/settings`);
     const cfg = superPdpConfig();
     if (!cfg) return fail("plateforme non configurée");
     if (req.query.error) return fail(String(req.query.error_description || req.query.error));
@@ -204,11 +204,11 @@ export function registerEInvoicingRoutes(app: Express): void {
       if (user) {
         const snap = buildPractitionerSnapshot(user);
         await clientFor(conn).setVatRegime(effectiveVatRegime(snap), !!snap.vatOnDebits)
-          .catch((e) => console.warn("[einvoicing] régime de TVA non aligné :", e?.message || e));
+          .catch((e) => console.warn("[einvoicing] régime de TVA non aligné :", errorSummary(e)));
       }
-      res.redirect("/?einvoicing=connecte#/app/settings");
+      res.redirect("/?section=facturation&einvoicing=connecte#/app/settings");
     } catch (e: any) {
-      console.error("[einvoicing] callback :", e?.message || e);
+      console.error("[einvoicing] callback :", errorSummary(e));
       fail("échec de la connexion à Super PDP");
     }
   });
@@ -294,7 +294,7 @@ export function registerEInvoicingRoutes(app: Express): void {
       cache.set(q, { at: Date.now(), data: results });
       res.json({ results });
     } catch (e: any) {
-      console.error("[company-lookup]", e?.message || e);
+      console.error("[company-lookup]", errorSummary(e));
       res.status(502).json({ message: "Annuaire des entreprises injoignable, réessayez plus tard." });
     }
   });

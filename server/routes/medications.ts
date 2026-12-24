@@ -11,6 +11,7 @@ import type { Express } from "express";
 import { storage } from "../storage";
 import { requireAuth, requireAdmin, type AuthedRequest } from "../auth";
 import { normalizeSearch, refreshBdpmIfStale } from "../bdpm";
+import { errorSummary } from "../errors";
 
 export function registerMedicationRoutes(app: Express): void {
   app.get("/api/medications", requireAuth, async (req: AuthedRequest, res) => {
@@ -28,7 +29,7 @@ export function registerMedicationRoutes(app: Express): void {
     try {
       res.json(await refreshBdpmIfStale(true));
     } catch (e: any) {
-      console.error("[bdpm]", e?.message || e);
+      console.error("[bdpm]", errorSummary(e));
       res.status(502).json({ message: e?.message || "Téléchargement de la BDPM impossible" });
     }
   });

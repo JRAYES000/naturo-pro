@@ -24,6 +24,7 @@ import { errorSummary } from "../errors";
 import { escapeHtml } from "../html-shell";
 import { appointmentPayment } from "@shared/appointment-payment";
 import { appointmentPlace } from "@shared/appointment-place";
+import { creditedByInvoice, dueCents } from "@shared/invoice-amounts";
 import { hasFullAccess } from "@shared/plan-access";
 import {
   PORTAL_COOKIE, PORTAL_SESSION_TTL_MS, PORTAL_LINK_TTL_MS, PORTAL_INVITE_TTL_MS,
@@ -191,12 +192,14 @@ export function registerPortalRoutes(app: Express): void {
       });
     }
 
-    const docs = (await storage.listInvoices(userId, { clientId }))
+    const billing = await storage.listInvoices(userId, { clientId });
+    const credited = creditedByInvoice(billing);
+    const docs = billing
       .filter((i) => (i.docType === "devis" ? i.status !== "draft" && i.status !== "cancelled" : i.status !== "draft"));
     const invoices = [];
     for (const i of docs.slice(0, 30)) {
       const token = await storage.ensureInvoicePublicToken(i.id);
-      invoices.push({ id: i.id, docType: i.docType, number: i.number, status: i.status, issueDate: i.issueDate, dueDate: i.dueDate ?? null, totalCents: i.totalCents, url: publicDocumentUrl(token, "") });
+      invoices.push({ id: i.id, docType: i.docType, number: i.number, status: i.status, issueDate: i.issueDate, dueDate: i.dueDate ?? null, totalCents: i.totalCents, dueCents: dueCents(i, credited.get(i.id)), url: publicDocumentUrl(token, "") });
     }
 
     const programmes = (await storage.listPrograms(userId, clientId)).filter((p) => p.status === "sent")

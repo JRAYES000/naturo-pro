@@ -12,7 +12,8 @@ import { notifyPractitioner } from "./helpers/practitioner-notice";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { scoreAnswers } from "../portal";
 import { genToken } from "./helpers/tokens";
-import { SYSTEM_PROMPT, completeText, AI_DAILY_LIMIT } from "../mistral";
+import { SYSTEM_PROMPT, completeText } from "../mistral";
+import { AI_LIMIT_MESSAGE, reserveAiCredit, type AiCredit } from "./helpers/ai-credit";
 import { programmeFromMarkdown } from "./helpers/programme-bridge";
 import { recordEvent } from "../analytics";
 import { sendEmail, sendErrorMessage } from "../email";
@@ -21,7 +22,7 @@ import { getClientEmailConfig } from "./helpers/email-sending";
 import { escapeHtml } from "../html-shell";
 import { appUrl } from "../app-url";
 import { errorSummary } from "../errors";
-import { APP_TZ, zonedDateKey } from "../timezone";
+import { APP_TZ } from "../timezone";
 import { zodMessage } from "../zod-message";
 import { formatHeureCabinet } from "@shared/format";
 import { ageFromBirthDate } from "@shared/solutions";
@@ -440,6 +441,7 @@ export function registerAnamneseRoutes(app: Express): void {
   // Le programme est créé en BROUILLON : la praticienne relit et ajuste avant
   // tout envoi (même logique de validation humaine que le pont Naturobot).
   app.post("/api/anamnesis-responses/:id/generate-programme", requireAuth, async (req: AuthedRequest, res) => {
+    let credit: AiCredit | undefined;
     try {
       const resp = await ownResponse(req);
       if (!resp) return res.status(404).json({ message: "Réponse introuvable" });
@@ -447,9 +449,8 @@ export function registerAnamneseRoutes(app: Express): void {
         return res.status(400).json({ message: "Ce questionnaire n'a pas encore été rempli par la cliente." });
       }
 
-      if ((await storage.incrementAiChatUsage(req.userId!, zonedDateKey(Date.now()))) > AI_DAILY_LIMIT) {
-        return res.status(429).json({ message: `Limite quotidienne atteinte (${AI_DAILY_LIMIT} générations/jour). Réessayez demain.` });
-      }
+      credit = await reserveAiCredit(req.userId!);
+      if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
 
       const tpl = await templateOf(resp);
       const client = await ownClient(req.userId!, resp.clientId);
@@ -465,7 +466,10 @@ export function registerAnamneseRoutes(app: Express): void {
         { role: "user", content: prompt },
       ]);
       const sections = programmeFromMarkdown(markdown);
-      if (!sections.length) return res.status(502).json({ message: "La génération n'a rien produit d'exploitable, réessayez." });
+      if (!sections.length) {
+        await credit.refund();
+        return res.status(502).json({ message: "La génération n'a rien produit d'exploitable, réessayez." });
+      }
 
       const prog = await storage.createProgram({
         userId: req.userId!,
@@ -478,7 +482,8 @@ export function registerAnamneseRoutes(app: Express): void {
       recordEvent(req.userId!, "programme_ia_genere", { anamnesisResponseId: resp.id, programId: prog.id });
       res.json(prog);
     } catch (e: any) {
-      if (e?.status === 503) return res.status(503).json({ message: "La génération IA n'est pas disponible (clé API absente)." });
+      await credit?.refund();
+      if (e?.status === 503) return res.status(503).json({ message: "La génération n'est pas disponible pour le moment. Réessayez plus tard." });
       console.error("[anamnese generate-programme]", errorSummary(e));
       res.status(502).json({ message: "La génération a échoué, réessayez dans un instant." });
     }

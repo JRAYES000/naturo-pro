@@ -10,6 +10,7 @@
  */
 
 import { storage } from "./storage";
+import { errorSummary } from "./errors";
 
 export const ANALYTICS_EVENTS = [
   "signup",
@@ -33,6 +34,6 @@ export type AnalyticsEventName = (typeof ANALYTICS_EVENTS)[number];
 
 export function recordEvent(userId: number, event: AnalyticsEventName, metadata?: Record<string, unknown>): void {
   storage.createAnalyticsEvent(userId, event, metadata).catch((e: any) => {
-    console.error("[analytics]", event, e?.message || e);
+    console.error("[analytics]", event, errorSummary(e));
   });
 }

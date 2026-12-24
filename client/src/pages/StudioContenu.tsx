@@ -28,7 +28,8 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { renderCarouselSlides, buildCaptionFile, compressBackground, type CarouselDeck, type RenderedSlide } from "@/lib/slide-canvas";
-import { createZip, triggerDownload, type ZipEntry } from "@/lib/zip";
+import { triggerDownload } from "@/lib/download";
+import { createZip, type ZipEntry } from "@/lib/zip";
 import { useAuth } from "@/lib/auth";
 import { FeatureGate } from "@/components/FeatureGate";
 import { stripMarkdown } from "@shared/markdown";
@@ -86,7 +87,7 @@ async function saveZip(slides: RenderedSlide[], deck: CarouselDeck, filename: st
   const entries: ZipEntry[] = [];
   for (const r of slides) entries.push({ name: `slide-${r.index + 1}.png`, data: new Uint8Array(await r.blob.arrayBuffer()) });
   entries.push({ name: "legende.txt", data: new TextEncoder().encode(buildCaptionFile(deck)) });
-  triggerDownload(createZip(entries), filename);
+  triggerDownload(filename, createZip(entries));
 }
 
 // Rédaction en cours. Hors du composant : « Arrêter » agit encore après un passage par une autre page.
@@ -626,7 +627,7 @@ function StudioContenu() {
                             <div key={r.index} className="space-y-1">
                               <img src={r.url} alt={`Slide ${r.index + 1}`} loading="lazy" className="w-full rounded-lg border border-border" data-testid={`img-slide-${r.index}`} />
                               <Button variant="outline" size="sm" className="w-full" aria-label={`Télécharger la slide ${r.index + 1}`} disabled={visualsStale}
-                                onClick={() => triggerDownload(r.blob, `slide-${r.index + 1}.png`)} data-testid={`button-download-slide-${r.index}`}>
+                                onClick={() => triggerDownload(`slide-${r.index + 1}.png`, r.blob)} data-testid={`button-download-slide-${r.index}`}>
                                 <Download /> Slide {r.index + 1}
                               </Button>
                             </div>

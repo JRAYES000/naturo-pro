@@ -13,7 +13,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 
 /** Page entière : le serveur lit la session, signe la demande et renvoie vers Google. */
 const connect = () => { window.location.href = "/api/auth/google"; };
-const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? "s" : ""}`;
+const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? (word.endsWith("eau") ? "x" : "s") : ""}`;
 
 export function GoogleAgendaCard({ fullAccess }: { fullAccess: boolean }) {
   const { toast } = useToast();
@@ -21,10 +21,11 @@ export function GoogleAgendaCard({ fullAccess }: { fullAccess: boolean }) {
   const { data: status, error, refetch } = useGoogleStatus();
 
   const disconnect = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/google/disconnect", {}),
-    onSuccess: () => {
+    mutationFn: async () => (await apiRequest("POST", "/api/google/disconnect", {})).json(),
+    onSuccess: ({ removedBlocks = 0 }: { removedBlocks?: number }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/google/status"] });
-      toast({ title: "Google Agenda déconnecté" });
+      queryClient.invalidateQueries({ queryKey: ["/api/appointments"] });
+      toast({ title: "Google Agenda déconnecté", description: removedBlocks ? `${plural(removedBlocks, "créneau")} de nouveau libre${removedBlocks > 1 ? "s" : ""} à la réservation.` : undefined });
     },
     onError: (e: any) => toast({ title: "Déconnexion impossible", description: e.message, variant: "destructive" }),
   });
@@ -51,7 +52,7 @@ export function GoogleAgendaCard({ fullAccess }: { fullAccess: boolean }) {
   const askDisconnect = async () => {
     if (await confirm({
       title: "Déconnecter Google Agenda ?",
-      description: "Vos rendez-vous ne seront plus copiés dans Google, et vos événements Google ne bloqueront plus de créneaux. Ce qui est déjà dans l'un et l'autre reste en place.",
+      description: "Vos rendez-vous ne seront plus copiés dans Google. Les créneaux à venir bloqués par vos événements Google s'ouvriront de nouveau à la réservation.",
       confirmLabel: "Déconnecter",
       destructive: true,
     })) disconnect.mutate();

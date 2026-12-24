@@ -2,12 +2,12 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 
 /**
- * Fenêtre d'édition : la croix, Échap et « Annuler » demandent avant de perdre la saisie, un clic à
- * côté ne ferme plus rien. `what` : « ce questionnaire », « cette fiche ».
+ * Fenêtre d'édition : la croix, Échap, « Annuler » et le geste « retour » demandent avant de perdre la
+ * saisie, un clic à côté ne ferme plus rien. `what` : « ce questionnaire », « cette fiche ».
  */
 export function useDialogGuard(dirty: boolean, what: string, onClose: () => void) {
   const confirm = useConfirm();
-  useUnsavedGuard(dirty);
+  useUnsavedGuard(dirty, { back: false });
   const requestClose = async () => {
     if (dirty && !(await confirm({
       title: "Quitter sans enregistrer ?",

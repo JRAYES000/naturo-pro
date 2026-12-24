@@ -70,7 +70,7 @@ function ReceivedInvoicesPage() {
           icon={Inbox}
           title="Aucune plateforme connectée"
           description="Reliez votre compte Super PDP dans Paramètres pour recevoir ici les factures de vos fournisseurs."
-          action={<Button asChild><Link href="/app/settings">Ouvrir Paramètres</Link></Button>}
+          action={<Button asChild><Link href="/app/settings?section=facturation">Ouvrir Paramètres</Link></Button>}
           testid="empty-received-not-connected"
         />
       ) : data.invoices.length === 0 ? (

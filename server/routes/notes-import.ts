@@ -11,9 +11,10 @@ import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
 import { errorSummary } from "../errors";
-import { completeJson, AI_DAILY_LIMIT } from "../mistral";
+import { completeJson } from "../mistral";
 import { extractText } from "../pdf";
 import { zonedDateKey, zonedTimeToUtc } from "../timezone";
+import { AI_LIMIT_MESSAGE, aiUsageDay, reserveAiCredit } from "./helpers/ai-credit";
 import { buildNotesImportMessages, parseImportedConsultations, NOTE_FIELDS, NOTES_IMPORT_MAX_CHARS } from "../notes-import";
 
 const consultationSchema = z.object({
@@ -49,17 +50,20 @@ export function registerNotesImportRoutes(app: Express): void {
     }
     if (text.length < 20) return res.status(400).json({ message: "Collez au moins quelques lignes de notes." });
 
-    const day = zonedDateKey(Date.now());
-    if ((await storage.incrementAiChatUsage(req.userId!, day)) > AI_DAILY_LIMIT) {
-      return res.status(429).json({ message: `Limite quotidienne atteinte (${AI_DAILY_LIMIT} générations/jour). Réessayez demain.` });
-    }
+    const credit = await reserveAiCredit(req.userId!);
+    if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
+    const day = aiUsageDay();
     try {
       const raw = await completeJson(buildNotesImportMessages(text, `${client.firstName} ${client.lastName}`, day));
       const consultations = parseImportedConsultations(raw, day);
-      if (!consultations.length) return res.status(422).json({ message: "L'IA n'a reconnu aucune consultation dans ce texte." });
+      if (!consultations.length) {
+        await credit.refund();
+        return res.status(422).json({ message: "L'IA n'a reconnu aucune consultation dans ce texte." });
+      }
       res.json({ consultations, truncated: text.length > NOTES_IMPORT_MAX_CHARS });
     } catch (e: any) {
-      console.error("[import-notes]", e?.message || e);
+      await credit.refund();
+      console.error("[import-notes]", errorSummary(e));
       res.status(e?.status === 503 ? 503 : 502).json({ message: "L'analyse a échoué, réessayez dans un instant." });
     }
   });

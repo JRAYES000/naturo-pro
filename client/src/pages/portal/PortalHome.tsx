@@ -28,7 +28,7 @@ export interface PortalData {
     id: number; startAt: number; endAt: number; status: string; categoryName: string | null;
     place: string; meetLink: string | null; payment: { label: string; dueCents: number } | null; manageUrl: string | null;
   }>;
-  invoices: Array<{ id: number; docType: string; number: string; status: string; issueDate: number; dueDate: number | null; totalCents: number; url: string }>;
+  invoices: Array<{ id: number; docType: string; number: string; status: string; issueDate: number; dueDate: number | null; totalCents: number; dueCents: number; url: string }>;
   programmes: Array<{ id: number; title: string; startDate: string | null }>;
   questionnaires: Array<{ id: number; name: string; url: string }>;
   bilans: Array<{ id: number; name: string; score: number; label: string | null; submittedAt: number }>;
@@ -186,7 +186,12 @@ export default function PortalHome() {
                     <a href={i.url} target="_blank" rel="noreferrer" className={`${ROW_LINK} flex-wrap gap-y-1`}>
                       <span className={NAME}>{DOC_NAMES[i.docType] ?? "Facture"} {i.number} <span className="block font-normal text-muted-foreground">{formatDateCabinet(i.issueDate)}</span></span>
                       <span className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold tabular-nums">{formatPrice(i.totalCents)}</span>
+                        <span className="text-right">
+                          <span className="font-bold tabular-nums">{formatPrice(i.totalCents)}</span>
+                          {i.dueCents > 0 && i.dueCents < i.totalCents && (
+                            <span className="block font-normal text-muted-foreground tabular-nums" data-testid={`text-due-${i.id}`}>reste {formatPrice(i.dueCents)}</span>
+                          )}
+                        </span>
                         {status && <span className={`${STATUS_PILL} ${status.className}`}>{status.label}</span>}
                       </span>
                     </a>

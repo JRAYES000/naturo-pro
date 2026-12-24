@@ -1,5 +1,5 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
-import { isSessionLoss, OFFLINE_MESSAGE, toApiError } from "./api-error";
+import { isSessionLoss, OFFLINE_MESSAGE, retryTransient, toApiError } from "./api-error";
 
 const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
 
@@ -58,7 +58,7 @@ export const queryClient = new QueryClient({
       refetchInterval: false,
       refetchOnWindowFocus: false,
       staleTime: 30_000,
-      retry: false,
+      retry: retryTransient,
     },
     mutations: { retry: false },
   },

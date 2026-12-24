@@ -17,6 +17,7 @@ import { retirerDeGoogle } from "./google-retrait";
 import {
   getEmailConfigOrSystem, sendBookingCancellationEmail, sendBookingConfirmationEmail, sendBookingPendingEmail,
 } from "./email-sending";
+import { errorSummary } from "../../errors";
 
 const motCle = (s: string | null | undefined) =>
   (s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -116,7 +117,7 @@ export async function deplacerRdv(user: any, apptId: number, newStartMs: number,
 
   if (appt.clientEmail) {
     const envoi = aValider ? sendBookingPendingEmail(user, appt, cat) : sendBookingConfirmationEmail(user, appt, cat);
-    void envoi.catch((e) => console.error("[reschedule][confirm]", e?.message || e));
+    void envoi.catch((e) => console.error("[reschedule][confirm]", errorSummary(e)));
   }
   try {
     const cfg = getEmailConfigOrSystem(user);
@@ -138,7 +139,7 @@ export async function deplacerRdv(user: any, apptId: number, newStartMs: number,
       );
     }
   } catch (e: any) {
-    console.error("[reschedule][email]", e?.message || e);
+    console.error("[reschedule][email]", errorSummary(e));
   }
   return { statut: "deplace", appt };
 }
@@ -169,7 +170,7 @@ export async function annulerRdvParCliente(user: any, apptId: number, appUrl: st
       await sendEmail(cfg, user.email, notif.subject, notif.html, notif.text);
     }
   } catch (e: any) {
-    console.error("[manage/cancel-notify]", e?.message || e);
+    console.error("[manage/cancel-notify]", errorSummary(e));
   }
   return true;
 }
@@ -197,7 +198,7 @@ export async function reserver(user: any, cat: AppointmentCategory, d: DemandeRe
   });
   if (!cree) return null;
   // Le lien de gestion existe dès la réservation, même si aucun e-mail ne peut partir.
-  await storage.ensureCancelToken(cree.id).catch((e) => console.warn("[booking] ensureCancelToken:", e?.message || e));
+  await storage.ensureCancelToken(cree.id).catch((e) => console.warn("[booking] ensureCancelToken:", errorSummary(e)));
   // Une demande à valider n'apparaît dans Google Agenda qu'une fois acceptée.
   const eventId = aValider ? null : await syncApptToGoogle("create", user.id, cree);
   if (eventId) await storage.updateAppointment(cree.id, { googleEventId: eventId });

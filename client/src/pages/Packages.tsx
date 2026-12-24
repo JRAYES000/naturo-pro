@@ -1,7 +1,7 @@
 /**
  * Forfaits : carnets de séances prépayées, décomptés au fil des consultations.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -32,6 +32,7 @@ import { formatPrice } from "@/lib/format";
 import { packageFormSchema, packageUpdateBody, remainingLabel, type PackageForm } from "@/lib/package-form";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { STATUS_PILL } from "@/lib/status";
+import { consumeIntent } from "@/lib/url-intent";
 
 const KEY = ["/api/packages"];
 const nameOf = (c: Client | undefined) => (c ? `${c.firstName} ${c.lastName}`.trim() : "Cliente supprimée");
@@ -39,11 +40,20 @@ const nameOf = (c: Client | undefined) => (c ? `${c.firstName} ${c.lastName}`.tr
 function Packages() {
   const { toast } = useToast();
   const confirm = useConfirm();
-  const [editing, setEditing] = useState<Package | "new" | null>(null);
-  const [clientFilter, setClientFilter] = useState("");
+  // Arrivée depuis une fiche cliente : « Créer un forfait », ou un forfait à retrouver.
+  const [intent] = useState(consumeIntent);
+  const [editing, setEditing] = useState<Package | "new" | null>(intent.isNew ? "new" : null);
+  const [clientFilter, setClientFilter] = useState(String(intent.client ?? ""));
 
   const { data: packages = [], isLoading, error, refetch } = useQuery<Package[]>({ queryKey: KEY });
   const { data: clients = [] } = useQuery<Client[]>({ queryKey: ["/api/clients"] });
+  const wanted = useRef(intent.id);
+  useEffect(() => {
+    const found = packages.find((p) => p.id === wanted.current);
+    if (!found) return;
+    wanted.current = null;
+    setClientFilter(String(found.clientId));
+  }, [packages]);
   const clientOf = (p: Package) => clients.find((c) => c.id === p.clientId);
   const displayed = clientFilter ? packages.filter((p) => p.clientId === Number(clientFilter)) : packages;
 

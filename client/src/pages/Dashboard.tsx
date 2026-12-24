@@ -22,9 +22,10 @@ import { invalidateBilling } from "@/lib/invoicing";
 import type { InvoiceRow } from "@/lib/invoices-list";
 import { tenantPathUrl } from "@/lib/tenant";
 import { withIntent } from "@/lib/url-intent";
+import { triggerDownload } from "@/lib/download";
 import { useCopyBookingLink } from "@/hooks/use-copy";
 import { useToast } from "@/hooks/use-toast";
-import { FeatureGate } from "@/components/FeatureGate";
+import { FeatureGateInline } from "@/components/FeatureGate";
 import { PendingBookings } from "@/components/PendingBookings";
 import {
   type Periode, getPeriodeRange, getComparison, getPeriodeLabel, deltaPct,
@@ -52,8 +53,10 @@ function useNow(stepMs = 60000): number {
   return now;
 }
 
-function Dashboard() {
+export default function Dashboard() {
   const { user } = useAuth();
+  /** Compte gratuit : la journée et l'agenda restent là, sans rien demander des fonctions de l'abonnement. */
+  const full = !!user?.hasFullAccess;
   const now = useNow();
   // Fenêtre de chargement figée au montage : ne relance pas la requête chaque minute.
   const [range] = useState(() => ({ from: Date.now() - 30 * DAY, to: Date.now() + 14 * DAY }));
@@ -65,7 +68,7 @@ function Dashboard() {
   });
   const { data: clients } = useQuery<Client[]>({ queryKey: ["/api/clients"] });
   const { data: cats } = useQuery<AppointmentCategory[]>({ queryKey: ["/api/categories"] });
-  const billing = useQuery<InvoiceRow[]>({ queryKey: ["/api/invoices"] });
+  const billing = useQuery<InvoiceRow[]>({ queryKey: ["/api/invoices"], enabled: full });
 
   const catById = useMemo(() => new Map((cats || []).map((c) => [c.id, c])), [cats]);
 
@@ -80,7 +83,8 @@ function Dashboard() {
     return {
       upcoming: active.filter((a) => !isSameLocalDay(a.startAt, now)),
       today: todayAll,
-      nextUp: active[0],
+      // Une demande à valider n'est pas encore un rendez-vous.
+      nextUp: active.find((a) => a.status !== "pending"),
       weekCount: active.filter((a) => a.startAt < now + 7 * DAY).length,
       completed30: list.filter((a) => a.status === "completed").length,
     };
@@ -107,14 +111,14 @@ function Dashboard() {
           subtitle={`${dateDuJour.charAt(0).toUpperCase()}${dateDuJour.slice(1)}, ${resume}`}
         />
 
-        <QuickActions slug={user?.slug} />
+        <QuickActions slug={user?.slug} full={full} />
 
         <OnboardingChecklistCard place="top" />
 
         <PendingBookings />
 
         <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-5">
-          <TodayCard className="lg:col-span-3" today={today} nextUp={nextUp} now={now} catById={catById} {...load} />
+          <TodayCard className="lg:col-span-3" today={today} nextUp={nextUp} now={now} catById={catById} full={full} {...load} />
           <TodoCard
             className="lg:col-span-2"
             toClose={toClose}
@@ -139,12 +143,18 @@ function Dashboard() {
           <div className="mb-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
             <UpcomingCard className="lg:col-span-2" upcoming={upcoming} now={now} catById={catById} {...load} />
             <div className="space-y-4">
-              <ShortcutsCard slug={user?.slug} />
+              <ShortcutsCard slug={user?.slug} full={full} />
               <NoteToSelfCard initial={(user as { dashboardNote?: string | null } | null)?.dashboardNote ?? ""} />
             </div>
           </div>
 
-          <FinancesSection />
+          {full ? <FinancesSection /> : (
+            <FeatureGateInline
+              title="Vos chiffres et vos factures"
+              description="Encaissé, reste à régler, évolution sur douze mois et livre des recettes font partie de l'abonnement Naturo Pro."
+              source="tableau-de-bord"
+            />
+          )}
         </div>
       </div>
     </AppLayout>
@@ -156,7 +166,7 @@ type Load = { loading: boolean; error: unknown; onRetry: () => unknown };
 
 // ── Actions rapides : les quatre gestes du quotidien, en un clic ─────────────
 
-function QuickActions({ slug }: { slug?: string }) {
+function QuickActions({ slug, full }: { slug?: string; full: boolean }) {
   const copyBookingLink = useCopyBookingLink(slug);
   return (
     <div className="contents sm:mb-6 sm:flex sm:flex-wrap sm:gap-2" data-testid="row-quick-actions">
@@ -167,9 +177,11 @@ function QuickActions({ slug }: { slug?: string }) {
         <Button asChild variant="outline" data-testid="button-quick-new-client">
           <Link href={withIntent("/app/clients", { isNew: true })}><UserPlus />Nouvelle cliente</Link>
         </Button>
-        <Button asChild variant="outline" data-testid="button-quick-new-invoice">
-          <Link href="/app/invoices/new"><FileText />Nouvelle facture</Link>
-        </Button>
+        {full && (
+          <Button asChild variant="outline" data-testid="button-quick-new-invoice">
+            <Link href="/app/invoices/new"><FileText />Nouvelle facture</Link>
+          </Button>
+        )}
         {copyBookingLink && (
           <Button variant="outline" onClick={copyBookingLink} data-testid="button-copy-booking-link">
             <Link2 />Copier mon lien de réservation
@@ -182,8 +194,8 @@ function QuickActions({ slug }: { slug?: string }) {
 
 // ── Aujourd'hui : la journée en un coup d'œil, prochain RDV mis en avant ────
 
-function TodayCard({ today, nextUp, now, catById, loading, error, onRetry, className = "" }: Load & {
-  today: Appointment[]; nextUp?: Appointment; now: number; catById: Map<number, AppointmentCategory>; className?: string;
+function TodayCard({ today, nextUp, now, catById, full, loading, error, onRetry, className = "" }: Load & {
+  today: Appointment[]; nextUp?: Appointment; now: number; catById: Map<number, AppointmentCategory>; full: boolean; className?: string;
 }) {
   return (
     <section className={`card-naturo ${className}`} data-testid="card-today">
@@ -235,7 +247,7 @@ function TodayCard({ today, nextUp, now, catById, loading, error, onRetry, class
                 </div>
                 <div className="flex items-center gap-2">
                   <ApptPlace appt={a} />
-                  {isNext && a.clientId && a.status !== "pending" && (
+                  {full && isNext && a.clientId && (
                     <Button asChild size="sm" variant="outline" data-testid={`button-note-${a.id}`}>
                       <Link href={`/app/notes/${a.id}`}><NotebookPen />Note</Link>
                     </Button>
@@ -300,11 +312,13 @@ function TodoCard({ toClose, todo, loading, error, onRetry, className = "" }: Lo
 }) {
   const { toast } = useToast();
   const closeMut = useMutation({
-    mutationFn: async (id: number) => apiRequest("PATCH", `/api/appointments/${id}`, { status: "completed" }),
-    onSuccess: () => {
+    mutationFn: async (id: number) => (await apiRequest("PATCH", `/api/appointments/${id}`, { status: "completed" })).json(),
+    onSuccess: ({ autoInvoice }: { autoInvoice?: "created" | "failed" }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/appointments"] });
       invalidateBilling();
-      toast({ title: "Consultation marquée terminée", variant: "success" });
+      toast(autoInvoice === "failed"
+        ? { title: "Consultation terminée, facture non créée", description: "Créez-la depuis le rendez-vous, dans l'agenda.", variant: "destructive" }
+        : { title: "Consultation terminée", description: autoInvoice === "created" ? "Sa facture est prête en brouillon." : undefined, variant: "success" });
     },
     onError: (e: Error) => toast({ title: "Impossible de mettre à jour ce rendez-vous", description: e.message, variant: "destructive" }),
   });
@@ -345,10 +359,10 @@ function TodoCard({ toClose, todo, loading, error, onRetry, className = "" }: Lo
                       className="shrink-0"
                       disabled={closeMut.isPending}
                       onClick={() => closeMut.mutate(a.id)}
-                      aria-label={`Marquer terminée la consultation de ${`${a.clientFirstName ?? ""} ${a.clientLastName ?? ""}`.trim() || "cette cliente"}`}
+                      aria-label={`Clôturer la consultation de ${`${a.clientFirstName ?? ""} ${a.clientLastName ?? ""}`.trim() || "cette cliente"}`}
                       data-testid={`button-close-appt-${a.id}`}
                     >
-                      <Check />Terminé
+                      <Check />Clôturer
                     </Button>
                   </li>
                 ))}
@@ -449,11 +463,11 @@ function UpcomingCard({ upcoming, now, catById, loading, error, onRetry, classNa
 
 // ── Raccourcis ───────────────────────────────────────────────────────────────
 
-function ShortcutsCard({ slug }: { slug?: string }) {
+function ShortcutsCard({ slug, full }: { slug?: string; full: boolean }) {
   const items = [
     { href: "/app/clients", label: "Clientes", icon: Users, testid: "quick-clients" },
     { href: "/app/availability", label: "Disponibilités", icon: Calendar, testid: "quick-availability" },
-    { href: "/app/studio-contenu", label: "Studio contenu", icon: Megaphone, testid: "quick-studio" },
+    ...(full ? [{ href: "/app/studio-contenu", label: "Studio contenu", icon: Megaphone, testid: "quick-studio" }] : []),
   ];
   return (
     <section className="card-naturo" data-testid="card-shortcuts">
@@ -509,16 +523,8 @@ function FinancesSection() {
   async function handleExportCsv() {
     setDownloading(true);
     try {
-      const res = await apiRequest("GET", `/api/stats/recettes.csv?from=${from}&to=${to}`);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `livre-des-recettes-${getPeriodeLabel(periode).replace(/\s+/g, "-")}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const file = await (await apiRequest("GET", `/api/stats/recettes.csv?from=${from}&to=${to}`)).blob();
+      triggerDownload(`livre-des-recettes-${getPeriodeLabel(periode).replace(/\s+/g, "-")}.csv`, file);
     } catch (e) {
       toast({ title: "Export impossible", description: e instanceof Error ? e.message : undefined, variant: "destructive" });
     } finally {
@@ -752,23 +758,25 @@ function RevenueChartCard({ data, className = "" }: { data: Array<{ month: strin
 
 // Checklist de démarrage persistante : état réel calculé côté serveur sur les
 // données existantes, masquable définitivement. Repliable une fois bien entamée.
-const CHECKLIST_STEPS: Array<{ key: string; label: string; href: string }> = [
+const CHECKLIST_STEPS: Array<{ key: string; label: string; href: string; paid?: true }> = [
   { key: "profil", label: "Écrire votre présentation", href: "/app/public-page" },
   { key: "prestation", label: "Créer votre première prestation", href: "/app/categories" },
   { key: "disponibilites", label: "Définir vos disponibilités", href: "/app/availability" },
   { key: "client", label: "Ajouter votre première cliente", href: withIntent("/app/clients", { isNew: true }) },
   { key: "rdv", label: "Planifier votre premier rendez-vous", href: withIntent("/app/agenda", { isNew: true }) },
-  { key: "anamnese", label: "Créer votre premier modèle d'anamnèse", href: "/app/anamnese" },
+  { key: "anamnese", label: "Créer votre premier modèle d'anamnèse", href: "/app/anamnese", paid: true },
   { key: "pagePublique", label: "Personnaliser votre page publique (photo)", href: "/app/public-page" },
-  { key: "google", label: "Connecter Google Agenda (visio, synchronisation)", href: "/app/settings" },
+  { key: "google", label: "Connecter Google Agenda (visio, synchronisation)", href: "/app/settings?section=connexions", paid: true },
 ];
 
 /** En haut tant que tout est à faire, sous la journée dès la moitié faite. */
 function OnboardingChecklistCard({ place }: { place: "top" | "bottom" }) {
   const { toast } = useToast();
+  const { user } = useAuth();
   const { data } = useQuery<{ hiddenAt: number | null; steps: Record<string, boolean> }>({
     queryKey: ["/api/onboarding/checklist"],
     queryFn: async () => (await apiRequest("GET", "/api/onboarding/checklist")).json(),
+    enabled: !user?.onboardingChecklistHiddenAt,
   });
   const hideMut = useMutation({
     mutationFn: async () => apiRequest("PATCH", "/api/profile", { onboardingChecklistHiddenAt: Date.now() }),
@@ -777,10 +785,11 @@ function OnboardingChecklistCard({ place }: { place: "top" | "bottom" }) {
   });
   const [expanded, setExpanded] = useState<boolean | null>(null);
   if (!data || data.hiddenAt) return null;
-  const done = CHECKLIST_STEPS.filter((s) => data.steps[s.key]).length;
-  const halfDone = done >= CHECKLIST_STEPS.length / 2;
-  if (done === CHECKLIST_STEPS.length || (place === "bottom") !== halfDone) return null;
-  const nextStep = CHECKLIST_STEPS.find((s) => !data.steps[s.key])!;
+  const steps = CHECKLIST_STEPS.filter((s) => user?.hasFullAccess || !s.paid);
+  const done = steps.filter((s) => data.steps[s.key]).length;
+  const halfDone = done >= steps.length / 2;
+  if (done === steps.length || (place === "bottom") !== halfDone) return null;
+  const nextStep = steps.find((s) => !data.steps[s.key])!;
   // Repliée par défaut dès que la moitié est faite : on ne montre que l'étape suivante.
   const open = expanded ?? !halfDone;
   return (
@@ -790,7 +799,7 @@ function OnboardingChecklistCard({ place }: { place: "top" | "bottom" }) {
           <ListChecks className="mt-1 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
           <div>
             <h2 className="text-lg">Bien démarrer</h2>
-            <p className="text-sm text-muted-foreground">{done} étape{done > 1 ? "s" : ""} sur {CHECKLIST_STEPS.length}</p>
+            <p className="text-sm text-muted-foreground">{done} étape{done > 1 ? "s" : ""} sur {steps.length}</p>
           </div>
         </div>
         <div className="-mr-2 -mt-1 flex shrink-0 items-center">
@@ -803,11 +812,11 @@ function OnboardingChecklistCard({ place }: { place: "top" | "bottom" }) {
         </div>
       </div>
       <div className="h-2 rounded-full bg-border mb-4 overflow-hidden">
-        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.round((done / CHECKLIST_STEPS.length) * 100)}%` }} />
+        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.round((done / steps.length) * 100)}%` }} />
       </div>
       {open ? (
         <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5">
-          {CHECKLIST_STEPS.map((s) => {
+          {steps.map((s) => {
             const ok = !!data.steps[s.key];
             return (
               <li key={s.key}>
@@ -831,14 +840,4 @@ function OnboardingChecklistCard({ place }: { place: "top" | "bottom" }) {
       )}
     </div>
   );
-}
-
-// Gating interface : écran payant remplacé par un état bloqué explicite
-// (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
-export default function DashboardGated() {
-  const { user } = useAuth();
-  if (user && !user.hasFullAccess) {
-    return <FeatureGate feature="Le tableau de bord" description="Vos indicateurs d'activité (RDV, CA, remplissage) sont réservés à l'abonnement Naturo Pro." />;
-  }
-  return <Dashboard />;
 }

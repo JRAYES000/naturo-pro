@@ -24,6 +24,7 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import fs from "node:fs";
 import path from "node:path";
 import { storage } from "./storage";
+import { appUrl } from "./app-url";
 import type { AuthedRequest } from "./auth";
 import { errorSummary } from "./errors";
 import { publicProfile } from "./routes/public";
@@ -399,7 +400,6 @@ const sendHtml = (res: Response, html: string, status = 200) =>
 export function registerSeoRoutes(app: Express, clientDir?: string) {
   const isProd = process.env.NODE_ENV === "production";
   const template = () => fs.readFileSync(path.resolve(clientDir ?? builtClientDir(), "index.html"), "utf-8");
-  const baseUrl = () => (process.env.PUBLIC_URL || "http://localhost:3000").replace(/\/$/, "");
   const queryOf = (req: Request) => {
     const mark = req.originalUrl.indexOf("?");
     return mark === -1 ? "" : req.originalUrl.slice(mark);
@@ -408,28 +408,28 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
   // ── sitemap.xml ─────────────────────────────────────────────────────────────
   app.get("/sitemap.xml", async (_req, res) => {
     const profiles = await storage.listPublicProfilesForSeo();
-    res.set("Content-Type", "application/xml; charset=utf-8").send(buildSitemapXml(baseUrl(), profiles));
+    res.set("Content-Type", "application/xml; charset=utf-8").send(buildSitemapXml(appUrl(), profiles));
   });
 
   // ── robots.txt ──────────────────────────────────────────────────────────────
   app.get("/robots.txt", (_req, res) => {
-    res.set("Content-Type", "text/plain; charset=utf-8").send(buildRobotsTxt(baseUrl()));
+    res.set("Content-Type", "text/plain; charset=utf-8").send(buildRobotsTxt(appUrl()));
   });
 
   // ── llms.txt (A12) ──────────────────────────────────────────────────────────
   app.get("/llms.txt", async (_req, res) => {
     const profiles = await storage.listPublicProfilesForSeo();
-    res.set("Content-Type", "text/plain; charset=utf-8").send(buildLlmsTxt(baseUrl(), profiles));
+    res.set("Content-Type", "text/plain; charset=utf-8").send(buildLlmsTxt(appUrl(), profiles));
   });
 
   // ── /logiciel-naturopathe (A8) ──────────────────────────────────────────────
   app.get("/logiciel-naturopathe", (_req, res) => {
-    sendHtml(res, renderSoftwarePage(baseUrl()));
+    sendHtml(res, renderSoftwarePage(appUrl()));
   });
 
   // ── /naturopathes — annuaire (A2) ───────────────────────────────────────────
   app.get("/naturopathes", async (_req, res) => {
-    sendHtml(res, renderDirectoryIndex(baseUrl(), await storage.listPublicProfilesForSeo()));
+    sendHtml(res, renderDirectoryIndex(appUrl(), await storage.listPublicProfilesForSeo()));
   });
 
   // ── /naturopathes/:city — page ville (A2) ───────────────────────────────────
@@ -438,8 +438,8 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
     const profiles = await storage.listPublicProfilesForSeo();
     const slug = citySlug(req.params.city);
     const entry = groupByCity(profiles).get(slug);
-    if (!entry) return sendHtml(res, renderCityMissing(baseUrl(), slug, profiles), 404);
-    sendHtml(res, renderCityPage(baseUrl(), entry.city, slug, entry.profiles));
+    if (!entry) return sendHtml(res, renderCityMissing(appUrl(), slug, profiles), 404);
+    sendHtml(res, renderCityPage(appUrl(), entry.city, slug, entry.profiles));
   });
 
   // ── /register → /inscription (301) ──────────────────────────────────────────
@@ -460,7 +460,7 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
   const prerendered = (routePath: string, title: string, description: string, body: () => string) =>
     app.get(routePath, (_req, res, next) => {
       if (!isProd) return next();
-      const base = baseUrl();
+      const base = appUrl();
       const canonical = `${base}${routePath}`;
       const seoHead = [
         `<title>${esc(title)}</title>`,
@@ -495,11 +495,11 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
    * s'était révélée peu fiable.
    */
   const sendProfile = async (res: Response, next: NextFunction, p: SeoProfile, bookingPath?: string) => {
-    const canonical = canonicalProfileUrl(baseUrl(), p.slug);
+    const canonical = canonicalProfileUrl(appUrl(), p.slug);
     const u = await storage.getUserBySlug(p.slug);
     const data = u ? `\n    ${publicDataScript(publicProfile(u, await storage.listCategories(u.id)))}` : "";
     // og:url garde l'adresse de réservation : Facebook ouvre celle-là, pas la canonique.
-    const seoHead = buildSeoHead(p, bookingPath ? `${baseUrl()}${bookingPath}` : canonical, canonical, { noindex: !!bookingPath }) + data;
+    const seoHead = buildSeoHead(p, bookingPath ? `${appUrl()}${bookingPath}` : canonical, canonical, { noindex: !!bookingPath }) + data;
     const seoBody = bookingPath ? "" : renderProfileBody(p);
     if (!isProd) {
       // Dev : le HTML doit passer par vite.transformIndexHtml (setupVite, en aval)
@@ -539,7 +539,7 @@ export function registerSeoRoutes(app: Express, clientDir?: string) {
     if (!isProd) return next();
     // L'accueil ne dépend de la base que pour un nombre : il s'affiche sans elle.
     const count = await storage.listPublicProfilesForSeo().then((l) => l.filter(isIndexable).length, () => 0);
-    const base = baseUrl();
+    const base = appUrl();
     const head = [
       `<link rel="canonical" href="${esc(base)}/" />`,
       `<script type="application/ld+json">${JSON.stringify(buildHomeJsonLd(base)).replace(/</g, "\\u003c")}</script>`,

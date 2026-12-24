@@ -7,6 +7,7 @@
 import { useMemo } from "react";
 import { Download, QrCode as QrIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { triggerDownload } from "@/lib/download";
 import { encodeQr, qrToSvg, type QrCode, type QrEcc } from "@shared/qrcode";
 
 export function QrCodeImage({ value, size = 192, ecc = "M", className = "", alt }: {
@@ -14,17 +15,6 @@ export function QrCodeImage({ value, size = 192, ecc = "M", className = "", alt 
 }) {
   const src = useMemo(() => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrToSvg(encodeQr(value, { ecc })))}`, [value, ecc]);
   return <img src={src} width={size} height={size} alt={alt} className={`rounded-md border bg-white ${className}`} style={{ imageRendering: "pixelated" }} />;
-}
-
-function download(name: string, blob: Blob) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** PNG net pour l'impression : ~1 200 px de côté, marge de 4 modules. */
@@ -61,11 +51,11 @@ export function QrCodeCard({ url, fileName, compact = false }: { url: string; fi
           </p>
           <div className={`flex flex-wrap gap-2 ${compact ? "justify-center" : ""}`}>
             <Button variant="outline" size="sm" data-testid="button-qr-png"
-              onClick={async () => { const b = await pngBlob(qr); if (b) download(`${fileName}.png`, b); }}>
+              onClick={async () => { const b = await pngBlob(qr); if (b) triggerDownload(`${fileName}.png`, b); }}>
               <Download /> PNG
             </Button>
             <Button variant="outline" size="sm" data-testid="button-qr-svg"
-              onClick={() => download(`${fileName}.svg`, new Blob([qrToSvg(qr)], { type: "image/svg+xml" }))}>
+              onClick={() => triggerDownload(`${fileName}.svg`, new Blob([qrToSvg(qr)], { type: "image/svg+xml" }))}>
               <Download /> SVG (imprimeur)
             </Button>
           </div>

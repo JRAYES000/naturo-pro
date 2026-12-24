@@ -12,7 +12,7 @@ import { Field } from "@/components/Field";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { useBackGuard } from "@/hooks/use-back-guard";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -89,13 +89,12 @@ export function NotesImportDialog({ clientId, open, onClose }: { clientId: numbe
   const update = (key: number, patch: Partial<Item>) => setItems((list) => list && list.map((c) => (c.key === key ? { ...c, ...patch } : c)));
 
   async function close() {
-    if (save.isPending) return false;
-    if ((items?.length || text.trim()) && !(await discard())) return false;
+    if (save.isPending) return;
+    if ((items?.length || text.trim()) && !(await discard())) return;
     reset();
     onClose();
-    return true;
   }
-  useBackGuard(open, close);
+  useUnsavedGuard(open && !!items?.length, { back: false });
 
   const filled = items?.filter(isFilled) ?? [];
   const future = filled.some((c) => c.date && c.date > today);

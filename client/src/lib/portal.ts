@@ -21,13 +21,15 @@ const cabinetDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { ti
  * doit payer. Un avoir n'attend rien d'elle : pas d'état.
  */
 export function clientDocumentStatus(
-  doc: { docType: string; status: string; dueDate?: number | null },
+  doc: { docType: string; status: string; dueDate?: number | null; dueCents?: number },
   now: number = Date.now(),
 ): StatusMeta | null {
   if (doc.docType === "avoir") return null;
   if (doc.docType === "devis") return QUOTE[doc.status] ?? QUOTE.sent;
   if (doc.status === "paid") return { label: "Réglée", className: DONE };
   if (doc.status === "cancelled") return { label: "Annulée", className: NEUTRAL };
+  // Acompte et avoirs couvrent toute la facture.
+  if (doc.dueCents === 0) return { label: "Rien à régler", className: NEUTRAL };
   // Le jour de l'échéance, elle est encore à temps.
   if (doc.dueDate && cabinetDay(doc.dueDate) < cabinetDay(now)) return { label: "En retard", className: LATE };
   return { label: "À régler", className: DUE };

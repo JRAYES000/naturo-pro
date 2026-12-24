@@ -18,6 +18,7 @@ import { Autosave } from "@/lib/autosave";
 import { OFFLINE_MESSAGE, type ApiError } from "@/lib/api-error";
 import { useAuth } from "@/lib/auth";
 import { formatDay, formatTime } from "@/lib/format";
+import { mergePending } from "@/lib/note-conflict";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Appointment, Client, ConsultationNote } from "@shared/schema";
 
@@ -42,27 +43,39 @@ type NoteRef = { appointmentId: number } | { noteId: number };
 const noteUrl = (ref: NoteRef) => ("noteId" in ref ? `/api/notes/${ref.noteId}` : `/api/appointments/${ref.appointmentId}/note`);
 const noteKey = (ref: NoteRef) => ("noteId" in ref ? ["/api/notes", ref.noteId] : ["/api/appointments", ref.appointmentId, "note"]);
 
+interface Editing {
+  saver: Autosave<Draft>;
+  /** Texte du serveur que cet appareil a lu : il lui dit si la rubrique a changé ailleurs entre-temps. */
+  base: Draft;
+}
+
 /**
  * Un enregistreur par note, gardé quand la page se ferme : l'envoi du dernier texte se termine en
  * arrière-plan, et une saisie refusée se retrouve à la réouverture au lieu de disparaître.
  */
-const savers = new Map<string, Autosave<Draft>>();
-function saverFor(ref: NoteRef): Autosave<Draft> {
+const open = new Map<string, Editing>();
+function editingOf(ref: NoteRef): Editing {
   const url = noteUrl(ref);
-  const known = savers.get(url);
+  const known = open.get(url);
   if (known) return known;
-  const saver = new Autosave<Draft>(async (changes) => {
-    const saved = await (await apiRequest("noteId" in ref ? "PATCH" : "POST", url, changes)).json();
-    queryClient.setQueryData(noteKey(ref), saved);
-    if (saved?.clientId) void queryClient.invalidateQueries({ queryKey: ["/api/clients", saved.clientId, "notes"] });
-  });
-  savers.set(url, saver);
-  return saver;
+  const only = (from: Draft, keys: object) => Object.fromEntries(Object.keys(keys).map((k) => [k, from[k as keyof Draft]]));
+  const editing: Editing = {
+    base: toDraft(null),
+    saver: new Autosave<Draft>(async (changes) => {
+      const saved = await (await apiRequest("noteId" in ref ? "PATCH" : "POST", url, { ...changes, base: only(editing.base, changes) })).json();
+      editing.base = { ...editing.base, ...only(toDraft(saved), changes) };
+      queryClient.setQueryData(noteKey(ref), saved);
+      if (saved?.clientId) void queryClient.invalidateQueries({ queryKey: ["/api/clients", saved.clientId, "notes"] });
+    }),
+  };
+  open.set(url, editing);
+  return editing;
 }
 
 function ConsultationNotePage(ref: NoteRef) {
   const url = noteUrl(ref);
-  const saver = saverFor(ref);
+  const editing = editingOf(ref);
+  const { saver } = editing;
   const { status, savedAt, error: saveError } = useSyncExternalStore(saver.subscribe, saver.getState);
   const confirm = useConfirm();
 
@@ -82,8 +95,12 @@ function ConsultationNotePage(ref: NoteRef) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const loaded = note.isSuccess && note.isFetchedAfterMount && !note.isFetching;
   useEffect(() => {
-    if (loaded && !draft) setDraft({ ...toDraft(note.data), ...saver.pending });
-  }, [loaded, draft, note.data, saver]);
+    if (!loaded || draft) return;
+    const server = toDraft(note.data);
+    // Une rubrique pas encore partie garde sa base : c'est elle qui révèle un changement fait ailleurs.
+    editing.base = { ...server, ...Object.fromEntries(Object.keys(saver.pending).map((k) => [k, editing.base[k as keyof Draft]])) };
+    setDraft({ ...server, ...saver.pending });
+  }, [loaded, draft, note.data, saver, editing]);
 
   const appointmentId = "appointmentId" in ref ? ref.appointmentId : null;
   const { data: appt } = useQuery<Appointment>({ queryKey: ["/api/appointments", appointmentId], enabled: appointmentId !== null });
@@ -144,6 +161,17 @@ function ConsultationNotePage(ref: NoteRef) {
   function onChange(key: keyof Draft, value: string) {
     setDraft((prev) => prev && { ...prev, [key]: value });
     saver.edit({ [key]: value });
+  }
+
+  /** Note modifiée ailleurs : les deux textes se suivent, rien n'est perdu, et l'enregistrement repart. */
+  const conflict = (saveError as ApiError | null)?.code === "NOTE_CONFLICT";
+  function onMerge() {
+    const server = toDraft((saveError as ApiError).body.note);
+    const merged = mergePending(server, saver.pending, editing.base);
+    editing.base = server;
+    setDraft({ ...server, ...merged });
+    saver.edit(merged);
+    void saver.flush();
   }
 
   const back = clientId ? { href: `/app/clients/${clientId}`, label: "Fiche cliente" } : { href: "/app/agenda", label: "Agenda" };
@@ -218,14 +246,17 @@ function ConsultationNotePage(ref: NoteRef) {
           )}
         </div>
 
-        <SaveStatus status={status} savedAt={savedAt} error={saveError} onRetry={() => void saver.flush()} />
+        <SaveStatus
+          status={status} savedAt={savedAt} error={saveError}
+          action={conflict ? { label: "Réunir les deux textes", run: onMerge } : { label: "Réessayer", run: () => void saver.flush() }}
+        />
       </div>
     </AppLayout>
   );
 }
 
 /** État de l'enregistrement, visible où qu'on écrive dans la page. */
-function SaveStatus({ status, savedAt, error, onRetry }: Autosave<Draft>["state"] & { onRetry: () => void }) {
+function SaveStatus({ status, savedAt, error, action }: Autosave<Draft>["state"] & { action: { label: string; run: () => void } }) {
   return (
     <div className="surface-overlay sticky bottom-3 z-30 mt-4 flex w-fit max-w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-4 py-2 text-sm" data-testid="status-save">
       <span className="flex min-w-0 items-center gap-2" role="status" aria-live="polite">
@@ -242,7 +273,7 @@ function SaveStatus({ status, savedAt, error, onRetry }: Autosave<Draft>["state"
           <><Cloud className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /> Enregistrement automatique</>
         )}
       </span>
-      {status === "error" && <Button size="sm" variant="outline" onClick={onRetry} data-testid="button-retry-save">Réessayer</Button>}
+      {status === "error" && <Button size="sm" variant="outline" onClick={action.run} data-testid="button-retry-save">{action.label}</Button>}
     </div>
   );
 }

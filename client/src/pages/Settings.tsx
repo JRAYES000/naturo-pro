@@ -295,7 +295,7 @@ export default function Settings() {
 
           <Section id="facturation">
             {user.hasFullAccess ? <EInvoicingStatus /> : <LeftoverSuperPdp />}
-            <BillingCard form={form} toggle={toggle} />
+            <BillingCard form={form} toggle={toggle} fullAccess={!!user.hasFullAccess} />
           </Section>
 
           <Section id="connexions">

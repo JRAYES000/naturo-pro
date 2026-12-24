@@ -35,14 +35,9 @@ function embeddedData(slug: string): PublicData | undefined {
   }
 }
 
-/** Deux nouveaux essais pour une coupure ou une panne ; une page dépubliée ne revient pas en réessayant. */
-export const retryTransient = (count: number, error: Error & { status?: number }) =>
-  count < 2 && (error.status === undefined || error.status >= 500);
-
 /** Fiche publique d'une praticienne ; `_self` sur son sous-domaine. */
 export const publicQuery = (slug: string) => ({
   queryKey: ["/api/public", slug],
   queryFn: async (): Promise<PublicData> => (await apiRequest("GET", `/api/public/${encodeURIComponent(slug)}`)).json(),
-  retry: retryTransient,
   placeholderData: () => embeddedData(slug),
 });

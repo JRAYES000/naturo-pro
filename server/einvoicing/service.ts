@@ -151,7 +151,7 @@ export async function syncAllStatuses(): Promise<void> {
       const r = await syncStatuses(conn);
       if (r.updated) console.log(`[einvoicing] user=${conn.userId} ${r.updated} statut(s) mis à jour`);
     } catch (e: any) {
-      console.error(`[einvoicing] user=${conn.userId}:`, e?.message || e);
+      console.error(`[einvoicing] user=${conn.userId}:`, errorSummary(e));
       await storage.updateEInvoicingConnection(conn.id, { lastError: String(e?.message || e).slice(0, 500) } as any).catch(() => undefined);
     }
   }

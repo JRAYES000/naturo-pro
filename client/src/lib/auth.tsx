@@ -25,6 +25,8 @@ export type AuthUser = {
   subscriptionStatus?: string | null;
   createdAt?: number;
   onboardingCompletedAt?: number | null;
+  /** Liste « Bien démarrer » masquée pour de bon. */
+  onboardingChecklistHiddenAt?: number | null;
   daysUntilTrialEnds?: number;
   /** Lot 1 — calculé par le serveur (publicUser) : abonné ou essai en cours. */
   hasFullAccess?: boolean;
@@ -61,8 +63,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Au retour sur l'onglet : une session fermée ailleurs se voit avant de commencer à écrire,
     // et une reconnexion faite dans un autre onglet est reprise ici.
     refetchOnWindowFocus: (query) => (query.state.data === null ? "always" : true),
-    // Le serveur redémarre à chaque mise en ligne.
-    retry: 2,
   });
 
   // Un autre compte a pris la place dans un autre onglet : repartir d'une page vierge.
@@ -113,9 +113,8 @@ export function needsOnboarding(user: AuthUser): boolean {
 /** Page demandée avant la connexion, rouverte juste après. En mémoire : rien ne reste dans le navigateur. */
 let requestedRoute: string | null = null;
 
-export function takeRequestedRoute(user: AuthUser): string {
-  // Le tableau de bord fait partie de l'abonnement : un compte gratuit arrive sur son agenda.
-  const route = requestedRoute ?? (user.hasFullAccess === false ? "/app/agenda" : "/app");
+export function takeRequestedRoute(): string {
+  const route = requestedRoute ?? "/app";
   requestedRoute = null;
   return route;
 }

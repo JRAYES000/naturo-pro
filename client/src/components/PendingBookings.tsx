@@ -116,6 +116,9 @@ export function PendingBookings() {
   });
   const { data: cats = [] } = useQuery<AppointmentCategory[]>({ queryKey: ["/api/categories"], enabled: pending.length > 0 });
   const decision = useBookingDecision();
+  // Les plus proches d'abord ; au-delà de trois, le reste de la journée passerait sous l'écran.
+  const [all, setAll] = useState(false);
+  const shown = all || pending.length <= 4 ? pending : pending.slice(0, 3);
 
   if (pending.length === 0) return decision.dialog;
 
@@ -126,7 +129,7 @@ export function PendingBookings() {
         {pending.length === 1 ? "1 demande de rendez-vous à valider" : `${pending.length} demandes de rendez-vous à valider`}
       </h2>
       <ul className="mt-2 divide-y divide-border">
-        {pending.map((a) => (
+        {shown.map((a) => (
           <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0" data-testid={`pending-${a.id}`}>
             <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -150,6 +153,11 @@ export function PendingBookings() {
           </li>
         ))}
       </ul>
+      {shown.length < pending.length && (
+        <Button variant="ghost" size="sm" className="mt-2 text-primary" onClick={() => setAll(true)} data-testid="button-show-all-pending">
+          Voir les {pending.length - shown.length} autres
+        </Button>
+      )}
       {decision.dialog}
     </section>
   );

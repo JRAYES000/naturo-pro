@@ -10,8 +10,9 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
-import { completeJson, AI_DAILY_LIMIT } from "../mistral";
-import { zonedDateKey } from "../timezone";
+import { errorSummary } from "../errors";
+import { completeJson } from "../mistral";
+import { AI_LIMIT_MESSAGE, reserveAiCredit } from "./helpers/ai-credit";
 import { SOLUTION_CATEGORIES, SAFETY_KEYS, serializeSafety, serializeList } from "@shared/solutions";
 import { buildSolutionDraftMessages, parseSolutionDraft } from "../solutions-ai";
 import { zodMessage } from "../zod-message";
@@ -68,17 +69,19 @@ export function registerSolutionRoutes(app: Express): void {
   app.post("/api/solutions/ai-draft", requireAuth, async (req: AuthedRequest, res) => {
     const parsed = draftBodySchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Indiquez le nom de la solution." });
-    const day = zonedDateKey(Date.now());
-    if ((await storage.incrementAiChatUsage(req.userId!, day)) > AI_DAILY_LIMIT) {
-      return res.status(429).json({ message: `Limite quotidienne atteinte (${AI_DAILY_LIMIT} générations/jour). Réessayez demain.` });
-    }
+    const credit = await reserveAiCredit(req.userId!);
+    if (!credit.ok) return res.status(429).json({ message: AI_LIMIT_MESSAGE });
     try {
       const raw = await completeJson(buildSolutionDraftMessages(parsed.data.name, parsed.data.category), { maxTokens: 1200 });
       const draft = parseSolutionDraft(raw);
-      if (!draft) return res.status(422).json({ message: "L'IA n'a pas su proposer de fiche, complétez-la vous-même." });
+      if (!draft) {
+        await credit.refund();
+        return res.status(422).json({ message: "L'IA n'a pas su proposer de fiche, complétez-la vous-même." });
+      }
       res.json(draft);
     } catch (e: any) {
-      console.error("[solutions-ai-draft]", e?.message || e);
+      await credit.refund();
+      console.error("[solutions-ai-draft]", errorSummary(e));
       res.status(e?.status === 503 ? 503 : 502).json({ message: "La proposition a échoué, réessayez dans un instant." });
     }
   });

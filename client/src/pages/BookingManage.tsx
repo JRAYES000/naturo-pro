@@ -22,7 +22,6 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/hooks/use-toast";
 import { brandThemeVars } from "@/lib/brand-theme";
 import { durationLabel, formatDateHeureCabinet, publicPrice } from "@/lib/format";
-import { retryTransient } from "@/lib/public-data";
 import { apiRequest } from "@/lib/queryClient";
 
 interface ManageData {
@@ -87,7 +86,6 @@ function ManageSlotPicker({ token, horizonDays, onSelect }: { token: string; hor
   const { data, isLoading, error, refetch } = useQuery<{ slotsByDay: Record<string, string[]> }>({
     queryKey: ["/api/public/manage", token, "slots", dayKey(from)],
     queryFn: async () => (await apiRequest("GET", `/api/public/manage/${token}/slots?from=${dayKey(from)}&to=${dayKey(to)}`)).json(),
-    retry: retryTransient,
   });
   const slotsByDay = data?.slotsByDay ?? {};
   const days = Object.keys(slotsByDay).sort();
@@ -166,7 +164,6 @@ export default function BookingManage() {
   const { data, isLoading, error, refetch } = useQuery<ManageData>({
     queryKey,
     queryFn: async () => (await apiRequest("GET", `/api/public/manage/${token}`)).json(),
-    retry: retryTransient,
     enabled: !!token,
   });
 

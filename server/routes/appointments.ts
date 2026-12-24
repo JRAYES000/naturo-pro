@@ -10,8 +10,9 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage, serialiserParUser } from "../storage";
 import { requireAuth, type AuthedRequest } from "../auth";
-import type { Appointment, User } from "@shared/schema-active";
+import type { Appointment, ConsultationNote, User } from "@shared/schema-active";
 import { appointmentPlace } from "@shared/appointment-place";
+import { appointmentInvoiceAmounts } from "@shared/invoice-amounts";
 import { hasFullAccess } from "@shared/plan-access";
 import { occurrenceStarts } from "@shared/recurrence";
 import { syncApptAndSave, syncApptToGoogle, RAPPELS_A_ZERO } from "./helpers/google-sync";
@@ -20,6 +21,7 @@ import { notifyClientOfChange } from "./helpers/appointment-notice";
 import { formatRdvDate } from "../email";
 import { appointmentIcs, sendBookingConfirmationEmail, sendBookingRefusedEmail } from "./helpers/email-sending";
 import { zodMessage } from "../zod-message";
+import { errorSummary } from "../errors";
 
 // Mass-assignment whitelists (Phase 3 Lot 1 — security hardening).
 // Ces schémas Zod limitent les champs modifiables via PATCH/POST, empêchant
@@ -68,6 +70,23 @@ const noteContentSchema = z.object({
   suivi: z.string().nullable().optional(),
   notesLibres: z.string().nullable().optional(),
 }).strict();
+
+/**
+ * `base` : rubriques telles que l'appareil les a lues à l'ouverture. Changées depuis par un autre
+ * appareil, elles ne sont pas écrasées. Facultatif : sans lui, le dernier enregistrement l'emporte.
+ */
+const noteWriteSchema = noteContentSchema.extend({ base: noteContentSchema.optional() });
+type NoteContent = z.infer<typeof noteContentSchema>;
+
+/** Première rubrique envoyée dont le texte a changé entre-temps ailleurs, ou rien. */
+function noteConflict(current: NoteContent, sent: NoteContent, base?: NoteContent): keyof NoteContent | undefined {
+  return base && (Object.keys(sent) as (keyof NoteContent)[]).find((k) =>
+    k in base && (current[k] ?? "") !== (base[k] ?? "") && (current[k] ?? "") !== (sent[k] ?? ""));
+}
+
+/** La note du serveur accompagne le refus : l'écran propose de réunir les deux textes. */
+const noteConflictBody = (field: keyof NoteContent, note: ConsultationNote) =>
+  ({ message: "Cette note a été modifiée depuis un autre appareil.", code: "NOTE_CONFLICT", field, note });
 
 /**
  * Vérifie que le client et la prestation référencés appartiennent BIEN au praticien.
@@ -125,7 +144,7 @@ async function apresAcceptation(user: User | undefined, appt: Appointment): Prom
   a = await syncApptAndSave("create", a);
   if (user && a.clientEmail) {
     const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
-    void sendBookingConfirmationEmail(user, a, cat).catch((e) => console.error("[booking-accept]", e));
+    void sendBookingConfirmationEmail(user, a, cat).catch((e) => console.error("[booking-accept]", errorSummary(e)));
   }
   return a;
 }
@@ -136,10 +155,13 @@ async function factureAutomatique(user: User | undefined, appt: Appointment): Pr
   if (!user?.autoInvoiceOnCompleted || !hasFullAccess(user)) return undefined;
   try {
     if (await storage.getInvoiceByAppointment(appt.userId, appt.id)) return undefined;
+    // Séance offerte ou sans tarif : un brouillon à 0 € ne se règle pas et s'accumulerait dans « À faire ».
+    const cat = appt.categoryId ? await storage.getCategory(appt.categoryId) : null;
+    if (!appointmentInvoiceAmounts(appt, cat?.priceCents).priceCents) return undefined;
     await createInvoiceFromAppointment(appt.userId, appt, user);
     return "created";
   } catch (e: any) {
-    console.error("[auto-invoice]", e?.message || e);
+    console.error("[auto-invoice]", errorSummary(e));
     return "failed";
   }
 }
@@ -292,7 +314,7 @@ export function registerAppointmentRoutes(app: Express): void {
     const updated = await storage.updateAppointment(id, { status: "cancelled" } as any);
     const user = await storage.getUserById(req.userId!);
     const cat = a.categoryId ? await storage.getCategory(a.categoryId) : null;
-    if (user) void sendBookingRefusedEmail(user, a, cat, parsed.data.message).catch((e) => console.error("[booking-refuse]", e));
+    if (user) void sendBookingRefusedEmail(user, a, cat, parsed.data.message).catch((e) => console.error("[booking-refuse]", errorSummary(e)));
     res.json(updated);
   });
 
@@ -307,9 +329,7 @@ export function registerAppointmentRoutes(app: Express): void {
     const apptId = Number(req.params.id);
     const a = await storage.getAppointment(apptId);
     if (!a || a.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
-    // base : rubriques telles qu'elles étaient à l'ouverture. Changées depuis un autre appareil, elles
-    // ne sont pas écrasées. Facultatif : sans lui, le dernier enregistrement l'emporte.
-    const parsed = noteContentSchema.extend({ base: noteContentSchema.optional() }).safeParse(req.body);
+    const parsed = noteWriteSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
     const { base, ...contenu } = parsed.data;
     // Un enregistrement à la fois : deux simultanés créaient deux notes, dont une seule restait visible.
@@ -321,16 +341,13 @@ export function registerAppointmentRoutes(app: Express): void {
           ...contenu, appointmentId: apptId, clientId: a.clientId ?? null, userId: req.userId!, createdAt: tnow, updatedAt: tnow,
         } as any) };
       }
-      const conflit = base && (Object.keys(contenu) as (keyof typeof contenu)[]).find((k) =>
-        k in base && (existing[k] ?? "") !== (base[k] ?? "") && (existing[k] ?? "") !== (contenu[k] ?? ""));
+      const conflit = noteConflict(existing, contenu, base);
       if (conflit) return { conflit, note: existing };
       return { note: await storage.updateNote(existing.id, {
         ...contenu, clientId: existing.clientId ?? a.clientId ?? null, updatedAt: tnow,
       } as any) };
     });
-    if (conflit) {
-      return res.status(409).json({ message: "Cette note a été modifiée depuis un autre appareil.", code: "NOTE_CONFLICT", field: conflit, note });
-    }
+    if (conflit) return res.status(409).json(noteConflictBody(conflit, note));
     res.json(note);
   });
   // Une note dont le rendez-vous a disparu reste lisible par son propre identifiant.
@@ -341,11 +358,19 @@ export function registerAppointmentRoutes(app: Express): void {
   });
   app.patch("/api/notes/:id", requireAuth, async (req: AuthedRequest, res) => {
     const id = Number(req.params.id);
-    const n = await storage.getNote(id);
-    if (!n || n.userId !== req.userId) return res.status(404).json({ message: "Introuvable" });
-    const parsed = noteContentSchema.safeParse(req.body);
+    const parsed = noteWriteSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json(zodMessage(parsed.error));
-    res.json(await storage.updateNote(id, { ...parsed.data, updatedAt: Date.now() } as any));
+    const { base, ...contenu } = parsed.data;
+    const { conflit, note } = await serialiserParUser(req.userId!, async () => {
+      const existing = await storage.getNote(id);
+      if (!existing || existing.userId !== req.userId) return { note: undefined };
+      const conflit = noteConflict(existing, contenu, base);
+      if (conflit) return { conflit, note: existing };
+      return { note: await storage.updateNote(id, { ...contenu, updatedAt: Date.now() } as any) };
+    });
+    if (!note) return res.status(404).json({ message: "Introuvable" });
+    if (conflit) return res.status(409).json(noteConflictBody(conflit, note));
+    res.json(note);
   });
 
   // ---------- EXPORT ICS ----------

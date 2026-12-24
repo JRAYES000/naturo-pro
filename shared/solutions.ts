@@ -284,6 +284,13 @@ export function ageLimitOf(contraindications: string | null | undefined): number
   return ages.length ? Math.max(...ages) : null;
 }
 
+/** Âge minimal de la fiche que la cliente n'a pas atteint ; `null` sinon, ou si l'un des deux est inconnu. */
+export function unmetAgeLimit(contraindications: string | null | undefined, dateOfBirth: string | null | undefined, now: Date = new Date()): number | null {
+  const limit = ageLimitOf(contraindications);
+  const age = ageFromBirthDate(dateOfBirth, now);
+  return limit !== null && age !== null && age < limit ? limit : null;
+}
+
 /**
  * Critères qui concernent une cliente : traitements repérés dans `currentTreatments` et dans les
  * antécédents, épilepsie, grossesse ou allaitement en cours, enfant (< 12 ans).

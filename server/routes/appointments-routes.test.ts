@@ -123,6 +123,9 @@ test("note : une seule par rendez-vous, rattachée à la fiche, sans écraser l'
   assert.equal(conflit.status, 409);
   assert.equal(conflit.data.note.motif, "Sommeil");
   assert.equal((await api("POST", `/api/appointments/${a.id}/note`, { bilan: "Calme", base: { bilan: null } })).status, 200);
+  const { id } = conflit.data.note;
+  assert.equal((await api("PATCH", `/api/notes/${id}`, { motif: "Digestion", base: { motif: "v3" } })).status, 409, "même garde par l'identifiant de la note");
+  assert.equal((await api("PATCH", `/api/notes/${id}`, { motif: "Digestion", base: { motif: "Sommeil" } })).data.motif, "Digestion");
 });
 
 test("facture automatique : créée une fois, et jamais sur un compte gratuit", async () => {
@@ -130,6 +133,10 @@ test("facture automatique : créée une fois, et jamais sur un compte gratuit", 
   const cat = await storage.createCategory({ userId, name: "Bilan", durationMinutes: 60, priceCents: 7000, color: "#186749" } as any);
   const a = await creer({ categoryId: cat.id });
   assert.equal((await api("PATCH", `/api/appointments/${a.id}`, { status: "completed" })).data.autoInvoice, "created");
+  const offerte = await storage.createCategory({ userId, name: "Appel découverte", durationMinutes: 15, priceCents: 0, color: "#186749" } as any);
+  const gratuit = await creer({ categoryId: offerte.id });
+  assert.equal((await api("PATCH", `/api/appointments/${gratuit.id}`, { status: "completed" })).data.autoInvoice, undefined);
+  assert.equal(await storage.getInvoiceByAppointment(gratuit.userId, gratuit.id), undefined, "une séance offerte créait un brouillon à 0 €");
   await storage.updateUser(userId, { plan: "free" } as any);
   const b = await creer({ categoryId: cat.id });
   assert.equal((await api("PATCH", `/api/appointments/${b.id}`, { status: "completed" })).data.autoInvoice, undefined);

@@ -11,6 +11,8 @@ test("facture : la cliente lit si elle doit payer", () => {
   assert.equal(label("facture", "sent", Date.UTC(2026, 11, 20)), "En retard");
   assert.equal(label("facture", "paid", Date.UTC(2026, 11, 20)), "Réglée");
   assert.equal(label("facture", "cancelled", Date.UTC(2026, 11, 20)), "Annulée");
+  const credited = { docType: "facture", status: "sent", dueDate: Date.UTC(2026, 11, 20), dueCents: 0 };
+  assert.equal(clientDocumentStatus(credited, NOW)?.label, "Rien à régler", "un avoir couvre toute la facture");
 });
 
 test("devis et avoir", () => {

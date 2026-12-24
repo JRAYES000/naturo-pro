@@ -12,6 +12,7 @@
 import { storage } from "./storage";
 import type { NaturalSolution } from "@shared/schema-active";
 import { enrichFiche, type EnrichedFields } from "./solutions-enrich";
+import { errorSummary } from "./errors";
 
 export interface SeedSolution {
   name: string;
@@ -220,6 +221,6 @@ export async function seedNaturalSolutions(store: SolutionSeedStore = storage): 
     if (added > 0) console.log(`[seed] base de solutions : ${added} nouvelle(s) fiche(s) globale(s) ajoutée(s)`);
     if (updated > 0) console.log(`[seed] base de solutions : ${updated} fiche(s) globale(s) enrichie(s)`);
   } catch (e: any) {
-    console.warn("[seed] seedNaturalSolutions échoué (best-effort):", e?.message || e);
+    console.warn("[seed] seedNaturalSolutions échoué (best-effort):", errorSummary(e));
   }
 }

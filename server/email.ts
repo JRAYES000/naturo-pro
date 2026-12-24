@@ -9,6 +9,7 @@ import { APP_TZ } from "./timezone";
 import { escapeHtml } from "./html-shell";
 import { emailButtons, emailShell, FOOTER_REPLY, FOOTER_SYSTEM } from "./email-templates/defaults";
 import { subjectText } from "./email-templates/render";
+import { errorSummary } from "./errors";
 
 // Cache des instances Resend par clé (une praticienne = une clé)
 const resendCache = new Map<string, Resend>();
@@ -72,7 +73,7 @@ async function noteResult(cfg: EmailConfig, res: SendResult): Promise<void> {
     const { storage } = await import("./storage");
     await storage.recordEmailResult(cfg.ownerId, res.ok ? null : sendErrorMessage(res.error, cfg.provider !== "emailit"));
   } catch (e: any) {
-    console.error(`[email] état d'envoi non noté user=${cfg.ownerId} :`, e?.message || e);
+    console.error(`[email] état d'envoi non noté user=${cfg.ownerId} :`, errorSummary(e));
   }
 }
 

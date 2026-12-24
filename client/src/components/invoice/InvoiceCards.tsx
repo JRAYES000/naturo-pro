@@ -33,7 +33,7 @@ export function ComplianceCard({ issues }: { issues: ComplianceIssue[] }) {
               <span>
                 {i.message}
                 {i.where === "reglages" && (
-                  <> <Link href="/app/settings" className="font-semibold text-primary hover:underline">Ouvrir Paramètres</Link></>
+                  <> <Link href="/app/settings?section=facturation" className="font-semibold text-primary hover:underline">Ouvrir Paramètres</Link></>
                 )}
               </span>
             </li>

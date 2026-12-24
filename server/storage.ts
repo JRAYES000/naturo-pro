@@ -159,7 +159,7 @@ export async function backfillLegacyDiscussions(): Promise<void> {
     }
     if (orphans.length) console.log(`[db][backfill] ${orphans.length} fil(s) legacy → « Discussion générale »`);
   } catch (e: any) {
-    console.warn("[db][backfill] discussions legacy (best-effort) :", e?.message || e);
+    console.warn("[db][backfill] discussions legacy (best-effort) :", errorSummary(e));
   }
 }
 

@@ -7,6 +7,7 @@
  * buildAnglesPrompt, FORMAT_TEMPLATES.
  */
 import { stripMarkdown } from "@shared/markdown";
+import { appUrl } from "./app-url";
 import { streamCompletion, LLM_MODEL } from "./mistral";
 
 export type Channel = "instagram" | "facebook";
@@ -80,9 +81,8 @@ export const FORMAT_TEMPLATES: Record<ContentFormat, string> = {
 
 /** Construit le CTA + lien de réservation, avec repli si la page publique n'est pas active. */
 export function buildBookingCta(user: { slug?: string | null; publicPageEnabled?: boolean | null }): string {
-  const base = process.env.PUBLIC_URL || "http://localhost:5000";
   if (user.slug && user.publicPageEnabled) {
-    return `Pour un accompagnement personnalisé, réserve ta séance découverte 👉 ${base}/p/${user.slug}`;
+    return `Pour un accompagnement personnalisé, réserve ta séance découverte 👉 ${appUrl()}/p/${user.slug}`;
   }
   return "Invite chaleureusement à réserver une séance découverte (n'invente PAS de lien : la praticienne doit activer sa page publique de réservation pour insérer son lien automatiquement).";
 }

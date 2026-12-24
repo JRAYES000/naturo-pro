@@ -29,8 +29,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useCopy } from "@/hooks/use-copy";
 import { useToast } from "@/hooks/use-toast";
-import { useBackGuard } from "@/hooks/use-back-guard";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
+import { remainingLabel } from "@/lib/package-form";
 import { useAuth } from "@/lib/auth";
 import { clientChanges, clientForm, noteDate, type ClientEdits } from "@/lib/client-file";
 import { formatDay } from "@/lib/format";
@@ -124,11 +124,6 @@ function ClientFile({ cid }: { cid: number }) {
   const changes = client ? clientChanges(client, edits, fullAccess) : {};
   const dirty = Object.keys(changes).length > 0;
   useUnsavedGuard(dirty);
-  useBackGuard(dirty, async () => {
-    const leave = await confirm({ title: "Quitter sans enregistrer ?", description: "Les modifications de cette fiche seront perdues.", confirmLabel: "Quitter sans enregistrer", cancelLabel: "Rester sur la fiche", destructive: true });
-    if (leave) window.history.back();
-    return leave;
-  });
 
   const failed = (title: string) => (e: Error) => toast({ title, description: e.message, variant: "destructive" });
   const refresh = (part: string) => queryClient.invalidateQueries({ queryKey: ["/api/clients", cid, part] });
@@ -427,9 +422,9 @@ function ClientFile({ cid }: { cid: number }) {
                         <Link href={withIntent("/app/forfaits", { id: p.id })} className={ROW}>
                           <span className="min-w-0">
                             <span className="line-clamp-2 font-bold [overflow-wrap:anywhere]">{p.name}</span>
-                            <span className="block text-sm text-muted-foreground">{p.usedSessions} / {p.totalSessions} séances utilisées</span>
+                            <span className="block text-sm text-muted-foreground">{remainingLabel(p)}</span>
                           </span>
-                          <StatusBadge domain="availability" status={p.usedSessions >= p.totalSessions ? "inactive" : "active"} label={p.usedSessions >= p.totalSessions ? "Épuisé" : "En cours"} />
+                          <StatusBadge domain="availability" status={p.usedSessions >= p.totalSessions ? "inactive" : "active"} label={p.usedSessions >= p.totalSessions ? "Terminé" : "En cours"} />
                         </Link>
                       </li>
                     ))}

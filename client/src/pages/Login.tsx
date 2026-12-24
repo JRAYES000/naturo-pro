@@ -37,7 +37,7 @@ export default function Login() {
   // Session ouverte, à l'instant ou depuis un passage précédent : on n'a rien à demander.
   useEffect(() => {
     if (!user) return;
-    navigate(needsOnboarding(user) ? "/app/onboarding" : takeRequestedRoute(user), { replace: true });
+    navigate(needsOnboarding(user) ? "/app/onboarding" : takeRequestedRoute(), { replace: true });
   }, [user, navigate]);
 
   async function onSubmit(values: z.infer<typeof schema>) {

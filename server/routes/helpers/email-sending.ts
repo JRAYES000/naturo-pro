@@ -18,6 +18,7 @@ import { appUrl } from "../../app-url";
 import { appointmentMinutes, appointmentVars, bookingLink, manageLink } from "../../email-templates/appointment-vars";
 import { appointmentPlace } from "@shared/appointment-place";
 import { formatPrice } from "@shared/format";
+import { errorSummary } from "../../errors";
 
 /** Clé Resend de la praticienne, si elle en a une. */
 export function getEmailConfigForUser(u: any): EmailConfig | null {
@@ -99,7 +100,7 @@ async function sendAppointmentMail(kind: "confirmation" | "cancellation", user: 
     try {
       vars.cancelLink = manageLink(await storage.ensureCancelToken(appt.id));
     } catch (e: any) {
-      console.warn(`[booking-${kind}] lien de gestion absent, rdv=${appt.id} :`, e?.message);
+      console.warn(`[booking-${kind}] lien de gestion absent, rdv=${appt.id} :`, errorSummary(e));
     }
   }
   const mail = await renderUserTemplate(user.id, kind, vars, { note });

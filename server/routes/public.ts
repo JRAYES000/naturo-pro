@@ -30,6 +30,7 @@ import { bookingRules, clampSlotWindow, creneauProposable, creneauxLibres } from
 import { creerRdvDepuisSessionPayee } from "./helpers/stripe-booking";
 import { escapeHtmlMin, htmlFeedbackPage, type FeedbackAction } from "./helpers/html";
 import type { RouteContext } from "./_context";
+import { errorSummary } from "../errors";
 
 export { bookingRules, clampSlotWindow, computeSlotsByDay, isDateBlocked, isSlotBlocked } from "./helpers/booking-slots";
 
@@ -156,9 +157,9 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
 
     // Un e-mail en échec ne bloque jamais la réservation.
     void (rules.requiresApproval ? sendBookingPendingEmail : sendBookingConfirmationEmail)(u, appt, cat)
-      .catch((e) => console.error("[booking-confirm]", e?.message || e));
+      .catch((e) => console.error("[booking-confirm]", errorSummary(e)));
     void sendNewBookingNotificationEmail(u, appt, cat, { depositNotRequested })
-      .catch((e) => console.error("[booking-notif]", e?.message || e));
+      .catch((e) => console.error("[booking-notif]", errorSummary(e)));
 
     // Ni fiche ni jeton Google : la visiteuse n'a pas à savoir si elle est déjà connue du cabinet.
     res.json({
@@ -222,7 +223,7 @@ export function registerPublicRoutes(app: Express, ctx: RouteContext): void {
       r = await creerRdvDepuisSessionPayee(u, session);
     } catch (e: any) {
       // Session non marquée : le rattrapage réessaie toutes les 30 minutes.
-      console.error("[pay/success] création du rendez-vous:", e?.message || e);
+      console.error("[pay/success] création du rendez-vous:", errorSummary(e));
       return page(503, "warning", "Paiement reçu, confirmation en cours",
         "Votre paiement est bien arrivé. L'enregistrement du rendez-vous prend un peu plus de temps que prévu. <strong>Ne payez pas une seconde fois.</strong>",
         [{ href: req.originalUrl, label: "Actualiser" }]);

@@ -28,6 +28,7 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth";
 import { triggerDownload } from "@/lib/download";
+import { zonedDateKey } from "@shared/zoned-time";
 import { consumeIntent } from "@/lib/url-intent";
 import {
   clientStatus, clientsToCsv, countByFilter, filterAndSort, IMPORT_TEMPLATE_CSV, normalize, relativeDay,
@@ -102,8 +103,7 @@ export default function Clients() {
   }
 
   function exportCsv() {
-    const stamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(`clients-${stamp}.csv`, clientsToCsv(shown as any, appts));
+    triggerDownload(`clients-${zonedDateKey(Date.now())}.csv`, clientsToCsv(shown as any, appts));
     toast({ title: "Export prêt", description: `${shown.length} fiche${shown.length > 1 ? "s" : ""} : coordonnées et rendez-vous, sans donnée de santé.` });
   }
 

@@ -7,7 +7,7 @@
  * Logique pure (filtres, nettoyage, calendrier, modèles) : `@/lib/programmes`.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   Plus, Pencil, Trash2, FileText, Download, X, Leaf, Copy as CopyIcon, AlertTriangle, Search,
@@ -33,11 +33,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
-import { useBackGuard } from "@/hooks/use-back-guard";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { consumeIntent } from "@/lib/url-intent";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { filterSolutions } from "@/lib/solutions-filter";
-import { detectClientRisks, safetyAlerts, parseSafety, solutionsMentioned, SAFETY_LABELS, type SafetyAlert } from "@shared/solutions";
+import {
+  ageFromBirthDate, detectClientRisks, hasUnrecognizedTreatments, parseSafety, safetyAlerts, solutionsMentioned, unmetAgeLimit,
+  SAFETY_LABELS, type SafetyAlert,
+} from "@shared/solutions";
 import {
   type ProgramSection, type ProgramListItem, type StatusFilter, type SortKey, type ProgramTemplate,
   parseSections, filterPrograms, countByStatus, cleanSections, untitledSectionsWithContent,
@@ -142,8 +145,8 @@ function TemplatePicker({ onPick }: { onPick: (t: ProgramTemplate) => void }) {
   );
 }
 
-/** « Contre-indiqué : Anticoagulants · Prudence : Thyroïde ». */
-function AlertLabels({ alerts }: { alerts: SafetyAlert[] }) {
+/** « Contre-indiqué : Anticoagulants · Prudence : Thyroïde · Déconseillé avant 18 ans ». */
+function AlertLabels({ alerts, minAge }: { alerts: SafetyAlert[]; minAge: number | null }) {
   const ci = alerts.filter(a => a.level === "ci").map(a => SAFETY_LABELS[a.key]);
   const pr = alerts.filter(a => a.level === "prudence").map(a => SAFETY_LABELS[a.key]);
   return (
@@ -151,6 +154,7 @@ function AlertLabels({ alerts }: { alerts: SafetyAlert[] }) {
       {ci.length > 0 && <span className="text-red-700 dark:text-red-300">Contre-indiqué : {ci.join(", ")}</span>}
       {ci.length > 0 && pr.length > 0 && " · "}
       {pr.length > 0 && <span>Prudence : {pr.join(", ")}</span>}
+      {minAge !== null && <span>{alerts.length > 0 && " · "}Déconseillé avant {minAge} ans</span>}
     </>
   );
 }
@@ -188,6 +192,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
   const currentSnapshot = JSON.stringify([title, clientId, status, startDate, sections]);
   const [initialSnapshot] = useState(currentSnapshot);
   const dirty = currentSnapshot !== initialSnapshot;
+  useUnsavedGuard(dirty, { back: false });
 
   const sortedClients = useMemo(
     () => [...clients].sort((a, b) => `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`, "fr")),
@@ -217,13 +222,18 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
   const clientRisks = useMemo(() => (client ? detectClientRisks(client) : []), [client]);
   const riskKeys = useMemo(() => clientRisks.map(r => r.key), [clientRisks]);
   // Traitements saisis dont aucun mot n'est connu : le silence passerait pour un feu vert.
-  const untracked = !!client?.currentTreatments?.trim() && detectClientRisks({ currentTreatments: client.currentTreatments }).length === 0;
+  const untracked = hasUnrecognizedTreatments(client?.currentTreatments);
+  /** Ce que la fiche d'une solution signale pour cette cliente. */
+  const alertsFor = useCallback((sol: NaturalSolution) => ({
+    alerts: safetyAlerts(parseSafety(sol.safety), riskKeys),
+    minAge: unmetAgeLimit(sol.contraindications, client?.dateOfBirth),
+  }), [riskKeys, client]);
   const programAlerts = useMemo(() => {
-    if (!riskKeys.length) return [];
+    if (!client) return [];
     return solutionsMentioned(sections.flatMap(s => s.items), solutions)
-      .map(sol => ({ sol, alerts: safetyAlerts(parseSafety(sol.safety), riskKeys) }))
-      .filter(x => x.alerts.length > 0);
-  }, [riskKeys, sections, solutions]);
+      .map(sol => ({ sol, ...alertsFor(sol) }))
+      .filter(x => x.alerts.length > 0 || x.minAge !== null);
+  }, [client, alertsFor, sections, solutions]);
 
   function insertSolution(sectionIdx: number, sol: NaturalSolution) {
     const full = sol.usageNotes ? `${sol.name} : ${sol.usageNotes}` : sol.name;
@@ -397,20 +407,20 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
         </p>
       )}
 
-      {client && clientRisks.length > 0 && (
+      {client && (clientRisks.length > 0 || programAlerts.length > 0) && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 space-y-1.5 -mt-1 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200" data-testid="panel-client-risks">
           <p className="flex items-start gap-1.5">
             <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span>
               <strong>À surveiller pour {client.firstName} :</strong>{" "}
-              {clientRisks.map(r => `${SAFETY_LABELS[r.key]} (${r.reasons.join(", ")})`).join(" · ")}
+              {clientRisks.map(r => `${SAFETY_LABELS[r.key]} (${r.reasons.join(", ")})`).join(" · ") || `${ageFromBirthDate(client.dateOfBirth)} ans`}
             </span>
           </p>
           {programAlerts.length > 0 ? (
             <ul className="pl-6 space-y-0.5" data-testid="list-program-alerts">
-              {programAlerts.map(({ sol, alerts }) => (
+              {programAlerts.map(({ sol, alerts, minAge }) => (
                 <li key={sol.id}>
-                  <strong>{sol.name}</strong> : <AlertLabels alerts={alerts} />
+                  <strong>{sol.name}</strong> : <AlertLabels alerts={alerts} minAge={minAge} />
                 </li>
               ))}
             </ul>
@@ -425,6 +435,11 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
         <p className="flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-300" data-testid="text-treatments-unknown">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           Traitements non reconnus automatiquement : vérifiez les précautions vous-même.
+        </p>
+      )}
+      {client && !untracked && clientRisks.length === 0 && programAlerts.length === 0 && (
+        <p className="text-sm text-muted-foreground" data-testid="text-no-risk">
+          Rien de repéré dans la fiche de {client.firstName}. Grossesse ou allaitement en cours ? Notez-le dans ses antécédents pour être alertée.
         </p>
       )}
 
@@ -656,7 +671,7 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
           </div>
           <div className="flex-1 overflow-y-auto px-6 pb-4 space-y-2">
             {pickerResults.map((s) => {
-              const alerts = safetyAlerts(parseSafety(s.safety), riskKeys);
+              const { alerts, minAge } = alertsFor(s);
               return (
               <button
                 key={s.id}
@@ -669,9 +684,9 @@ function ProgramEditor({ initial, template, forClient, clients, onClose, onDupli
                   <span className="font-semibold">{s.name}</span>
                   <span className="text-xs text-muted-foreground border rounded-sm px-1 py-0.5">{s.category}</span>
                 </div>
-                {alerts.length > 0 && (
-                  <p className={`text-xs font-semibold mt-1 ${alerts[0].level === "ci" ? "text-red-700 dark:text-red-300" : "text-amber-800 dark:text-amber-300"}`} data-testid={`picker-alert-${s.id}`}>
-                    <AlertLabels alerts={alerts} />
+                {(alerts.length > 0 || minAge !== null) && (
+                  <p className={`text-xs font-semibold mt-1 ${alerts[0]?.level === "ci" ? "text-red-700 dark:text-red-300" : "text-amber-800 dark:text-amber-300"}`} data-testid={`picker-alert-${s.id}`}>
+                    <AlertLabels alerts={alerts} minAge={minAge} />
                   </p>
                 )}
                 {s.properties && <p className="text-xs text-muted-foreground mt-1">{s.properties}</p>}
@@ -879,12 +894,9 @@ function ProgrammesPage() {
     setEditing(null);
   }
   async function requestClose() {
-    if (canLeaveRef.current && !(await canLeaveRef.current())) return false;
+    if (canLeaveRef.current && !(await canLeaveRef.current())) return;
     closeEditor();
-    return true;
   }
-  // Au téléphone, le geste « retour » ferme la fenêtre au lieu de quitter la page avec la saisie.
-  useBackGuard(editing !== null, requestClose);
 
   const editorTitle = editing === "pick"
     ? "Choisir un modèle"

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   deriveSafety, parseSafety, serializeSafety, parseList, serializeList,
   detectClientRisks, ageFromBirthDate, safetyAlerts, solutionsMentioned,
-  hasUnrecognizedTreatments, ageLimitOf, type SafetyKey,
+  hasUnrecognizedTreatments, ageLimitOf, unmetAgeLimit, type SafetyKey,
 } from "./solutions";
 
 test("deriveSafety — exclusion = ci, sinon prudence, par phrase", () => {
@@ -131,6 +131,10 @@ test("hasUnrecognizedTreatments — signale un silence qui ne vaut pas feu vert"
 test("ageLimitOf — l'âge écrit dans la fiche, le plus élevé", () => {
   assert.equal(ageLimitOf("Interdit aux moins de 18 ans. Prudence < 6 ans."), 18);
   assert.equal(ageLimitOf("Grossesse"), null);
+  const now = new Date(2026, 9, 19);
+  assert.equal(unmetAgeLimit("Interdit aux moins de 18 ans", "2011-05-02", now), 18, "15 ans");
+  assert.equal(unmetAgeLimit("Prudence < 6 ans", "2011-05-02", now), null);
+  assert.equal(unmetAgeLimit("Interdit aux moins de 18 ans", null, now), null, "âge inconnu");
 });
 
 test("solutionsMentioned — chaque conseil se lit seul, un aliment n'est pas une huile essentielle", () => {
