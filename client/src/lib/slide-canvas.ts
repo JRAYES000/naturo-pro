@@ -414,7 +414,8 @@ export async function renderCarouselSlides(
     }
 
     const blob = await canvasToPng(canvas);
-    out.push({ index: i, blob, url: URL.createObjectURL(blob), truncated });
+    // Un corps trop long a pu être coupé avant le dessin, à la mise en slides.
+    out.push({ index: i, blob, url: URL.createObjectURL(blob), truncated: truncated || /…$/.test(deck.slides[i].body ?? "") });
   }
   return out;
 }

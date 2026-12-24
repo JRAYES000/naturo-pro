@@ -3,7 +3,7 @@ import { useQuery, useMutation, useIsMutating } from "@tanstack/react-query";
 import {
   Sparkles, Copy, Check, Save, Send, Loader2, Trash2, Image as ImageIcon, Download, Instagram, Facebook,
   Layers, Film, Smartphone, Users, Hash, Shuffle, RotateCcw, Pencil, Search, CircleStop, ArrowRight, Repeat,
-  Lightbulb, CalendarDays, List, ChevronLeft, ChevronRight, Undo2, MoreHorizontal, TriangleAlert, type LucideIcon,
+  Lightbulb, CalendarDays, List, ChevronLeft, ChevronRight, Undo2, MoreHorizontal, TriangleAlert, Eye, type LucideIcon,
 } from "lucide-react";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
@@ -26,6 +26,7 @@ import { useCopy } from "@/hooks/use-copy";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { renderCarouselSlides, buildCaptionFile, compressBackground, type CarouselDeck, type RenderedSlide } from "@/lib/slide-canvas";
 import { createZip, triggerDownload, type ZipEntry } from "@/lib/zip";
 import { useAuth } from "@/lib/auth";
@@ -45,10 +46,10 @@ const STATUS_LABELS: Record<string, string> = { brouillon: "Brouillon", a_publie
 const STATUS_ORDER = ["brouillon", "a_publier", "publie"] as const;
 
 const FORMAT_LABELS: Record<ContentFormat, string> = {
-  carrousel: "Carrousel Instagram",
+  carrousel: "Carrousel",
   reel: "Script de Reel",
   story: "Story",
-  post_groupe: "Post groupe Facebook",
+  post_groupe: "Post de groupe",
   legende: "Légende + hashtags",
 };
 const FORMATS: { id: ContentFormat; label: string; hint: string; icon: LucideIcon }[] = [
@@ -180,6 +181,7 @@ function StudioContenu() {
     if (voice) { setTone(voice.marketingTone ?? ""); setAudience(voice.marketingAudience ?? ""); }
   }, [voice?.marketingTone, voice?.marketingAudience]);
   const voiceDirty = !!voice && (tone !== (voice.marketingTone ?? "") || audience !== (voice.marketingAudience ?? ""));
+  useUnsavedGuard(voiceDirty);
   const voiceMut = useMutation({
     mutationFn: async () => apiRequest("PUT", "/api/content/profile", { marketingTone: tone || null, marketingAudience: audience || null }),
     onSuccess: async () => { toast({ title: "Voix enregistrée", description: "Elle sera utilisée pour vos prochaines générations.", variant: "success" }); await queryClient.invalidateQueries({ queryKey: ["/api/content/profile"] }); },
@@ -488,7 +490,7 @@ function StudioContenu() {
                   {remaining === null ? null
                     : quotaReached ? <span className="font-semibold text-destructive">Limite du jour atteinte ({usage!.dailyLimit} demandes à l'IA). Elle se remet à zéro demain.</span>
                     : <>Il vous reste <strong className="text-foreground">{remaining}</strong> demande{remaining > 1 ? "s" : ""} à l'IA aujourd'hui</>}
-                  <span className="hidden lg:inline">{remaining === null || quotaReached ? "" : " · "}{quotaReached ? "" : "Ctrl + Entrée"}</span>
+                  {quotaReached ? null : <span className="hidden lg:block">Raccourci : Ctrl + Entrée</span>}
                 </p>
               </div>
 
@@ -534,7 +536,7 @@ function StudioContenu() {
                             {copied ? <Check /> : <Copy />} {copied ? "Copié" : "Copier"}
                           </Button>
                           <Button variant="outline" size="sm" onClick={() => setEditing((v) => !v)} aria-pressed={editing} data-testid="button-edit-result">
-                            <Pencil /> {editing ? "Aperçu" : "Modifier"}
+                            {editing ? <Eye /> : <Pencil />} {editing ? "Aperçu" : "Modifier"}
                           </Button>
                           <Button variant="outline" size="sm" disabled={!canGenerate} onClick={() => void generate()} data-testid="button-regenerate">
                             <RotateCcw /> Autre version
@@ -981,6 +983,7 @@ const PostCard = memo(function PostCard({ post: p, dateReset, practitionerName, 
   const long = plain.length > 420 || plain.split("\n").length > 7;
   const ChannelIcon = p.channel === "facebook" ? Facebook : Instagram;
   const changed = editBody !== p.body || editTitle.trim() !== p.title;
+  useUnsavedGuard(editing && changed);
   const published = p.status === "publie";
   const overdue = isOverdue(p);
 
@@ -998,9 +1001,9 @@ const PostCard = memo(function PostCard({ post: p, dateReset, practitionerName, 
             ) : null}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full items-center gap-2 sm:w-auto">
           <Select value={p.status} onValueChange={onStatus}>
-            <SelectTrigger className="h-8 w-[130px] text-xs tactile:h-11" aria-label="Statut" data-testid={`select-status-${p.id}`}><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-8 min-w-0 flex-1 text-xs sm:w-[130px] sm:flex-none tactile:h-11" aria-label="Statut" data-testid={`select-status-${p.id}`}><SelectValue /></SelectTrigger>
             <SelectContent>
               {STATUS_ORDER.map((s) => <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>)}
             </SelectContent>
@@ -1010,7 +1013,7 @@ const PostCard = memo(function PostCard({ post: p, dateReset, practitionerName, 
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Plus d'actions" data-testid={`button-more-${p.id}`}><MoreHorizontal /></Button>
+              <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label="Plus d'actions" data-testid={`button-more-${p.id}`}><MoreHorizontal /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
               <DropdownMenuItem onSelect={onEdit} data-testid={`button-edit-${p.id}`}><Pencil /> Modifier</DropdownMenuItem>

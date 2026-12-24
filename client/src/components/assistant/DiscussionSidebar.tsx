@@ -69,7 +69,7 @@ export function DiscussionList({
       <div className="relative">
         <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
         <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Rechercher…" aria-label="Rechercher dans les discussions"
-          className="h-9 w-full rounded-md border border-border bg-card pl-8 pr-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 tactile:text-base" data-testid="input-filter-discussions" />
+          className="h-9 w-full rounded-md border border-border bg-card pl-8 pr-3 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring tactile:h-11 tactile:text-base" data-testid="input-filter-discussions" />
       </div>
 
       {q.length >= 2 && filter.trim().length >= 2 && (
