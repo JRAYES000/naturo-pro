@@ -6,6 +6,7 @@
 //                   Super PDP : interrogation par curseur, cf. cron).
 // reportPayment   : statut « Encaissée » (fr:212) quand une facture transmise est réglée.
 // ─────────────────────────────────────────────────────────────────────────────
+import { errorSummary, isRejectedValueError } from "../errors";
 import { storage } from "../storage";
 import type { EInvoicingConnection, Invoice } from "@shared/schema-active";
 import { buildPractitionerSnapshot, generateInvoicePdf } from "../invoices";
@@ -127,8 +128,14 @@ export async function syncStatuses(conn: EInvoicingConnection): Promise<{ events
       cursor = Math.max(cursor ?? 0, ev.id);
       const inv = await storage.getInvoiceByEInvoiceId(conn.userId, String(ev.invoice_id));
       if (!inv) continue; // facture reçue ou déposée hors de l'app
-      await storage.updateInvoice(inv.id, invoicePatchFromEvent(ev) as any);
-      updated++;
+      try {
+        await storage.updateInvoice(inv.id, invoicePatchFromEvent(ev) as any);
+        updated++;
+      } catch (e) {
+        // Donnée refusée par la base : ce statut est perdu, pas les suivants. Une base coupée, elle, arrête tout.
+        if (!isRejectedValueError(e)) throw e;
+        console.error(`[einvoicing] événement ${ev.id} ignoré :`, errorSummary(e));
+      }
     }
     if (!has_after || data.length === 0) break;
   }

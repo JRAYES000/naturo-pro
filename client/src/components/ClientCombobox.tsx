@@ -51,7 +51,7 @@ export function ClientCombobox({ clients, value, onChange, emptyLabel = "Nouvell
               {clients.filter((c) => !c.archivedAt || String(c.id) === value).map((c) => (
                 <CommandItem
                   key={c.id}
-                  value={`${c.firstName} ${c.lastName} ${c.email || ""} ${c.id}`}
+                  value={`${c.firstName} ${c.lastName} ${c.email || ""} ${c.companyName || ""} ${c.id}`}
                   onSelect={() => pick(String(c.id))}
                   data-testid={`client-option-${c.id}`}
                 >

@@ -87,6 +87,8 @@ export function CompanyLookup({
             className="flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
+              // La fenêtre est dans l'arbre React du formulaire de la page : sans cela, Entrée l'enverrait aussi.
+              e.stopPropagation();
               void search();
             }}
           >
@@ -94,10 +96,11 @@ export function CompanyLookup({
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="552 032 534 ou nom de l'entreprise"
+              aria-label="SIREN, SIRET ou nom de l'entreprise"
               autoFocus
               data-testid="input-company-lookup"
             />
-            <Button type="submit" disabled={pending} data-testid="button-company-lookup-search">
+            <Button type="submit" disabled={pending} aria-label="Rechercher" data-testid="button-company-lookup-search">
               {pending ? <Loader2 className="animate-spin" /> : <Search />}
             </Button>
           </form>

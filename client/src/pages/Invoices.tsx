@@ -1,438 +1,390 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Link } from "wouter";
-import { Plus, Receipt, Download, FileText, CheckCircle2, Inbox, Send } from "lucide-react";
+import { Link, useLocation } from "wouter";
+import { Download, FileDown, FileText, Inbox, MoreHorizontal, Plus, Receipt, Send } from "lucide-react";
+import { canMarkPaid, isSettledByCredit, outstandingCents, receiptsIn, receivedCents, refundsDueCents, signedTotalCents } from "@shared/invoice-amounts";
+import { yearOf, yearRange } from "@shared/cabinet-period";
 import { AppLayout } from "@/components/AppLayout";
-import { HelpNote, HelpTip } from "@/components/HelpNote";
-import { StatBand, StatCell } from "@/components/StatBand";
-import { PageHeader } from "@/components/PageHeader";
+import type { EInvoicingStatusData } from "@/components/EInvoicingStatus";
 import { EmptyState } from "@/components/EmptyState";
+import { FeatureGate } from "@/components/FeatureGate";
+import { HelpNote, HelpTip } from "@/components/HelpNote";
+import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
+import { PageHeader } from "@/components/PageHeader";
+import { StatBand, StatCell } from "@/components/StatBand";
 import { StatusBadge } from "@/components/StatusBadge";
+import { OverdueBadge } from "@/components/invoice/OverdueBadge";
+import { PaymentFields } from "@/components/invoice/PaymentFields";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { useConfirm } from "@/hooks/use-confirm";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { formatPrice } from "@/lib/format";
-import type { Invoice } from "@shared/schema";
 import { useAuth } from "@/lib/auth";
-import { FeatureGate } from "@/components/FeatureGate";
-import type { EInvoicingStatusData } from "@/components/EInvoicingStatus";
-
-function formatDateShort(ms: number | null | undefined) {
-  if (!ms) return "—";
-  return new Date(ms).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
-}
-
-function canMarkPaid(status: string) {
-  return status !== "paid" && status !== "cancelled";
-}
+import { fromDateInput, invalidateBilling, toDateInput } from "@/lib/billing";
+import { formatDateCabinet, formatPrice } from "@/lib/format";
+import {
+  clientOf, filtersFromIntent, matchesFilters, NO_FILTERS, statusDisplay, withBalances, type InvoiceRow, type ListedInvoice,
+} from "@/lib/invoices-list";
+import { apiRequest } from "@/lib/queryClient";
+import { consumeIntent } from "@/lib/url-intent";
 
 /** Brouillon : numéro provisoire, le numéro légal est attribué à l'émission. */
-function isDraftNumber(n: string) {
-  return n.startsWith("BROUILLON-");
-}
-
-function docLabel(inv: Invoice) {
-  return isDraftNumber(inv.number) ? "Brouillon" : inv.number;
-}
-
-/** Montant signé : un avoir vient en déduction. */
-function signed(inv: Invoice) {
-  return (inv as any).docType === "avoir" ? -Math.abs(inv.totalCents || 0) : (inv.totalCents || 0);
-}
+const isDraftNumber = (n: string) => n.startsWith("BROUILLON-");
+const docLabel = (i: InvoiceRow) => (isDraftNumber(i.number) ? "Brouillon" : i.number);
 
 /** Facture transmise par la plateforme agréée : icône, rouge si échec. */
-function EInvoiceMark({ inv }: { inv: Invoice }) {
-  const i = inv as any;
-  if (!i.einvoiceStatus) return null;
+function EInvoiceMark({ inv }: { inv: InvoiceRow }) {
+  if (!inv.einvoiceStatus) return null;
+  const label = `Facture électronique : ${inv.einvoiceStatusLabel || inv.einvoiceStatus}`;
   return (
-    <span title={`Facture électronique : ${i.einvoiceStatusLabel || i.einvoiceStatus}`} className={`ml-1.5 inline-flex align-middle ${i.einvoiceError ? "text-destructive" : "text-emerald-600"}`} data-testid={`icon-einvoice-${inv.id}`}>
-      <Send className="h-3.5 w-3.5" />
+    <span title={label} role="img" aria-label={label} className={`inline-flex ${inv.einvoiceError ? "text-destructive" : "text-emerald-600"}`} data-testid={`icon-einvoice-${inv.id}`}>
+      <Send className="h-3.5 w-3.5" aria-hidden="true" />
     </span>
   );
 }
 
-function DocTypeBadge({ inv }: { inv: Invoice }) {
-  const t = (inv as any).docType || "invoice";
-  if (t === "devis") return <span className="ml-2 inline-block px-1.5 py-0.5 rounded-sm bg-sky-100 text-sky-700 text-xs font-semibold align-middle">Devis</span>;
-  if (t === "avoir") return <span className="ml-2 inline-block px-1.5 py-0.5 rounded-sm bg-violet-100 text-violet-700 text-xs font-semibold align-middle">Avoir</span>;
-  return null;
+function DocTypeBadge({ inv }: { inv: InvoiceRow }) {
+  const label = { devis: "Devis", avoir: "Avoir" }[inv.docType || "invoice"];
+  return label ? <span className="rounded-sm bg-muted px-1.5 py-0.5 text-xs font-semibold text-muted-foreground">{label}</span> : null;
 }
 
-function MobileInvoiceCard({
-  inv,
-  onMarkPaid,
-  markPaidPending,
-}: {
-  inv: Invoice;
-  onMarkPaid: () => void;
-  markPaidPending: boolean;
-}) {
-  const clientName = `${inv.clientFirstName || ""} ${inv.clientLastName || ""}`.trim();
+/** Statut, et retard ou solde par avoir s'il y a lieu. */
+function InvoiceState({ inv }: { inv: ListedInvoice }) {
   return (
-    <div className="card-naturo" data-testid={`card-invoice-${inv.id}`}>
-      <div className="flex items-start justify-between gap-2">
-        <span>
-          <Link href={`/app/invoices/${inv.id}`} className={`font-bold text-heading hover:underline ${isDraftNumber(inv.number) ? "italic" : ""}`}>
-            {docLabel(inv)}
-          </Link>
-          <DocTypeBadge inv={inv} />
-        </span>
-        <StatusBadge domain={(inv as any).docType === "devis" ? "quote" : "invoice"} status={inv.status} />
-      </div>
-      <div className="mt-1 text-sm text-muted-foreground">
-        {(inv as any).clientCompanyName || clientName || "—"} · {isDraftNumber(inv.number) ? "non émise" : formatDateShort(inv.issueDate)}
-      </div>
-      <div className="mt-2 font-bold text-lg text-heading">
-        {formatPrice(signed(inv))}
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <a
-          href={`/api/invoices/${inv.id}/pdf`}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 h-11 min-h-[44px] px-3 rounded-lg text-sm font-bold border border-input hover:bg-secondary"
-          data-testid={`button-pdf-${inv.id}`}
-        >
-          <Download className="h-4 w-4" /> PDF
-        </a>
-        <Link
-          href={`/app/invoices/${inv.id}`}
-          className="inline-flex items-center gap-1 h-11 min-h-[44px] px-3 rounded-lg text-sm font-bold border border-input hover:bg-secondary"
-          data-testid={`button-open-${inv.id}`}
-        >
-          <FileText className="h-4 w-4" /> Ouvrir
-        </Link>
-        {canMarkPaid(inv.status) && (
-          <button
-            type="button"
-            onClick={onMarkPaid}
-            disabled={markPaidPending}
-            className="inline-flex items-center gap-1 h-11 min-h-[44px] px-3 rounded-lg text-sm font-bold border border-primary/30 text-primary hover:bg-primary/10 disabled:opacity-60"
-            data-testid={`button-mark-paid-${inv.id}`}
-          >
-            <CheckCircle2 className="h-4 w-4" /> Marquer payée
-          </button>
-        )}
-      </div>
-    </div>
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      {inv.lateDays > 0
+        ? <OverdueBadge days={inv.lateDays} testid={`text-overdue-${inv.id}`} />
+        : <StatusBadge {...statusDisplay(inv)} status={inv.status} />}
+      {isSettledByCredit(inv, inv.creditedCents) && <span className="text-xs text-muted-foreground">Soldée par avoir</span>}
+    </span>
   );
 }
 
-function InvoicesPage() {
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [typeFilter, setTypeFilter] = useState<string>("all");
-  const [search, setSearch] = useState("");
-  const { toast } = useToast();
-  const confirm = useConfirm();
+const payLabel = (i: InvoiceRow) =>
+  i.docType === "avoir" ? "Marquer remboursé" : i.status === "draft" ? "Émettre et marquer payée" : "Marquer payée";
+const canConvert = (i: InvoiceRow) => i.docType === "devis" && i.status === "accepted" && !i.convertedInvoiceId;
 
-  const { data: invoices = [], isLoading } = useQuery<Invoice[]>({
-    queryKey: ["/api/invoices"],
+type RowProps = { inv: ListedInvoice; busy: boolean; onPay: (inv: ListedInvoice) => void; onConvert: (inv: ListedInvoice) => void };
+
+/** L'action du document, s'il en attend une. Sa place reste vide sinon : aucune autre ne la prend. */
+function RowAction({ inv, busy, onPay, onConvert }: RowProps) {
+  if (canConvert(inv)) {
+    return <Button variant="outline" size="sm" disabled={busy} onClick={() => onConvert(inv)} data-testid={`button-convert-${inv.id}`}>Convertir en facture</Button>;
+  }
+  if (!canMarkPaid(inv, inv.creditedCents)) return null;
+  return <Button variant="outline" size="sm" disabled={busy} onClick={() => onPay(inv)} data-testid={`button-mark-paid-${inv.id}`}>{inv.status === "draft" ? "Émettre et payer" : payLabel(inv)}</Button>;
+}
+
+function MobileInvoiceCard(props: RowProps) {
+  const { inv } = props;
+  // Brouillon : l'émission demande une relecture, elle se fait dans la facture.
+  const action = inv.status !== "draft" && RowAction(props);
+  return (
+    <li className="card-naturo relative p-4" data-testid={`card-invoice-${inv.id}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <Link href={`/app/invoices/${inv.id}`} className="font-bold text-heading after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring" data-testid={`button-open-${inv.id}`}>
+            {docLabel(inv)}
+          </Link>
+          <DocTypeBadge inv={inv} />
+          <EInvoiceMark inv={inv} />
+        </div>
+        <p className="shrink-0 font-bold tabular-nums text-heading">{formatPrice(signedTotalCents(inv))}</p>
+      </div>
+      <p className="mt-0.5 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+        {clientOf(inv) || "Sans nom"} · {isDraftNumber(inv.number) ? "non émise" : formatDateCabinet(inv.issueDate)}
+      </p>
+      <div className="mt-2 flex items-center gap-2">
+        <InvoiceState inv={inv} />
+        <div className="relative z-10 ml-auto flex items-center gap-1">
+          {action}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label={`Autres actions, ${docLabel(inv)}`} data-testid={`button-menu-${inv.id}`}><MoreHorizontal /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem asChild>
+                <a href={`/api/invoices/${inv.id}/pdf`} target="_blank" rel="noreferrer" data-testid={`button-pdf-${inv.id}`}><Download /> Ouvrir le PDF</a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild><Link href={`/app/invoices/${inv.id}`}><FileText /> Ouvrir le document</Link></DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/** Mode et date demandés à chaque règlement : le livre des recettes attend les deux. */
+function PaymentDialog({ inv, onClose }: { inv: ListedInvoice; onClose: () => void }) {
+  const { toast } = useToast();
+  const [payment, setPayment] = useState({ method: inv.paymentMethod || "", date: toDateInput(inv.paidAt || Date.now()) });
+  const draft = inv.status === "draft";
+  const pay = useMutation({
+    mutationFn: async () => (await apiRequest("PATCH", `/api/invoices/${inv.id}`, {
+      status: "paid", paymentMethod: payment.method || null, paidAt: fromDateInput(payment.date) ?? Date.now(),
+    })).json(),
+    onSuccess: (data: InvoiceRow) => {
+      invalidateBilling();
+      toast({ title: inv.docType === "avoir" ? "Avoir marqué remboursé" : draft ? `Facture ${data.number} émise et payée` : "Facture marquée payée", variant: "success" });
+      onClose();
+    },
+    onError: (e: Error) => { invalidateBilling(); toast({ title: "Règlement non enregistré", description: e.message, variant: "destructive" }); },
   });
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{payLabel(inv)}</DialogTitle>
+          <DialogDescription>
+            {docLabel(inv)}{clientOf(inv) ? `, ${clientOf(inv)}` : ""} : {formatPrice(Math.abs(inv.totalCents))}.
+            {draft && " La facture reçoit son numéro définitif et ne pourra plus être modifiée."}
+            {inv.einvoiceExternalId && inv.docType !== "avoir" && " L'encaissement sera aussi déclaré à la plateforme agréée."}
+          </DialogDescription>
+        </DialogHeader>
+        <PaymentFields method={payment.method} date={payment.date} refund={inv.docType === "avoir"} onChange={(p) => setPayment((v) => ({ ...v, ...p }))} />
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Annuler</Button>
+          <Button onClick={() => pay.mutate()} disabled={pay.isPending} data-testid="button-confirm-payment">{pay.isPending ? "Enregistrement…" : payLabel(inv)}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Fichiers comptables d'une année entière, y compris la précédente au moment de déclarer. */
+function ExportMenu({ invoices }: { invoices: InvoiceRow[] }) {
+  const current = yearOf(Date.now());
+  const [year, setYear] = useState(current);
+  const first = invoices.reduce((min, i) => Math.min(min, yearOf(i.paidAt ?? i.issueDate), yearOf(i.issueDate)), current);
+  const { from, to } = yearRange(year);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" data-testid="button-export-menu"><FileDown /> Exporter</Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-[70vh] w-72 overflow-y-auto">
+        <DropdownMenuLabel>Année à exporter</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={String(year)} onValueChange={(y) => setYear(Number(y))}>
+          {Array.from({ length: Math.min(10, current - first + 1) }, (_, i) => current - i).map((y) => (
+            <DropdownMenuRadioItem key={y} value={String(y)} onSelect={(e) => e.preventDefault()} data-testid={`export-year-${y}`}>{y}</DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <a href={`/api/stats/recettes.csv?from=${from}&to=${to}`} data-testid="button-export-csv"><Download /> Livre des recettes {year} (CSV)</a>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <a href={`/api/stats/ventes.csv?from=${from}&to=${to}`} data-testid="button-export-ventes"><Download /> Journal des ventes {year} (CSV)</a>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const STATUS_OPTIONS: Array<[string, string]> = [
+  ["all", "Tous les statuts"], ["late", "En retard"], ["draft", "Brouillon"], ["issued", "Émise"], ["sent", "Envoyée"], ["paid", "Payée"],
+  ["cancelled", "Annulée"], ["accepted", "Devis accepté"], ["refused", "Devis refusé"], ["expired", "Devis expiré"],
+];
+const TYPE_OPTIONS: Array<[string, string]> = [["all", "Tous les documents"], ["invoice", "Factures"], ["avoir", "Avoirs"], ["devis", "Devis"]];
+
+function InvoicesPage() {
+  const [filters, setFilters] = useState(() => filtersFromIntent(consumeIntent().filter));
+  const [paying, setPaying] = useState<ListedInvoice | null>(null);
+  const [, navigate] = useLocation();
+  const { toast } = useToast();
+
+  const { data: invoices = [], isLoading, error, refetch } = useQuery<InvoiceRow[]>({ queryKey: ["/api/invoices"] });
   const { data: einvoicing } = useQuery<EInvoicingStatusData>({ queryKey: ["/api/einvoicing/status"] });
 
-  const markPaidMut = useMutation({
-    mutationFn: async (id: number) =>
-      apiRequest("PATCH", `/api/invoices/${id}`, { status: "paid", paidAt: Date.now() }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-      toast({ title: "Facture marqu\u00e9e comme pay\u00e9e", variant: "success" });
+  const convert = useMutation({
+    mutationFn: async (id: number) => (await apiRequest("POST", `/api/invoices/${id}/convert`, {})).json(),
+    onSuccess: (created: { id: number }) => {
+      toast({ title: "Brouillon de facture créé", description: "Relisez-le puis émettez-le. Le devis est conservé.", variant: "success" });
+      navigate(`/app/invoices/${created.id}`);
     },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
+    onError: (e: Error) => toast({ title: "Conversion impossible", description: e.message, variant: "destructive" }),
+    onSettled: invalidateBilling,
   });
 
-  async function handleMarkPaid(inv: Invoice) {
-    const ok = await confirm({
-      title: isDraftNumber(inv.number)
-        ? "Émettre ce brouillon et le marquer payé ?"
-        : `Marquer la facture N° ${inv.number} comme payée ?`,
-      description: isDraftNumber(inv.number)
-        ? "La facture recevra son numéro définitif et la date de paiement sera fixée à aujourd'hui."
-        : "La date de paiement sera fixée à aujourd'hui.",
-      confirmLabel: "Oui, marquer pay\u00e9e",
-      cancelLabel: "Annuler",
-    });
-    if (!ok) return;
-    markPaidMut.mutate(inv.id);
-  }
-
-  const filtered = useMemo(() => {
-    return invoices.filter((inv) => {
-      if (statusFilter !== "all" && inv.status !== statusFilter) return false;
-      if (typeFilter !== "all" && ((inv as any).docType || "invoice") !== typeFilter) return false;
-      if (search) {
-        const q = search.toLowerCase();
-        const name = `${inv.clientFirstName || ""} ${inv.clientLastName || ""}`.toLowerCase();
-        const company = ((inv as any).clientCompanyName || "").toLowerCase();
-        if (!name.includes(q) && !company.includes(q) && !inv.number.toLowerCase().includes(q)) return false;
-      }
-      return true;
-    });
-  }, [invoices, statusFilter, typeFilter, search]);
-
-  // KPIs — devis exclus (Lot 4) et scope ANNÉE EN COURS (Lot 5, QC Facture) :
-  // le cumul depuis toujours à côté de la carte « Année en cours » induisait en erreur.
+  const rows = useMemo(() => withBalances(invoices), [invoices]);
+  const filtered = useMemo(() => rows.filter((i) => matchesFilters(i, filters)), [rows, filters]);
+  const year = yearOf(Date.now());
   const kpis = useMemo(() => {
-    const debutAnnee = new Date(new Date().getFullYear(), 0, 1).getTime();
-    const factures = invoices.filter((i) =>
-      ((i as any).docType || "invoice") !== "devis" && i.issueDate >= debutAnnee);
-    const paid = factures.filter((i) => i.status === "paid");
-    const pending = factures.filter((i) => i.status === "issued" || i.status === "sent");
+    const period = yearRange(year);
+    const late = rows.filter((i) => i.lateDays > 0);
     return {
-      caEncaisseCents: paid.reduce((s, i) => s + signed(i), 0),
-      enAttenteCents: pending.reduce((s, i) => s + signed(i), 0),
-      totalCount: factures.length,
-      paidCount: paid.length,
+      received: receivedCents(invoices, period),
+      paidCount: receiptsIn(invoices, period).filter((i) => i.docType !== "avoir").length,
+      outstanding: outstandingCents(invoices),
+      refunds: refundsDueCents(invoices),
+      lateCount: late.length,
     };
-  }, [invoices]);
+  }, [invoices, rows, year]);
+  const isFiltered = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS);
+  const rowProps = { busy: convert.isPending, onPay: setPaying, onConvert: (i: ListedInvoice) => convert.mutate(i.id) };
 
   return (
     <AppLayout>
-      <div className="max-w-6xl">
-        <PageHeader
-          title="Factures"
-          subtitle="Émettez et suivez vos factures."
-          icon={Receipt}
-          actions={
-            <div className="flex items-center gap-2">
-              {/* Livre des recettes (encaissements) et journal des factures émises — année en cours */}
-              <a
-                href={`/api/stats/recettes.csv?from=${new Date(new Date().getFullYear(), 0, 1).getTime()}&to=${Date.now()}`}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-md text-sm font-bold border border-input hover:bg-secondary"
-                title="Livre des recettes de l'année en cours (encaissements, par date de paiement)"
-                data-testid="button-export-csv"
-              >
-                <Download className="h-4 w-4" /> Livre des recettes
-              </a>
-              <a
-                href={`/api/stats/ventes.csv?from=${new Date(new Date().getFullYear(), 0, 1).getTime()}&to=${Date.now()}`}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-md text-sm font-bold border border-input hover:bg-secondary"
-                title="Factures et avoirs émis dans l'année, pour votre comptable"
-                data-testid="button-export-ventes"
-              >
-                <Download className="h-4 w-4" /> Factures émises
-              </a>
-              {einvoicing?.platform.connected && (
-                <Link
-                  href="/app/invoices/received"
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-md text-sm font-bold border border-input hover:bg-secondary"
-                  data-testid="button-received-invoices"
-                >
-                  <Inbox className="h-4 w-4" /> Factures reçues
-                </Link>
-              )}
-              <Button asChild data-testid="button-new-invoice"><Link href="/app/invoices/new">
-                  <Plus /> Nouvelle facture
-                </Link></Button>
-            </div>
-          }
-        />
-
-        <HelpNote>
-          <p>
-            Cette page rassemble <strong>toutes vos factures au même endroit</strong>. En un coup
-            d'œil, vous voyez ce que vous avez déjà encaissé et ce qu'il reste à encaisser.
-          </p>
-          <div>
-            <p className="font-semibold text-foreground mb-2">Ce que vous pouvez faire ici :</p>
-            <ul>
-              <li><strong>Créer une facture</strong> pour une cliente (bouton « Nouvelle facture »).</li>
-              <li>La <strong>télécharger en PDF</strong> ou l'<strong>envoyer par email</strong> à votre cliente.</li>
-              <li>La <strong>marquer comme payée</strong> une fois le règlement reçu.</li>
-              <li><strong>Retrouver une facture</strong> grâce aux filtres (statut) et à la recherche par nom.</li>
-            </ul>
-          </div>
-          <HelpTip>Les couleurs indiquent l'état de chaque facture : <strong>Brouillon</strong> (pas encore
-            envoyée), <strong>Envoyée</strong> (en attente de paiement) et <strong>Payée</strong>. Pensez à
-            renseigner vos coordonnées dans <strong>Paramètres</strong> : elles apparaîtront sur vos factures.</HelpTip>
-        </HelpNote>
-
-        {/* KPIs — « Année en cours » ne portait aucune donnée : le millésime est
-            déjà dans le libellé du CA encaissé. Trois chiffres qui disent quelque
-            chose valent mieux que quatre dont un remplit la grille. */}
-        <StatBand className="mb-6 lg:grid-cols-3">
-          <StatCell
-            label={`CA encaissé (${new Date().getFullYear()})`}
-            value={formatPrice(kpis.caEncaisseCents)}
-            sub={`${kpis.paidCount} facture${kpis.paidCount > 1 ? "s" : ""} payée${kpis.paidCount > 1 ? "s" : ""}`}
-            testid="text-kpi-paid"
-          />
-          <StatCell
-            label="En attente"
-            value={formatPrice(kpis.enAttenteCents)}
-            valueClassName="text-amber-700"
-            sub="émises, non payées"
-            testid="text-kpi-pending"
-          />
-          <StatCell
-            label="Total factures"
-            value={kpis.totalCount}
-            testid="text-kpi-total"
-          />
-        </StatBand>
-
-        {/* Filtres */}
-        <div className="flex flex-wrap gap-3 mb-4">
-          <Input
-            placeholder="Rechercher (numéro ou client)"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="max-w-xs"
-            data-testid="input-search-invoices"
-          />
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-44" data-testid="select-status-filter">
-              <SelectValue placeholder="Statut" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Tous les statuts</SelectItem>
-              <SelectItem value="draft">Brouillon</SelectItem>
-              <SelectItem value="issued">Émise</SelectItem>
-              <SelectItem value="sent">Envoyée</SelectItem>
-              <SelectItem value="paid">Payée</SelectItem>
-              <SelectItem value="cancelled">Annulée</SelectItem>
-              <SelectItem value="accepted">Devis accepté</SelectItem>
-              <SelectItem value="refused">Devis refusé</SelectItem>
-              <SelectItem value="expired">Devis expiré</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select value={typeFilter} onValueChange={setTypeFilter}>
-            <SelectTrigger className="w-48" data-testid="select-type-filter">
-              <SelectValue placeholder="Type" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Tous les documents</SelectItem>
-              <SelectItem value="invoice">Factures</SelectItem>
-              <SelectItem value="avoir">Avoirs</SelectItem>
-              <SelectItem value="devis">Devis</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Liste */}
-        {isLoading ? (
-          <Loading variant="list" />
-        ) : filtered.length === 0 ? (
-          <EmptyState
-            icon={Receipt}
-            title="Aucune facture"
-            description={
-              invoices.length === 0
-                ? "Créez votre première facture ou activez la facturation automatique sur RDV terminés."
-                : "Aucune facture ne correspond à ces filtres."
-            }
-            action={
-              invoices.length === 0 ? (
-                <Button asChild><Link href="/app/invoices/new">
-                    <Plus /> Nouvelle facture
-                  </Link></Button>
-              ) : undefined
-            }
-            testid="empty-invoices"
-          />
-        ) : (
+      <PageHeader
+        title="Factures"
+        subtitle="Émettez et suivez vos factures."
+        icon={Receipt}
+        actions={
           <>
-            {/* Mobile: cards */}
-            <div className="md:hidden space-y-3">
-              {filtered.map((inv) => (
-                <MobileInvoiceCard
-                  key={inv.id}
-                  inv={inv}
-                  onMarkPaid={() => handleMarkPaid(inv)}
-                  markPaidPending={markPaidMut.isPending}
-                />
-              ))}
-            </div>
-
-            {/* Desktop: table */}
-            <div className="hidden md:block card-naturo overflow-x-auto p-0">
-              <table className="table-naturo">
-                <thead>
-                  <tr>
-                    <th>Numéro</th>
-                    <th>Date</th>
-                    <th>Client</th>
-                    <th className="text-right">Total</th>
-                    <th>Statut</th>
-                    <th className="w-1"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((inv) => (
-                    <tr key={inv.id} data-testid={`row-invoice-${inv.id}`}>
-                      <td className="font-bold">
-                        <Link href={`/app/invoices/${inv.id}`} className={`hover:underline text-heading ${isDraftNumber(inv.number) ? "italic" : ""}`}>
-                          {docLabel(inv)}
-                        </Link>
-                        <DocTypeBadge inv={inv} />
-                        <EInvoiceMark inv={inv} />
-                      </td>
-                      <td className="text-muted-foreground">{isDraftNumber(inv.number) ? "—" : formatDateShort(inv.issueDate)}</td>
-                      <td>
-                        {(inv as any).clientCompanyName || `${inv.clientFirstName || ""} ${inv.clientLastName || ""}`.trim() || <span className="text-muted-foreground italic">—</span>}
-                      </td>
-                      <td className="text-right font-bold">{formatPrice(signed(inv))}</td>
-                      <td>
-                        <StatusBadge domain={(inv as any).docType === "devis" ? "quote" : "invoice"} status={inv.status} />
-                      </td>
-                      <td>
-                        <div className="flex items-center gap-1">
-                          <a
-                            href={`/api/invoices/${inv.id}/pdf`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="h-10 w-10 inline-flex items-center justify-center rounded-md hover:bg-secondary text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                            title="Télécharger le PDF"
-                            aria-label="Télécharger le PDF"
-                            data-testid={`button-pdf-${inv.id}`}
-                          >
-                            <Download className="h-4 w-4" />
-                          </a>
-                          {canMarkPaid(inv.status) && (
-                            <button
-                              type="button"
-                              onClick={() => handleMarkPaid(inv)}
-                              disabled={markPaidMut.isPending}
-                              className="h-10 w-10 inline-flex items-center justify-center rounded-md hover:bg-secondary text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-60"
-                              title="Marquer comme payée"
-                              aria-label="Marquer comme payée"
-                              data-testid={`button-mark-paid-${inv.id}`}
-                            >
-                              <CheckCircle2 className="h-4 w-4" />
-                            </button>
-                          )}
-                          <Link
-                            href={`/app/invoices/${inv.id}`}
-                            className="h-10 w-10 inline-flex items-center justify-center rounded-md hover:bg-secondary text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                            title="Ouvrir"
-                            aria-label="Ouvrir la facture"
-                            data-testid={`button-open-${inv.id}`}
-                          >
-                            <FileText className="h-4 w-4" />
-                          </Link>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <Button asChild className="sm:order-last" data-testid="button-new-invoice"><Link href="/app/invoices/new"><Plus /> Nouvelle facture</Link></Button>
+            <ExportMenu invoices={invoices} />
+            {einvoicing?.platform.connected && (
+              <Button asChild variant="outline" data-testid="button-received-invoices"><Link href="/app/invoices/received"><Inbox /> Factures reçues</Link></Button>
+            )}
           </>
-        )}
-      </div>
+        }
+      />
+
+      <HelpNote>
+        <p>
+          Cette page rassemble <strong>toutes vos factures au même endroit</strong> : ce que vous avez déjà encaissé et ce
+          qu'il reste à encaisser.
+        </p>
+        <div>
+          <p className="font-semibold text-foreground mb-2">Ce que vous pouvez faire ici :</p>
+          <ul>
+            <li><strong>Créer une facture ou un devis</strong> pour une cliente (bouton « Nouvelle facture »).</li>
+            <li>La <strong>télécharger en PDF</strong> ou l'<strong>envoyer par e-mail</strong> à votre cliente.</li>
+            <li>La <strong>marquer payée</strong> une fois le règlement reçu, avec sa date et son mode.</li>
+            <li><strong>Exporter</strong> le livre des recettes et le journal des ventes, année par année.</li>
+          </ul>
+        </div>
+        <HelpTip>« <strong>Brouillon</strong> » : pas encore de numéro, encore modifiable. « <strong>Émise</strong> » ou
+          « <strong>Envoyée</strong> » : en attente de règlement. Vos coordonnées viennent de <strong>Paramètres</strong>.</HelpTip>
+      </HelpNote>
+
+      {isLoading ? <Loading variant="list" /> : error ? <LoadError what="vos factures" error={error} onRetry={refetch} /> : invoices.length === 0 ? (
+        <EmptyState
+          icon={Receipt}
+          title="Aucune facture"
+          description="Créez votre première facture, ou activez la facturation automatique des rendez-vous terminés dans Paramètres."
+          action={<Button asChild><Link href="/app/invoices/new"><Plus /> Nouvelle facture</Link></Button>}
+          testid="empty-invoices"
+        />
+      ) : (
+        <>
+          <StatBand className="mb-6 lg:grid-cols-3">
+            <StatCell
+              label={`Encaissé en ${year}`}
+              value={formatPrice(kpis.received)}
+              sub={`${kpis.paidCount} facture${kpis.paidCount > 1 ? "s" : ""} payée${kpis.paidCount > 1 ? "s" : ""}, avoirs déduits`}
+              testid="text-kpi-paid"
+            />
+            <StatCell
+              label="En attente"
+              value={formatPrice(kpis.outstanding)}
+              sub={kpis.refunds ? `reste à régler, toutes années. ${formatPrice(kpis.refunds)} d'avoirs à rembourser` : "reste à régler, toutes années"}
+              testid="text-kpi-pending"
+            />
+            <StatCell
+              label="En retard"
+              value={kpis.lateCount}
+              valueClassName={kpis.lateCount ? "text-destructive" : "text-heading"}
+              sub={kpis.lateCount
+                ? <button type="button" className="font-semibold text-primary underline tactile:min-h-11" onClick={() => setFilters(filtersFromIntent("retard"))} data-testid="button-show-late">Voir {kpis.lateCount > 1 ? "ces factures" : "cette facture"}</button>
+                : "aucune facture"}
+              testid="text-kpi-late"
+            />
+          </StatBand>
+
+          <div className="mb-4 flex flex-wrap gap-3">
+            <Input
+              placeholder="Rechercher (numéro ou cliente)"
+              aria-label="Rechercher une facture par numéro ou par cliente"
+              value={filters.search}
+              onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+              className="sm:max-w-xs"
+              data-testid="input-search-invoices"
+            />
+            <Select value={filters.status} onValueChange={(status) => setFilters({ ...filters, status })}>
+              <SelectTrigger className="min-w-0 flex-1 basis-32 sm:w-44 sm:flex-none" aria-label="Statut" data-testid="select-status-filter"><SelectValue /></SelectTrigger>
+              <SelectContent>{STATUS_OPTIONS.map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent>
+            </Select>
+            <Select value={filters.type} onValueChange={(type) => setFilters({ ...filters, type })}>
+              <SelectTrigger className="min-w-0 flex-1 basis-32 sm:w-48 sm:flex-none" aria-label="Type de document" data-testid="select-type-filter"><SelectValue /></SelectTrigger>
+              <SelectContent>{TYPE_OPTIONS.map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent>
+            </Select>
+            {isFiltered && <Button variant="ghost" onClick={() => setFilters(NO_FILTERS)} data-testid="button-reset-filters">Tout afficher</Button>}
+          </div>
+
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon={Receipt}
+              title={filters.status === "late" ? "Aucune facture en retard" : "Aucun document ne correspond"}
+              action={<Button variant="outline" onClick={() => setFilters(NO_FILTERS)}>Voir toutes les factures</Button>}
+              testid="empty-invoices"
+            />
+          ) : (
+            <>
+              <ul className="space-y-3 md:hidden">
+                {filtered.map((inv) => <MobileInvoiceCard key={inv.id} inv={inv} {...rowProps} />)}
+              </ul>
+
+              <div className="card-naturo hidden overflow-x-auto p-0 md:block">
+                <table className="table-naturo">
+                  <thead>
+                    <tr>
+                      <th>Numéro</th>
+                      <th>Date</th>
+                      <th>Client</th>
+                      <th className="text-right">Total</th>
+                      <th>Statut</th>
+                      <th><span className="sr-only">Action</span></th>
+                      <th className="w-1"><span className="sr-only">PDF</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((inv) => (
+                      <tr key={inv.id} data-testid={`row-invoice-${inv.id}`}>
+                        <td className="whitespace-nowrap font-bold">
+                          <span className="inline-flex items-center gap-2">
+                            <Link href={`/app/invoices/${inv.id}`} className="text-heading hover:underline" data-testid={`button-open-${inv.id}`}>{docLabel(inv)}</Link>
+                            <DocTypeBadge inv={inv} />
+                            <EInvoiceMark inv={inv} />
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap text-muted-foreground">{isDraftNumber(inv.number) ? "Non émise" : formatDateCabinet(inv.issueDate)}</td>
+                        <td className="[overflow-wrap:anywhere]">{clientOf(inv) || <span className="text-muted-foreground">Sans nom</span>}</td>
+                        <td className="whitespace-nowrap text-right font-bold">{formatPrice(signedTotalCents(inv))}</td>
+                        <td><InvoiceState inv={inv} /></td>
+                        <td className="whitespace-nowrap py-1.5 text-right"><RowAction inv={inv} {...rowProps} /></td>
+                        <td className="py-1.5 pl-0">
+                          <Button asChild variant="ghost" size="icon" className="text-muted-foreground">
+                            <a href={`/api/invoices/${inv.id}/pdf`} target="_blank" rel="noreferrer" title="Ouvrir le PDF" aria-label={`Ouvrir le PDF, ${docLabel(inv)}`} data-testid={`button-pdf-${inv.id}`}><Download /></a>
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      {paying && <PaymentDialog key={paying.id} inv={paying} onClose={() => setPaying(null)} />}
     </AppLayout>
   );
 }
 
-// Lot 1 (action 7) — gating interface : écran payant remplacé par un état bloqué
-// explicite (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
+// Écran payant remplacé par un état bloqué explicite pour un compte gratuit, jamais un bouton mort.
 export default function InvoicesPageGated() {
   const { user } = useAuth();
   if (user && !user.hasFullAccess) {
-    return <FeatureGate feature="La facturation" description="Création de factures, PDF, envoi par email et suivi des paiements sont réservés à l'abonnement Naturo Pro." />;
+    return <FeatureGate feature="La facturation" description="Création de factures, PDF, envoi par e-mail et suivi des paiements sont réservés à l'abonnement Naturo Pro." />;
   }
   return <InvoicesPage />;
 }

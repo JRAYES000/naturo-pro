@@ -1,1089 +1,764 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useRoute, useLocation } from "wouter";
+import { Link, useLocation, useRoute } from "wouter";
 import {
-  Trash2, Plus, Save, Download, Mail, Receipt, FileCode2, Stamp, CircleAlert, AlertTriangle, CheckCircle2, Send,
-  Link2, CreditCard,
+  Ban, Download, FileCode2, FileMinus2, FileX2, Link2, Mail, MoreHorizontal, Pencil, Receipt, Save, Stamp, Trash2, Undo2,
 } from "lucide-react";
+import type { Client, Invoice, InvoiceItem } from "@shared/schema";
+import { canMarkPaid, isSettledByCredit, overdueDays, remainingCents } from "@shared/invoice-amounts";
 import { AppLayout } from "@/components/AppLayout";
+import { ClientCombobox } from "@/components/ClientCombobox";
+import type { EInvoicingStatusData } from "@/components/EInvoicingStatus";
+import { EmptyState } from "@/components/EmptyState";
+import { FeatureGate } from "@/components/FeatureGate";
+import { Field } from "@/components/Field";
+import { LoadError } from "@/components/LoadError";
 import { Loading } from "@/components/Loading";
 import { PageHeader } from "@/components/PageHeader";
+import { SaveBar } from "@/components/SaveBar";
 import { StatusBadge } from "@/components/StatusBadge";
+import {
+  ComplianceCard, EInvoiceCard, MarkPaidCard, PaidOnline, PublicLinkCard, type ComplianceIssue,
+} from "@/components/invoice/InvoiceCards";
+import {
+  InvoiceClientForm, InvoiceClientView, clientDisplayName, type ClientKind, type InvoiceClientFields,
+} from "@/components/invoice/InvoiceClient";
+import { InvoiceLinesEditor, InvoiceLinesView } from "@/components/invoice/InvoiceLines";
+import { OverdueBadge } from "@/components/invoice/OverdueBadge";
+import { PaymentFields } from "@/components/invoice/PaymentFields";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { formatPrice } from "@/lib/format";
-import type { Client, Invoice, InvoiceItem } from "@shared/schema";
+import { useCopy } from "@/hooks/use-copy";
+import { useToast } from "@/hooks/use-toast";
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { useAuth } from "@/lib/auth";
-import { FeatureGate } from "@/components/FeatureGate";
-import { CompanyLookup } from "@/components/CompanyLookup";
-import type { EInvoicingStatusData } from "@/components/EInvoicingStatus";
+import { fromDateInput, invalidateBilling, toDateInput } from "@/lib/billing";
+import { formatDateCabinet, formatPrice } from "@/lib/format";
+import { checkLines, draftTotals, newLine, vatFor, type DraftLine, type LineKind, type LineProblem } from "@/lib/invoice-draft";
+import { statusDisplay } from "@/lib/invoices-list";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { consumeIntent } from "@/lib/url-intent";
 
-type LineKind = "service" | "goods";
-type ClientKind = "particulier" | "entreprise" | "association" | "public";
-
-interface ItemDraft {
-  description: string;
-  quantity: number;
-  unitPriceCents: number;
-  kind: LineKind;
-}
-
-interface ComplianceIssue { code: string; level: "erreur" | "attention"; where: string; message: string }
-
-interface InvoiceWithItems extends Invoice {
+interface InvoiceDetail extends Invoice {
   items: InvoiceItem[];
   credited?: { id: number; number: string; issueDate: number } | null;
+  /** Cumul des avoirs émis sur cette facture. */
+  creditedCents: number;
+  creditNotes: Array<{ id: number; number: string; status: string; totalCents: number }>;
   compliance?: ComplianceIssue[];
   publicUrl?: string | null;
   convertedInvoice?: { id: number; number: string; status: string } | null;
 }
 
-const CLIENT_KINDS: Array<[ClientKind, string]> = [
-  ["particulier", "Particulier"],
-  ["entreprise", "Entreprise ou professionnel"],
-  ["association", "Association"],
-  ["public", "Organisme public"],
-];
-
-function toDateInputValue(ms: number | null | undefined): string {
-  if (!ms) return "";
-  const d = new Date(ms);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+interface Form extends InvoiceClientFields {
+  serviceDate: string;
+  dueDate: string;
+  notes: string;
+  lines: DraftLine[];
+  paymentMethod: string;
+  paidAt: string;
 }
 
-function fromDateInputValue(v: string): number | null {
-  if (!v) return null;
-  return new Date(v + "T12:00:00").getTime();
+const EMPTY_FORM: Form = {
+  clientType: "particulier", clientCompanyName: "", clientCompanyId: "", clientVatNumber: "", clientFirstName: "", clientLastName: "",
+  clientEmail: "", clientAddress: "", clientPostalCode: "", clientCity: "", serviceDate: "", dueDate: "", notes: "",
+  lines: [newLine("Consultation")], paymentMethod: "", paidAt: "",
+};
+
+function formOf(inv: InvoiceDetail): Form {
+  return {
+    clientType: (inv.clientType as ClientKind) || "particulier",
+    clientCompanyName: inv.clientCompanyName || "",
+    clientCompanyId: inv.clientSiret || inv.clientSiren || "",
+    clientVatNumber: inv.clientVatNumber || "",
+    clientFirstName: inv.clientFirstName || "",
+    clientLastName: inv.clientLastName || "",
+    clientEmail: inv.clientEmail || "",
+    clientAddress: inv.clientAddress || "",
+    clientPostalCode: inv.clientPostalCode || "",
+    clientCity: inv.clientCity || "",
+    serviceDate: toDateInput(inv.serviceDate),
+    dueDate: toDateInput(inv.dueDate),
+    notes: inv.notes || "",
+    lines: inv.items.length
+      ? inv.items.map((it) => ({ description: it.description, quantity: it.quantity, unitPriceCents: it.unitPriceCents, kind: (it.kind as LineKind) || "service" }))
+      : [newLine()],
+    paymentMethod: inv.paymentMethod || "",
+    paidAt: toDateInput(inv.paidAt),
+  };
 }
 
-function formatDateLong(ms: number | null | undefined): string {
-  if (!ms) return "—";
-  return new Date(ms).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+/** Coordonnées reprises de la fiche. Une cliente professionnelle apporte sa raison sociale et ses numéros. */
+function clientFieldsOf(c: Client): InvoiceClientFields {
+  const pro = ["entreprise", "association", "public"].includes(c.clientType || "");
+  return {
+    clientType: pro ? (c.clientType as ClientKind) : "particulier",
+    clientCompanyName: (pro && c.companyName) || "",
+    clientCompanyId: (pro && c.companySiret) || "",
+    clientVatNumber: (pro && c.companyVatNumber) || "",
+    clientFirstName: c.firstName || "",
+    clientLastName: c.lastName || "",
+    clientEmail: c.email || "",
+    clientAddress: c.address || "",
+    clientPostalCode: c.postalCode || "",
+    clientCity: c.city || "",
+  };
 }
 
-// Lit la query string à la fois dans le hash (après ?) et dans window.location.search
-function readQueryParam(name: string): string | null {
-  try {
-    const hash = window.location.hash || "";
-    const qIdx = hash.indexOf("?");
-    if (qIdx >= 0) {
-      const p = new URLSearchParams(hash.slice(qIdx + 1));
-      const v = p.get(name);
-      if (v) return v;
-    }
-    const s = window.location.search || "";
-    if (s) {
-      const p = new URLSearchParams(s);
-      const v = p.get(name);
-      if (v) return v;
-    }
-  } catch (_e) {
-    /* ignore */
-  }
-  return null;
-}
+const errorText = (e: unknown) => (e instanceof Error ? e.message : "Réessayez dans un instant.");
 
-function ComplianceCard({ issues }: { issues: ComplianceIssue[] }) {
-  return (
-    <div className="card-naturo" data-testid="card-compliance">
-      <h3 className="mb-2 text-heading">Contrôle de conformité</h3>
-      {issues.length === 0 ? (
-        <p className="text-sm flex gap-2">
-          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-          Mentions obligatoires complètes.
-        </p>
-      ) : (
-        <ul className="space-y-2 text-sm">
-          {issues.map((i) => (
-            <li key={i.code} className="flex gap-2" data-testid={`text-compliance-${i.code}`}>
-              {i.level === "erreur"
-                ? <CircleAlert className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
-                : <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />}
-              <span>
-                {i.message}
-                {i.where === "reglages" && (
-                  <> <Link href="/app/settings" className="text-primary font-semibold hover:underline">Réglages</Link></>
-                )}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-/** Transmission d'une facture B2B émise par la plateforme agréée (Super PDP). */
-function EInvoiceCard({ invoice, platformConnected, canTransmit }: {
-  invoice: InvoiceWithItems;
-  platformConnected: boolean;
-  canTransmit: boolean;
-}) {
-  const { toast } = useToast();
-  const inv = invoice as any;
-  const transmitMut = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/invoices/${invoice.id}/einvoice`, {})).json(),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/invoices", invoice.id] });
-      toast({ title: "Facture transmise", description: "Déposée chez Super PDP. Les statuts suivants arriveront ici.", variant: "success" });
-    },
-    onError: (e: any) => toast({ title: "Transmission impossible", description: e.message, variant: "destructive" }),
+/** Facture d'un rendez-vous : créée par le serveur, qui rend celle qui existe déjà le cas échéant. */
+function FromAppointment({ appointmentId }: { appointmentId: string }) {
+  const [, navigate] = useLocation();
+  const { data, error, refetch } = useQuery<{ id: number }>({
+    queryKey: ["/api/invoices/from-appointment", appointmentId],
+    queryFn: async () => (await apiRequest("POST", `/api/invoices/from-appointment/${appointmentId}`, {})).json(),
+    gcTime: 0,
   });
-  const failed = inv.einvoiceError;
-  const canSend = canTransmit && (!inv.einvoiceExternalId || inv.einvoiceStatus === "api:invalid");
-  if (!inv.einvoiceStatus && !canSend) return null;
-  return (
-    <div className="card-naturo space-y-2" data-testid="card-einvoice">
-      <h3 className="text-heading">Facture électronique</h3>
-      {inv.einvoiceStatus ? (
-        <p className="text-sm flex gap-2" data-testid="text-einvoice-status">
-          {failed
-            ? <CircleAlert className="h-4 w-4 text-destructive shrink-0 mt-0.5" />
-            : <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />}
-          <span>
-            {inv.einvoiceStatusLabel || inv.einvoiceStatus}
-            {inv.einvoiceStatusAt ? ` — ${new Date(inv.einvoiceStatusAt).toLocaleString("fr-FR")}` : ""}
-            {inv.einvoicePaidReportedAt ? " · encaissement transmis" : ""}
-          </span>
-        </p>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          Cliente professionnelle : vous pouvez déposer cette facture sur la plateforme agréée. Elle sera acheminée vers la
-          plateforme de votre cliente (obligatoire à partir du 1er septembre 2027).
-        </p>
-      )}
-      {failed && <p className="text-xs text-destructive">{failed}</p>}
-      {canSend && platformConnected && (
-        <Button onClick={() => transmitMut.mutate()} disabled={transmitMut.isPending} className="w-full" data-testid="button-einvoice-transmit">
-          <Send /> {transmitMut.isPending ? "Transmission…" : "Transmettre via Super PDP"}
-        </Button>
-      )}
-    </div>
-  );
+  useEffect(() => {
+    if (!data?.id) return;
+    invalidateBilling();
+    navigate(`/app/invoices/${data.id}`, { replace: true });
+  }, [data, navigate]);
+  return <AppLayout>{error ? <LoadError what="la facture de ce rendez-vous" error={error} onRetry={refetch} /> : <Loading variant="inline" />}</AppLayout>;
 }
 
-function InvoiceEditor() {
-  const [, params] = useRoute("/app/invoices/:id");
+function InvoiceEditor({ id }: { id: number | null }) {
+  const isNew = id === null;
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const confirm = useConfirm();
-  const id = params?.id;
-  const isNew = id === "new";
-  const numericId = isNew ? null : Number(id);
+  const copy = useCopy();
 
-  // Lecture immédiate de la query au mount (synchrone) — ne pas la mettre dans un useEffect tardif
-  const [fromAppointmentId] = useState<string | null>(() => isNew ? readQueryParam("fromAppointment") : null);
-
-  const { data: invoice, isLoading } = useQuery<InvoiceWithItems>({
-    queryKey: ["/api/invoices", numericId],
-    enabled: !!numericId,
-  });
-
-  const { data: clients = [] } = useQuery<Client[]>({ queryKey: ["/api/clients"] });
+  const { data: invoice, error, isLoading, refetch } = useQuery<InvoiceDetail>({ queryKey: ["/api/invoices", id], enabled: !isNew });
+  const { data: clients = [] } = useQuery<Client[]>({ queryKey: ["/api/clients"], enabled: isNew });
   const { data: einvoicing } = useQuery<EInvoicingStatusData>({ queryKey: ["/api/einvoicing/status"] });
-  // Paiement en ligne proposé seulement si la praticienne a branché Stripe.
-  const { data: profile } = useQuery<any>({ queryKey: ["/api/profile"] });
-  const stripeReady = !!profile?.user?.hasStripeSecretKey;
+  // Régime de TVA d'un brouillon, et paiement en ligne si la praticienne a branché Stripe.
+  const { data: profile } = useQuery<{ user: { hasStripeSecretKey?: boolean; billingVatEnabled?: boolean; billingVatRate?: number } }>({ queryKey: ["/api/profile"] });
+  const stripeReady = !!profile?.user.hasStripeSecretKey;
 
+  const [newDocType, setNewDocType] = useState<"invoice" | "devis">("invoice");
   const [clientId, setClientId] = useState<number | null>(null);
-  const [clientType, setClientType] = useState<ClientKind>("particulier");
-  const [clientCompanyName, setClientCompanyName] = useState("");
-  const [clientCompanyId, setClientCompanyId] = useState("");
-  const [clientVatNumber, setClientVatNumber] = useState("");
-  const [clientFirstName, setClientFirstName] = useState("");
-  const [clientLastName, setClientLastName] = useState("");
-  const [clientEmail, setClientEmail] = useState("");
-  const [clientAddress, setClientAddress] = useState("");
-  const [clientPostalCode, setClientPostalCode] = useState("");
-  const [clientCity, setClientCity] = useState("");
-  const [serviceDate, setServiceDate] = useState<string>("");
-  const [dueDate, setDueDate] = useState<string>("");
-  const [notes, setNotes] = useState("");
-  const [items, setItems] = useState<ItemDraft[]>([{ description: "Consultation", quantity: 1, unitPriceCents: 0, kind: "service" }]);
-  const [paymentMethod, setPaymentMethod] = useState<string>("");
-  const [paidAt, setPaidAt] = useState<string>("");
-  // Devis : même éditeur, type choisi à la création.
-  const [docType, setDocType] = useState<"invoice" | "devis">("invoice");
+  const [intentClient] = useState(() => (isNew ? consumeIntent().client : null));
+  // La saisie en cours, ou rien : un rechargement du document ne l'écrase jamais.
+  const [edited, setEdited] = useState<Form | null>(null);
+  const [problem, setProblem] = useState<LineProblem | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
 
-  const currentDocType = isNew ? docType : ((invoice as any)?.docType || "invoice");
-  const isDevis = currentDocType === "devis";
-  const isAvoir = currentDocType === "avoir";
-  const isDraft = !isNew && invoice?.status === "draft";
-  const isPro = clientType !== "particulier";
-
-  // Pré-remplir si modification
-  useEffect(() => {
-    if (invoice && !isNew) {
-      const inv = invoice as any;
-      setClientId(invoice.clientId ?? null);
-      setClientType((inv.clientType as ClientKind) || "particulier");
-      setClientCompanyName(inv.clientCompanyName || "");
-      setClientCompanyId(inv.clientSiret || inv.clientSiren || "");
-      setClientVatNumber(inv.clientVatNumber || "");
-      setClientFirstName(invoice.clientFirstName || "");
-      setClientLastName(invoice.clientLastName || "");
-      setClientEmail(invoice.clientEmail || "");
-      setClientAddress(invoice.clientAddress || "");
-      setClientPostalCode(invoice.clientPostalCode || "");
-      setClientCity(invoice.clientCity || "");
-      setServiceDate(toDateInputValue(inv.serviceDate));
-      setDueDate(toDateInputValue(invoice.dueDate));
-      setNotes(invoice.notes || "");
-      setPaymentMethod(invoice.paymentMethod || "");
-      setPaidAt(toDateInputValue(invoice.paidAt));
-      if (invoice.items && invoice.items.length > 0) {
-        setItems(invoice.items.map((it) => ({
-          description: it.description,
-          quantity: it.quantity ?? 1,
-          unitPriceCents: it.unitPriceCents ?? 0,
-          kind: ((it as any).kind as LineKind) || "service",
-        })));
-      }
-    }
-  }, [invoice, isNew]);
-
-  // Pré-remplissage depuis RDV : POST /api/invoices/from-appointment/:id, push cache, navigate.
-  useEffect(() => {
-    if (!isNew || !fromAppointmentId) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await apiRequest("POST", `/api/invoices/from-appointment/${fromAppointmentId}`, {});
-        const created: any = await res.json();
-        if (cancelled || !created?.id) return;
-        queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-        navigate(`/app/invoices/${created.id}`, { replace: true });
-      } catch (e: any) {
-        if (!cancelled) toast({ title: "Erreur création facture", description: e.message, variant: "destructive" });
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [isNew, fromAppointmentId, navigate, toast]);
-
-  // Pré-remplir la cliente choisie : un client professionnel apporte sa raison
-  // sociale, son SIREN/SIRET et son n° de TVA dans des champs dédiés.
-  useEffect(() => {
-    if (!clientId || !isNew) return;
-    const c: any = clients.find((x) => x.id === clientId);
-    if (!c) return;
-    const kind: ClientKind = (["entreprise", "association", "public"].includes(c.clientType) ? c.clientType : "particulier");
-    setClientType(kind);
-    setClientCompanyName(kind !== "particulier" ? c.companyName || "" : "");
-    setClientCompanyId(kind !== "particulier" ? c.companySiret || "" : "");
-    setClientVatNumber(kind !== "particulier" ? c.companyVatNumber || "" : "");
-    setClientFirstName(c.firstName || "");
-    setClientLastName(c.lastName || "");
-    setClientEmail(c.email || "");
-    setClientAddress(c.address || "");
-    setClientPostalCode(c.postalCode || "");
-    setClientCity(c.city || "");
-  }, [clientId, clients, isNew]);
-
-  const totals = useMemo(() => {
-    const subtotal = items.reduce((s, it) => s + Math.max(0, Math.floor(it.quantity || 0)) * Math.max(0, Math.floor(it.unitPriceCents || 0)), 0);
-    const vatRate = invoice?.vatRate ?? 0;
-    const vatEnabled = !!invoice?.vatEnabled;
-    const vat = vatEnabled ? Math.round((subtotal * vatRate) / 10000) : 0;
-    return { subtotal, vat, total: subtotal + vat, vatEnabled, vatRate };
-  }, [items, invoice]);
-
-  const clientPayload = () => ({
-    clientId,
-    clientType,
-    clientCompanyName: isPro ? clientCompanyName || null : null,
-    clientCompanyId: isPro ? clientCompanyId || null : null,
-    clientVatNumber: isPro ? clientVatNumber || null : null,
-    clientFirstName, clientLastName, clientEmail,
-    clientAddress: clientAddress || null,
-    clientPostalCode: clientPostalCode || null,
-    clientCity: clientCity || null,
-  });
-
-  const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-    if (numericId) queryClient.invalidateQueries({ queryKey: ["/api/invoices", numericId] });
+  const saved = useMemo(() => (invoice ? formOf(invoice) : EMPTY_FORM), [invoice]);
+  const form = edited ?? saved;
+  const dirty = edited !== null && JSON.stringify(edited) !== JSON.stringify(saved);
+  const change = (patch: Partial<Form>) => {
+    if (patch.lines) setProblem(null);
+    setEdited((v) => ({ ...(v ?? saved), ...patch }));
   };
+  useUnsavedGuard(dirty);
 
-  const createMut = useMutation({
-    mutationFn: async () => {
-      const { clientId: cid, ...rest } = clientPayload();
-      const body = {
-        clientId: cid,
-        ...rest,
-        serviceDate: fromDateInputValue(serviceDate),
-        dueDate: fromDateInputValue(dueDate),
-        notes: notes || null,
-        items: items.filter((i) => i.description.trim()),
-        docType,
-      };
-      const res = await apiRequest("POST", "/api/invoices", body);
-      return res.json();
-    },
-    onSuccess: (data: any) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-      toast({
-        title: docType === "devis" ? "Devis créé" : "Brouillon créé",
-        description: docType === "devis" ? data.number : "Relisez-le puis émettez-le : il recevra alors son numéro définitif.",
-        variant: "success",
-      });
-      navigate(`/app/invoices/${data.id}`);
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
+  useEffect(() => {
+    const c = intentClient && clients.find((x) => x.id === intentClient);
+    if (!c) return;
+    setClientId(c.id);
+    setEdited((v) => v ?? { ...EMPTY_FORM, ...clientFieldsOf(c) });
+  }, [intentClient, clients]);
 
-  const updateMut = useMutation({
-    mutationFn: async (patch: any) => (await apiRequest("PATCH", `/api/invoices/${numericId}`, patch)).json(),
-    onSuccess: (data: any) => {
-      invalidate();
-      toast({ title: data?.status && data.status !== "draft" && isDraft ? `Émise : ${data.number}` : "Enregistré", variant: "success" });
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
-
-  const issueMut = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/invoices/${numericId}/issue`, {})).json(),
-    onSuccess: (data: any) => {
-      invalidate();
-      toast({ title: `${isAvoir ? "Avoir" : "Facture"} émis${isAvoir ? "" : "e"}`, description: `Numéro ${data.number}`, variant: "success" });
-    },
-    onError: (e: any) => toast({ title: "Émission impossible", description: e.message, variant: "destructive" }),
-  });
-
-  const deleteMut = useMutation({
-    mutationFn: async () => apiRequest("DELETE", `/api/invoices/${numericId}`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-      toast({ title: "Brouillon supprimé", variant: "success" });
-      navigate("/app/invoices");
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
-
-  // Avoir : document lié à la facture d'origine, créé en brouillon pour relecture
-  // (avoir partiel possible en ajustant les lignes avant émission).
-  const avoirMut = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/invoices/${numericId}/avoir`, {})).json(),
-    onSuccess: (data: any) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-      toast({ title: "Avoir créé en brouillon", description: "Ajustez les lignes si l'avoir est partiel, puis émettez-le.", variant: "success" });
-      navigate(`/app/invoices/${data.id}`);
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
-
-  // Devis → nouveau brouillon de facture (le devis reste, accepté et relié) : le
-  // numéro légal sera attribué à l'émission.
-  const convertMut = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/invoices/${numericId}/convert`, {})).json(),
-    onSuccess: (data: any) => {
-      invalidate();
-      toast({
-        title: data?.alreadyConverted ? "Facture déjà créée pour ce devis" : "Facture créée (brouillon)",
-        description: "Relisez-la puis émettez-la. Le devis est conservé.",
-        variant: "success",
-      });
-      if (data?.id) navigate(`/app/invoices/${data.id}`);
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
-
-  // Lien public : la cliente y consulte le document, accepte le devis ou règle la facture.
-  const shareMut = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/invoices/${numericId}/share-link`, {})).json(),
-    onSuccess: async (data: { url: string; payable: boolean }) => {
-      invalidate();
-      let copied = false;
-      try {
-        await navigator.clipboard.writeText(data.url);
-        copied = true;
-      } catch { /* presse-papiers indisponible : le lien reste affiché dans la carte */ }
-      toast({
-        title: copied ? "Lien copié" : "Lien créé",
-        description: isDevis
-          ? "La cliente peut y consulter le devis et l'accepter en ligne."
-          : data.payable ? "La cliente peut y consulter la facture et la régler par carte." : "La cliente peut y consulter et télécharger le document.",
-        variant: "success",
-      });
-    },
-    onError: (e: any) => toast({ title: "Erreur", description: e.message, variant: "destructive" }),
-  });
-
-  const sendMut = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/invoices/${numericId}/send`, {})).json(),
-    onSuccess: () => {
-      invalidate();
-      toast({ title: "Email envoyé", description: "Le document a été envoyé avec son PDF en pièce jointe.", variant: "success" });
-    },
-    onError: (e: any) => toast({ title: "Erreur d'envoi", description: e.message, variant: "destructive" }),
-  });
-
-  // Une fois émise (statut ≠ draft), la facture est légalement figée côté serveur sur
-  // le client et les lignes : le PDF détenu par la cliente fait foi.
-  const isLocked = !isNew && invoice?.status !== "draft";
-
-  /** Enregistre le contenu du brouillon (et, si demandé, l'émet dans la même requête). */
-  function draftPatch(extra: Record<string, unknown> = {}) {
-    const { clientId: _c, ...client } = clientPayload();
-    return {
-      ...client,
-      serviceDate: fromDateInputValue(serviceDate),
-      dueDate: fromDateInputValue(dueDate),
-      notes: notes || null,
-      items: items.filter((i) => i.description.trim()),
-      ...extra,
-    };
+  if (!isNew && isLoading) return <AppLayout><Loading variant="inline" /></AppLayout>;
+  if (!isNew && !invoice) {
+    const missing = (error as { status?: number } | null)?.status === 404;
+    return (
+      <AppLayout>
+        <PageHeader title={missing ? "Facture introuvable" : "Facture"} icon={Receipt} backTo={{ href: "/app/invoices", label: "Factures" }} />
+        {missing
+          ? <EmptyState icon={FileX2} title="Ce document n'existe pas ou a été supprimé" action={<Button asChild variant="outline"><Link href="/app/invoices">Voir toutes les factures</Link></Button>} />
+          : <LoadError what="cette facture" error={error} onRetry={refetch} />}
+      </AppLayout>
+    );
   }
 
-  function saveAll() {
-    if (isNew) {
-      createMut.mutate();
-      return;
+  const status = invoice?.status ?? "draft";
+  const docType = isNew ? newDocType : invoice!.docType || "invoice";
+  const isDevis = docType === "devis";
+  const isAvoir = docType === "avoir";
+  const isDraft = !isNew && status === "draft";
+  // Une fois émis, le client et les lignes sont figés : le PDF détenu par la cliente fait foi.
+  const isLocked = !isNew && !isDraft;
+  const isAwaiting = status === "issued" || status === "sent";
+  const transmitted = !!invoice?.einvoiceExternalId;
+  const credited = invoice?.creditedCents ?? 0;
+  const noun = isDevis ? "devis" : isAvoir ? "avoir" : "facture";
+  const theDoc = isDevis ? "le devis" : isAvoir ? "l'avoir" : "la facture";
+  const thisDoc = isDevis ? "ce devis" : isAvoir ? "cet avoir" : "cette facture";
+
+  const vat = vatFor(invoice, profile?.user);
+  const totals = isLocked
+    ? { subtotalCents: invoice!.subtotalCents, vatCents: invoice!.vatCents, totalCents: invoice!.totalCents, vatEnabled: !!invoice!.vatEnabled, vatRate: invoice!.vatRate }
+    : draftTotals(form.lines, vat ?? { vatEnabled: false, vatRate: 0 });
+  const prepaid = (!isDevis && !isAvoir && invoice?.prepaidCents) || 0;
+  const remaining = remainingCents({ totalCents: totals.totalCents, prepaidCents: prepaid }, credited);
+  const showsRemaining = (isDraft || isAwaiting) && (prepaid > 0 || credited > 0);
+  const lateDays = invoice ? overdueDays(invoice, credited) : 0;
+
+  /** Une action à la fois, son échec toujours dit, et le document relu : l'envoi a pu l'émettre avant d'échouer. */
+  async function run(name: string, failure: string, work: () => Promise<void>) {
+    if (busy) return;
+    setBusy(name);
+    try {
+      await work();
+    } catch (e) {
+      toast({ title: failure, description: errorText(e), variant: "destructive" });
+    } finally {
+      invalidateBilling();
+      setBusy(null);
     }
-    if (!isLocked) {
-      updateMut.mutate(draftPatch());
-      return;
+  }
+
+  /** Lignes prêtes à partir. Sinon, l'erreur s'affiche sous le champ et le curseur s'y place. */
+  function linesReady(): boolean {
+    const found = checkLines(form.lines).problem;
+    setProblem(found);
+    if (found) {
+      toast({ title: `Vérifiez la ligne ${found.index + 1}`, description: found.message, variant: "destructive" });
+      document.getElementById(`line-${found.index}-${found.field}`)?.focus();
     }
-    // Facture émise : seuls l'échéance, les notes et le règlement restent modifiables.
-    updateMut.mutate({
-      dueDate: fromDateInputValue(dueDate),
-      notes: notes || null,
-      paymentMethod: paymentMethod || null,
-      paidAt: fromDateInputValue(paidAt),
+    return !found;
+  }
+
+  function content() {
+    const pro = form.clientType !== "particulier";
+    return {
+      clientType: form.clientType,
+      clientCompanyName: (pro && form.clientCompanyName) || null,
+      clientCompanyId: (pro && form.clientCompanyId) || null,
+      clientVatNumber: (pro && form.clientVatNumber) || null,
+      clientFirstName: form.clientFirstName,
+      clientLastName: form.clientLastName,
+      clientEmail: form.clientEmail.trim(),
+      clientAddress: form.clientAddress || null,
+      clientPostalCode: form.clientPostalCode || null,
+      clientCity: form.clientCity || null,
+      serviceDate: fromDateInput(form.serviceDate),
+      dueDate: fromDateInput(form.dueDate),
+      notes: form.notes || null,
+      items: checkLines(form.lines).items,
+    };
+  }
+  const payment = () => (isDevis || isAvoir ? {} : { paymentMethod: form.paymentMethod || null, paidAt: fromDateInput(form.paidAt) });
+
+  async function patch(body: Record<string, unknown>): Promise<InvoiceDetail> {
+    const data = await (await apiRequest("PATCH", `/api/invoices/${id}`, body)).json();
+    queryClient.setQueryData<InvoiceDetail>(["/api/invoices", id], (old) => (old ? { ...old, ...data } : old));
+    setEdited(null);
+    return data;
+  }
+
+  /** Avant d'émettre, d'envoyer, de partager ou de convertir : ce qui part est toujours ce qui est affiché. */
+  async function saveDraft() {
+    if (!isDraft) return;
+    try {
+      await patch({ ...content(), ...payment() });
+    } catch (e) {
+      throw new Error(`Le brouillon n'a pas pu être enregistré, rien n'est parti : ${errorText(e)}`);
+    }
+  }
+
+  function save() {
+    if (!isLocked && !linesReady()) return;
+    void run("save", "Enregistrement impossible", async () => {
+      if (isNew) {
+        const created = await (await apiRequest("POST", "/api/invoices", { ...content(), clientId, docType })).json();
+        setEdited(null);
+        toast({
+          title: isDevis ? "Devis créé" : "Brouillon créé",
+          description: isDevis ? created.number : "Relisez-le puis émettez-le : il recevra alors son numéro définitif.",
+          variant: "success",
+        });
+        navigate(`/app/invoices/${created.id}`, { replace: true });
+      } else if (isDraft) {
+        await patch({ ...content(), ...payment() });
+        toast({ title: "Enregistré", variant: "success" });
+      } else {
+        await patch({
+          ...(transmitted ? {} : { dueDate: fromDateInput(form.dueDate), notes: form.notes || null }),
+          ...(status === "paid" ? { paymentMethod: form.paymentMethod || null, paidAt: fromDateInput(form.paidAt) } : {}),
+        });
+        toast({ title: "Enregistré", variant: "success" });
+      }
     });
   }
 
-  async function issue(paid = false) {
-    const label = isAvoir ? "cet avoir" : "cette facture";
+  const recipient = clientDisplayName(form);
+  const summary = `${theDoc} de ${formatPrice(totals.totalCents)}${recipient ? ` pour ${recipient}` : ""}`;
+
+  async function issue(paid: boolean) {
+    if (!linesReady()) return;
     if (!(await confirm({
-      title: paid ? `Émettre ${label} et la marquer réglée ?` : `Émettre ${label} ?`,
-      description: "Elle reçoit son numéro définitif et ne pourra plus être modifiée (une correction passera par un avoir).",
-      confirmLabel: "Émettre",
-      cancelLabel: "Annuler",
+      title: `Émettre ${summary}${paid ? " et la marquer payée" : ""} ?`,
+      description: `${isAvoir ? "Il" : "Elle"} reçoit son numéro définitif et ne pourra plus être ${isAvoir ? "modifié" : "modifiée : une correction passera par un avoir"}.`,
+      confirmLabel: paid ? "Émettre et marquer payée" : "Émettre",
     }))) return;
-    if (paid) {
-      updateMut.mutate(draftPatch({
-        status: "paid",
-        paymentMethod: paymentMethod || null,
-        paidAt: fromDateInputValue(paidAt) || Date.now(),
-      }));
-    } else {
-      // Enregistre d'abord le contenu, puis émet.
-      await apiRequest("PATCH", `/api/invoices/${numericId}`, draftPatch()).catch(() => undefined);
-      issueMut.mutate();
-    }
+    void run("issue", "Émission impossible", async () => {
+      // Payée : contenu, numéro et règlement dans la même requête.
+      const issued = paid
+        ? await patch({ ...content(), status: "paid", paymentMethod: form.paymentMethod || null, paidAt: fromDateInput(form.paidAt) ?? Date.now() })
+        : await saveDraft().then(async () => (await apiRequest("POST", `/api/invoices/${id}/issue`, {})).json());
+      toast({ title: isAvoir ? "Avoir émis" : issued.status === "paid" ? "Facture émise et payée" : "Facture émise", description: `Numéro ${issued.number}`, variant: "success" });
+    });
   }
 
   async function send() {
-    if (isDraft && !isDevis) {
-      if (!(await confirm({
-        title: "Émettre et envoyer ?",
-        description: "L'envoi émet le document : il reçoit son numéro définitif et ne pourra plus être modifié.",
-        confirmLabel: "Émettre et envoyer",
-        cancelLabel: "Annuler",
-      }))) return;
-      await apiRequest("PATCH", `/api/invoices/${numericId}`, draftPatch()).catch(() => undefined);
-    }
-    sendMut.mutate();
+    if (isDraft && !linesReady()) return;
+    if (isDraft && !isDevis && !(await confirm({
+      title: `Émettre et envoyer ${summary} ?`,
+      description: `Envoi à ${form.clientEmail}. L'envoi émet le document : il reçoit son numéro définitif et ne pourra plus être modifié.`,
+      confirmLabel: "Émettre et envoyer",
+    }))) return;
+    void run("send", "Envoi impossible", async () => {
+      await saveDraft();
+      await apiRequest("POST", `/api/invoices/${id}/send`, {});
+      toast({ title: "E-mail envoyé", description: `À ${form.clientEmail}, avec le PDF en pièce jointe.`, variant: "success" });
+    });
   }
 
-  function setStatus(newStatus: string) {
-    const patch: any = { status: newStatus };
-    if (newStatus === "paid" && !paidAt) {
-      const now = toDateInputValue(Date.now());
-      setPaidAt(now);
-      patch.paidAt = fromDateInputValue(now);
-      if (paymentMethod) patch.paymentMethod = paymentMethod;
-    }
-    updateMut.mutate(patch);
+  function share() {
+    if (isDraft && !linesReady()) return;
+    void run("share", "Lien indisponible", async () => {
+      await saveDraft();
+      const { url, payable } = await (await apiRequest("POST", `/api/invoices/${id}/share-link`, {})).json();
+      await copy(url, "Lien copié", isDevis
+        ? "La cliente peut y lire le devis et l'accepter en ligne."
+        : payable ? "La cliente peut y lire la facture et la régler par carte." : "La cliente peut y lire et télécharger le document.");
+    });
   }
 
-  if (!isNew && isLoading) {
-    return <AppLayout><Loading variant="inline" /></AppLayout>;
+  function convert() {
+    if (isDraft && !linesReady()) return;
+    void run("convert", "Conversion impossible", async () => {
+      await saveDraft();
+      const created = await (await apiRequest("POST", `/api/invoices/${id}/convert`, {})).json();
+      toast({
+        title: created.alreadyConverted ? "Facture déjà créée pour ce devis" : "Brouillon de facture créé",
+        description: "Relisez-la puis émettez-la. Le devis est conservé.",
+        variant: "success",
+      });
+      navigate(`/app/invoices/${created.id}`);
+    });
   }
 
-  const docName = isDevis ? "devis" : isAvoir ? "avoir" : "facture";
+  /** L'aperçu d'un brouillon montre la saisie en cours. L'onglet s'ouvre avant l'enregistrement, sinon le navigateur le bloque. */
+  function previewPdf() {
+    if (!linesReady()) return;
+    const tab = window.open("", "_blank");
+    void run("pdf", "Aperçu impossible", async () => {
+      try {
+        await saveDraft();
+      } catch (e) {
+        tab?.close();
+        throw e;
+      }
+      const url = `/api/invoices/${id}/pdf`;
+      if (tab) tab.location.href = url;
+      else window.location.href = url;
+    });
+  }
+
+  function createAvoir() {
+    void run("avoir", "Avoir impossible", async () => {
+      const created = await (await apiRequest("POST", `/api/invoices/${id}/avoir`, {})).json();
+      toast({ title: created.alreadyExists ? "Un avoir est déjà en brouillon" : "Avoir créé en brouillon", description: "Ajustez les lignes si l'avoir est partiel, puis émettez-le.", variant: "success" });
+      navigate(`/app/invoices/${created.id}`);
+    });
+  }
+
+  function markPaid(p: { paymentMethod: string | null; paidAt: number }) {
+    void run("paid", "Règlement non enregistré", async () => {
+      await patch({ status: "paid", ...p, ...(transmitted ? {} : { dueDate: fromDateInput(form.dueDate), notes: form.notes || null }) });
+      toast({ title: isAvoir ? "Avoir marqué remboursé" : "Facture marquée payée", description: `Au ${formatDateCabinet(p.paidAt)}, dans votre livre des recettes.`, variant: "success" });
+    });
+  }
+
+  async function changeStatus(next: string, ask: { title: string; description: string; confirmLabel: string; destructive?: boolean } | null, done: string) {
+    if (next === status || (ask && !(await confirm(ask)))) return;
+    void run("status", "Changement impossible", async () => {
+      await saveDraft();
+      await patch({ status: next });
+      toast({ title: done, variant: "success" });
+    });
+  }
+  const unpay = () => changeStatus(invoice!.sentAt ? "sent" : "issued", {
+    title: isAvoir ? "Annuler le remboursement ?" : "Annuler le règlement ?",
+    description: `${isAvoir ? "L'avoir" : "La facture"} redevient à ${isAvoir ? "rembourser" : "régler"} et sort de votre livre des recettes. La date et le mode sont effacés.${invoice!.onlinePaymentSessionId ? " Le paiement par carte, lui, reste encaissé chez Stripe." : ""}`,
+    confirmLabel: isAvoir ? "Annuler le remboursement" : "Annuler le règlement",
+    destructive: true,
+  }, isAvoir ? "Remboursement annulé" : "Règlement annulé");
+  const cancelDoc = () => changeStatus("cancelled", {
+    title: `Annuler ${thisDoc} ?`,
+    description: isDevis
+      ? "La cliente ne pourra plus l'accepter."
+      : isAvoir ? "Il ne viendra plus en déduction de la facture."
+        : "Elle sort de votre chiffre d'affaires et son PDF porte la mention « Annulée ». Si votre cliente l'a déjà reçue, créez plutôt un avoir.",
+    confirmLabel: `Annuler ${theDoc}`,
+    destructive: true,
+  }, isDevis ? "Devis annulé" : isAvoir ? "Avoir annulé" : "Facture annulée");
+  const reopenQuote = () => changeStatus("draft", {
+    title: "Modifier ce devis ?",
+    description: "Il repasse en brouillon. Votre cliente ne pourra pas accepter la version qu'elle a déjà sous les yeux : prévenez-la, puis renvoyez-le.",
+    confirmLabel: "Modifier le devis",
+  }, "Devis repassé en brouillon");
+
+  async function remove() {
+    if (!(await confirm({
+      title: `Supprimer ce ${isDevis ? "devis" : "brouillon"} ?`,
+      description: isDevis ? "Il disparaît de votre liste." : "Il n'a pas été émis : sa suppression ne laisse aucune trace comptable.",
+      confirmLabel: "Supprimer",
+      destructive: true,
+    }))) return;
+    void run("delete", "Suppression impossible", async () => {
+      await apiRequest("DELETE", `/api/invoices/${id}`);
+      setEdited(null);
+      toast({ title: isDevis ? "Devis supprimé" : "Brouillon supprimé", variant: "success" });
+      navigate("/app/invoices");
+    });
+  }
+
   const title = isNew
-    ? (docType === "devis" ? "Nouveau devis" : "Nouvelle facture")
-    : isDraft && !isDevis
-      ? (isAvoir ? "Avoir (brouillon)" : "Facture (brouillon)")
-      : `${isAvoir ? "Avoir" : isDevis ? "Devis" : "Facture"} ${invoice?.number ?? ""}`;
-  // Devis : accord ou refus saisi par la praticienne (accord oral, par email…) ; le
-  // statut courant (brouillon, expiré) reste affiché même s'il ne se choisit pas.
-  const QUOTE_CHOICES = ["sent", "accepted", "refused", "cancelled"];
-  const statusChoices = isDevis
-    ? (invoice?.status && !QUOTE_CHOICES.includes(invoice.status) ? [invoice.status, ...QUOTE_CHOICES] : QUOTE_CHOICES)
-    : ["issued", "sent", "paid", "cancelled"];
-  const canShare = !isNew && !!invoice && (isDevis ? invoice.status !== "cancelled" : isLocked);
-  const busy = createMut.isPending || updateMut.isPending || issueMut.isPending;
+    ? (isDevis ? "Nouveau devis" : "Nouvelle facture")
+    : isDraft && !isDevis ? (isAvoir ? "Avoir (brouillon)" : "Facture (brouillon)")
+      : `${isAvoir ? "Avoir" : isDevis ? "Devis" : "Facture"} ${invoice!.number}`;
+  const canConvert = isDevis && !isNew && !["refused", "cancelled"].includes(status);
+  const converted = invoice?.convertedInvoice?.status !== "cancelled" ? invoice?.convertedInvoice : null;
+  const canCredit = docType === "invoice" && isLocked && status !== "cancelled" && credited < totals.totalCents;
+  const canCancel = isLocked && !isDevis && status !== "cancelled" && !transmitted;
+  const canReopenQuote = isDevis && !converted && ["sent", "refused", "expired"].includes(status);
+  const hasMenu = isDraft || (isLocked && (!isDevis || canReopenQuote));
+  const noEmail = !isNew && status !== "cancelled" && !form.clientEmail.trim();
+  const sendIsMain = isDevis && isDraft;
 
   return (
     <AppLayout>
-      <div className="max-w-5xl pb-8 lg:pb-0">
-        <PageHeader
-          title={title}
-          subtitle={!isNew && invoice
-            ? (isDraft && !isDevis ? "Non émis : le numéro définitif est attribué à l'émission." : `Créé le ${new Date(invoice.createdAt).toLocaleDateString("fr-FR")}`)
-            : undefined}
-          icon={Receipt}
-          backTo={{ href: "/app/invoices", label: "Factures" }}
-          actions={!isNew && invoice ? (
-            <>
-              {isDevis && invoice.status !== "refused" && invoice.status !== "cancelled" && (
-                invoice.convertedInvoice ? (
-                  <Link
-                    href={`/app/invoices/${invoice.convertedInvoice.id}`}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-md text-sm font-bold border border-input hover:bg-secondary"
-                    data-testid="link-converted-invoice"
-                  >
-                    <Receipt className="h-4 w-4" /> Voir la facture
-                  </Link>
-                ) : (
-                  <Button
-                    onClick={() => convertMut.mutate()}
-                    disabled={convertMut.isPending}
-
-                    data-testid="button-convert-devis"
-                  >
-                    {convertMut.isPending ? "Conversion…" : "Convertir en facture"}
-                  </Button>
-                )
-              )}
-              {isDraft && !isDevis && (
-                <Button onClick={() => issue(false)} disabled={busy} data-testid="button-issue">
-                  <Stamp /> Émettre
-                </Button>
-              )}
-              <a
-                href={`/api/invoices/${numericId}/pdf`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 px-3 py-2 rounded-md text-sm font-bold border border-input hover:bg-secondary"
-                title={isLocked && !isDevis ? "PDF Factur-X (PDF/A-3 avec XML EN 16931)" : "Aperçu PDF"}
-                data-testid="button-download-pdf"
-              >
-                <Download className="h-4 w-4" /> {isLocked && !isDevis ? "Factur-X" : "PDF"}
-              </a>
-              {isLocked && !isDevis && (
-                <a
-                  href={`/api/invoices/${numericId}/facturx.xml`}
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-md text-sm font-bold border border-input hover:bg-secondary"
-                  title="XML Factur-X seul (CII EN 16931), pour un logiciel comptable"
-                  data-testid="button-download-xml"
-                >
-                  <FileCode2 className="h-4 w-4" /> XML
-                </a>
-              )}
-              {canShare && (
-                <Button
-                  variant="outline"
-                  onClick={() => shareMut.mutate()}
-                  disabled={shareMut.isPending}
-
-                  title={isDevis ? "Lien où la cliente accepte le devis en ligne" : "Lien où la cliente consulte la facture et la règle en ligne"}
-                  data-testid="button-share-link"
-                >
-                  <Link2 /> Copier le lien
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                onClick={send}
-                disabled={sendMut.isPending || !clientEmail}
-
-                data-testid="button-send-email"
-              >
-                <Mail /> Envoyer
+      <PageHeader
+        title={title}
+        subtitle={isDraft && !isDevis ? "Non émis : le numéro définitif est attribué à l'émission." : undefined}
+        icon={Receipt}
+        backTo={{ href: "/app/invoices", label: "Factures" }}
+        actions={!isNew && (
+          <>
+            {isDraft && !isDevis && (
+              <Button onClick={() => issue(false)} disabled={!!busy} data-testid="button-issue"><Stamp /> Émettre</Button>
+            )}
+            {canConvert && (converted ? (
+              <Button asChild variant="outline" data-testid="link-converted-invoice">
+                <Link href={`/app/invoices/${converted.id}`}><Receipt /> Voir la facture</Link>
               </Button>
-            </>
-          ) : undefined}
-        />
-
-        {isNew && (
-          <div className="mb-4 flex gap-2" data-testid="toggle-doc-type">
-            {(["invoice", "devis"] as const).map((t) => (
-              <button
-                key={t}
-                onClick={() => setDocType(t)}
-                className={`px-4 py-2 rounded-md text-sm font-bold border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                  docType === t ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-secondary"
-                }`}
-                data-testid={`button-doctype-${t}`}
-              >
-                {t === "invoice" ? "Facture" : "Devis"}
-              </button>
+            ) : (
+              <Button variant={sendIsMain ? "outline" : "default"} onClick={convert} disabled={!!busy} data-testid="button-convert-devis">
+                {busy === "convert" ? "Conversion…" : "Convertir en facture"}
+              </Button>
             ))}
-            {docType === "devis" && (
-              <p className="text-xs text-muted-foreground self-center">
-                Un devis n'a pas de valeur comptable : il ne compte pas dans votre CA et pourra être converti en facture en un clic.
-              </p>
+            {status !== "cancelled" && (
+              <Button variant={sendIsMain ? "default" : "outline"} onClick={send} disabled={!!busy || noEmail} data-testid="button-send-email">
+                <Mail /> {busy === "send" ? "Envoi…" : invoice!.sentAt ? `Renvoyer ${theDoc}` : "Envoyer"}
+              </Button>
             )}
-          </div>
+            {(isDevis ? status !== "cancelled" : isLocked) && (
+              <Button variant="outline" onClick={share} disabled={!!busy} data-testid="button-share-link"><Link2 /> Copier le lien</Button>
+            )}
+            {isDraft ? (
+              <Button variant="outline" onClick={previewPdf} disabled={!!busy} data-testid="button-download-pdf"><Download /> PDF</Button>
+            ) : (
+              <Button asChild variant="outline">
+                <a href={`/api/invoices/${id}/pdf`} target="_blank" rel="noreferrer" data-testid="button-download-pdf"><Download /> PDF</a>
+              </Button>
+            )}
+            {hasMenu && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="icon" aria-label="Autres actions" data-testid="button-invoice-menu"><MoreHorizontal /></Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-72">
+                  {isLocked && !isDevis && (
+                    <DropdownMenuItem asChild>
+                      <a href={`/api/invoices/${id}/facturx.xml`} data-testid="button-download-xml"><FileCode2 /> Fichier pour logiciel comptable (XML)</a>
+                    </DropdownMenuItem>
+                  )}
+                  {canCredit && <DropdownMenuItem onSelect={createAvoir} data-testid="button-create-avoir"><FileMinus2 /> Créer un avoir</DropdownMenuItem>}
+                  {canReopenQuote && <DropdownMenuItem onSelect={reopenQuote} data-testid="button-reopen-quote"><Pencil /> Modifier le devis</DropdownMenuItem>}
+                  {isLocked && !isDevis && status === "paid" && (
+                    <DropdownMenuItem onSelect={unpay} data-testid="button-unpay"><Undo2 /> {isAvoir ? "Annuler le remboursement" : "Annuler le règlement"}</DropdownMenuItem>
+                  )}
+                  {canCancel && (
+                    <DropdownMenuItem onSelect={cancelDoc} className="text-destructive focus:text-destructive" data-testid="button-cancel-invoice">
+                      <Ban /> Annuler {theDoc}
+                    </DropdownMenuItem>
+                  )}
+                  {isDraft && (
+                    <DropdownMenuItem onSelect={remove} className="text-destructive focus:text-destructive" data-testid="button-delete">
+                      <Trash2 /> Supprimer le {isDevis ? "devis" : "brouillon"}
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </>
         )}
+      />
 
-        {isDevis && !isNew && (
-          <div className="mb-4 text-sm bg-sky-50 border border-sky-200 text-sky-800 rounded-lg px-4 py-3 space-y-1" data-testid="banner-devis">
-            <p>
-              Ce document est un <strong>devis</strong> (hors comptabilité, non compté dans le CA). Envoyez-le ou copiez son
-              lien : la cliente l'accepte en ligne. « Convertir en facture » crée ensuite le brouillon de facture, le devis reste.
-            </p>
-            {invoice?.status === "accepted" && (
-              <p className="font-semibold text-emerald-800" data-testid="text-quote-decision">
-                Accepté{invoice.quoteDecidedAt ? ` le ${formatDateLong(invoice.quoteDecidedAt)}` : ""}
-                {invoice.quoteSignerName ? ` en ligne par ${invoice.quoteSignerName} (bon pour accord)` : ""}.
-              </p>
-            )}
-            {invoice?.status === "refused" && (
-              <p className="font-semibold text-red-800" data-testid="text-quote-decision">
-                Refusé{invoice.quoteDecidedAt ? ` le ${formatDateLong(invoice.quoteDecidedAt)}` : ""}
-                {invoice.quoteDecisionNote ? ` : « ${invoice.quoteDecisionNote} »` : "."}
-              </p>
-            )}
-            {invoice?.status === "expired" && (
-              <p className="font-semibold" data-testid="text-quote-decision">Expiré : sa date de validité est passée.</p>
-            )}
-          </div>
-        )}
+      {!isNew && (
+        <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground" data-testid="text-invoice-summary">
+          <StatusBadge {...statusDisplay({ docType, status })} status={status} />
+          <OverdueBadge days={lateDays} testid="text-overdue" />
+          {isSettledByCredit(invoice!, credited) && <span className="font-semibold text-foreground">Soldée par avoir</span>}
+          {isAwaiting && docType === "invoice" && remaining > 0 && <span><strong className="text-foreground">{formatPrice(remaining)}</strong> à régler</span>}
+          {noEmail && <span>{isDraft ? "Ajoutez l'e-mail de la cliente pour envoyer." : `Pas d'e-mail sur ${thisDoc} : copiez le lien ou téléchargez le PDF.`}</span>}
+        </div>
+      )}
 
-        {isAvoir && invoice?.credited && (
-          <div className="mb-4 text-sm bg-violet-50 border border-violet-200 text-violet-800 rounded-lg px-4 py-3" data-testid="banner-avoir">
-            Avoir sur la facture{" "}
-            <Link href={`/app/invoices/${invoice.credited.id}`} className="font-bold underline">
-              N° {invoice.credited.number}
-            </Link>{" "}
-            du {formatDateLong(invoice.credited.issueDate)}. Il vient en déduction de votre chiffre d'affaires.
-          </div>
-        )}
+      {isNew && (
+        <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Type de document" data-testid="toggle-doc-type">
+          {(["invoice", "devis"] as const).map((t) => (
+            <Button key={t} type="button" variant={newDocType === t ? "secondary" : "outline"} aria-pressed={newDocType === t} onClick={() => setNewDocType(t)} data-testid={`button-doctype-${t}`}>
+              {t === "invoice" ? "Facture" : "Devis"}
+            </Button>
+          ))}
+          {isDevis && <p className="text-sm text-muted-foreground">Un devis ne compte pas dans votre chiffre d'affaires. Vous le convertirez en facture en un clic.</p>}
+        </div>
+      )}
 
-        {isLocked && (
-          <div className="mb-4 text-sm bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-4 py-3 flex flex-wrap items-center gap-3">
-            <span className="flex-1">
-              {isDevis
-                ? "Ce devis a été transmis : la cliente et les lignes ne sont plus modifiables (elle doit voir le même document). Pour changer son contenu, créez un nouveau devis."
-                : <>Ce document est {invoice?.status === "paid" ? "réglé" : "émis"} : le client et les lignes ne sont plus modifiables
-                  (le PDF transmis doit rester fidèle). L'échéance, les notes et le règlement restent modifiables.</>}
+      {isDevis && isLocked && (
+        <p className="mb-4 text-sm" data-testid="text-quote-decision">
+          {status === "accepted" && <>Accepté{invoice!.quoteDecidedAt ? ` le ${formatDateCabinet(invoice!.quoteDecidedAt)}` : ""}{invoice!.quoteSignerName ? ` en ligne par ${invoice!.quoteSignerName} (bon pour accord)` : ""}. Ce devis est une pièce à garder : il ne se modifie plus.</>}
+          {status === "refused" && <>Refusé{invoice!.quoteDecidedAt ? ` le ${formatDateCabinet(invoice!.quoteDecidedAt)}` : ""}{invoice!.quoteDecisionNote ? ` : « ${invoice!.quoteDecisionNote} »` : "."}</>}
+          {status === "expired" && "Sa date de validité est passée."}
+          {status === "sent" && "Votre cliente peut l'accepter en ligne. Pour changer son contenu, ouvrez le menu « Autres actions », puis « Modifier le devis »."}
+        </p>
+      )}
+
+      {invoice?.credited && (
+        <p className="mb-4 text-sm" data-testid="banner-avoir">
+          Avoir sur la facture{" "}
+          <Link href={`/app/invoices/${invoice.credited.id}`} className="font-semibold text-primary underline">n° {invoice.credited.number}</Link>{" "}
+          du {formatDateCabinet(invoice.credited.issueDate)}. Il vient en déduction de votre chiffre d'affaires.
+        </p>
+      )}
+      {!!invoice?.creditNotes?.length && (
+        <p className="mb-4 text-sm" data-testid="text-credit-notes">
+          {invoice.creditNotes.map((c, i) => (
+            <span key={c.id}>
+              {i > 0 && ", "}
+              <Link href={`/app/invoices/${c.id}`} className="font-semibold text-primary underline">
+                {c.status === "draft" ? "Avoir en brouillon" : `Avoir n° ${c.number}`}
+              </Link>{" "}
+              de {formatPrice(Math.abs(c.totalCents))}{c.status === "cancelled" ? " (annulé)" : ""}
             </span>
-            {!isDevis && !isAvoir && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => avoirMut.mutate()}
-                disabled={avoirMut.isPending}
-                className="shrink-0 border-amber-300 bg-white hover:bg-amber-100"
-                data-testid="button-create-avoir"
-              >
-                {avoirMut.isPending ? "Création…" : "Créer un avoir"}
-              </Button>
-            )}
-          </div>
-        )}
+          ))}
+        </p>
+      )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Colonne gauche : client + lignes + notes */}
-          <div className="lg:col-span-2 space-y-4">
-            <div className="card-naturo">
-              <h3 className="mb-3 text-heading">Client</h3>
-              {isNew && clients.length > 0 && (
-                <div className="mb-3">
-                  <Label>Sélectionner un client existant</Label>
-                  <Select
-                    value={clientId ? String(clientId) : ""}
-                    onValueChange={(v) => setClientId(v ? Number(v) : null)}
-                  >
-                    <SelectTrigger data-testid="select-client"><SelectValue placeholder="Choisir…" /></SelectTrigger>
-                    <SelectContent>
-                      {clients.filter((c: any) => !c.archivedAt || c.id === clientId).map((c: any) => (
-                        <SelectItem key={c.id} value={String(c.id)}>
-                          {c.clientType && c.clientType !== "particulier" && c.companyName ? `${c.companyName} — ` : ""}
-                          {c.firstName} {c.lastName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="sm:col-span-2">
-                  <Label>Type de client</Label>
-                  <Select value={clientType} onValueChange={(v) => setClientType(v as ClientKind)} disabled={isLocked}>
-                    <SelectTrigger data-testid="select-client-type"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {CLIENT_KINDS.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                {isPro && (
-                  <>
-                    <div className="sm:col-span-2">
-                      <Label>Raison sociale</Label>
-                      <Input value={clientCompanyName} onChange={(e) => setClientCompanyName(e.target.value)} disabled={isLocked} data-testid="input-client-company" />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <Label>SIREN ou SIRET</Label>
-                      <div className="flex gap-2">
-                        <Input value={clientCompanyId} onChange={(e) => setClientCompanyId(e.target.value)} disabled={isLocked} placeholder="552 032 534" data-testid="input-client-siren" />
-                        {!isLocked && (
-                          <CompanyLookup
-                            initialQuery={clientCompanyId || clientCompanyName}
-                            testid="button-client-lookup"
-                            onPick={(r) => {
-                              setClientCompanyName(r.name);
-                              setClientCompanyId(r.siret || r.siren);
-                              if (r.vatNumber) setClientVatNumber(r.vatNumber);
-                              if (r.address) setClientAddress(r.address);
-                              if (r.postalCode) setClientPostalCode(r.postalCode);
-                              if (r.city) setClientCity(r.city);
-                              if (clientType === "entreprise" && r.clientKind !== "entreprise") setClientType(r.clientKind);
-                            }}
-                          />
-                        )}
-                      </div>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <Label>N° de TVA intracommunautaire</Label>
-                      <Input value={clientVatNumber} onChange={(e) => setClientVatNumber(e.target.value)} disabled={isLocked} placeholder="FR…" data-testid="input-client-vat" />
-                    </div>
-                    {clientType === "public" && (
-                      <p className="sm:col-span-2 text-xs text-amber-700">
-                        Facture à un organisme public : elle doit être déposée sur Chorus Pro.
-                      </p>
-                    )}
-                  </>
-                )}
-                <div>
-                  <Label>{isPro ? "Prénom du contact" : "Prénom"}</Label>
-                  <Input value={clientFirstName} onChange={(e) => setClientFirstName(e.target.value)} disabled={isLocked} data-testid="input-client-firstname" />
-                </div>
-                <div>
-                  <Label>{isPro ? "Nom du contact" : "Nom"}</Label>
-                  <Input value={clientLastName} onChange={(e) => setClientLastName(e.target.value)} disabled={isLocked} data-testid="input-client-lastname" />
-                </div>
-                <div className="sm:col-span-2">
-                  <Label>Email</Label>
-                  <Input type="email" value={clientEmail} onChange={(e) => setClientEmail(e.target.value)} disabled={isLocked} data-testid="input-client-email" />
-                </div>
-                <div className="sm:col-span-2">
-                  <Label>Adresse</Label>
-                  <Input value={clientAddress} onChange={(e) => setClientAddress(e.target.value)} disabled={isLocked} data-testid="input-client-address" />
-                </div>
-                <div>
-                  <Label>Code postal</Label>
-                  <Input value={clientPostalCode} onChange={(e) => setClientPostalCode(e.target.value)} disabled={isLocked} data-testid="input-client-postal" />
-                </div>
-                <div>
-                  <Label>Ville</Label>
-                  <Input value={clientCity} onChange={(e) => setClientCity(e.target.value)} disabled={isLocked} data-testid="input-client-city" />
-                </div>
-              </div>
-            </div>
-
-            <div className="card-naturo">
-              <h3 className="mb-3 text-heading">Lignes</h3>
-              <div className="space-y-2">
-                <div className="hidden xl:grid grid-cols-12 gap-2 text-xs font-bold text-muted-foreground uppercase">
-                  <div className="col-span-4">Désignation</div>
-                  <div className="col-span-2">Nature</div>
-                  <div className="col-span-2 text-right">Qté</div>
-                  <div className="col-span-2 text-right">Prix unitaire</div>
-                  <div className="col-span-1 text-right">Total</div>
-                  <div className="col-span-1"></div>
-                </div>
-                {items.map((it, i) => (
-                  <div
-                    key={i}
-                    className="rounded-lg border p-3 space-y-2 xl:border-0 xl:p-0 xl:space-y-0 xl:grid xl:grid-cols-12 xl:gap-2 xl:items-center"
-                    data-testid={`row-item-${i}`}
-                  >
-                    <Input
-                      className="xl:col-span-4"
-                      value={it.description}
-                      onChange={(e) => setItems(items.map((x, j) => j === i ? { ...x, description: e.target.value } : x))}
-                      placeholder="Désignation"
-                      disabled={isLocked}
-                      data-testid={`input-item-description-${i}`}
-                    />
-                    <div className="xl:col-span-2">
-                      <Select
-                        value={it.kind}
-                        onValueChange={(v) => setItems(items.map((x, j) => j === i ? { ...x, kind: v as LineKind } : x))}
-                        disabled={isLocked}
-                      >
-                        <SelectTrigger aria-label="Nature de la ligne" data-testid={`select-item-kind-${i}`}><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="service">Prestation</SelectItem>
-                          <SelectItem value="goods">Produit</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 xl:contents">
-                      <div className="xl:col-span-2">
-                        <label className="text-xs text-muted-foreground xl:hidden">Quantité</label>
-                        <Input
-                          className="text-right"
-                          type="number"
-                          min={0}
-                          value={it.quantity}
-                          onChange={(e) => setItems(items.map((x, j) => j === i ? { ...x, quantity: Math.max(1, Math.round(Number(e.target.value) || 1)) } : x))}
-                          disabled={isLocked}
-                          data-testid={`input-item-qty-${i}`}
-                        />
-                      </div>
-                      <div className="xl:col-span-2">
-                        <label className="text-xs text-muted-foreground xl:hidden">Prix unitaire</label>
-                        <Input
-                          className="text-right"
-                          type="number"
-                          min={0}
-                          step={0.01}
-                          value={(it.unitPriceCents / 100).toFixed(2)}
-                          onChange={(e) => setItems(items.map((x, j) => j === i ? { ...x, unitPriceCents: Math.round(Number(e.target.value) * 100) } : x))}
-                          disabled={isLocked}
-                          data-testid={`input-item-price-${i}`}
-                        />
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between xl:contents">
-                      <div className="text-sm xl:col-span-1 xl:text-right font-bold">
-                        <span className="text-xs text-muted-foreground font-normal xl:hidden">Total : </span>
-                        {formatPrice(Math.max(0, Math.floor(it.quantity || 0)) * Math.max(0, Math.floor(it.unitPriceCents || 0)))}
-                      </div>
-                      <button
-                        className="xl:col-span-1 xl:justify-self-end h-10 w-10 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-md hover:bg-destructive/10 text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-40"
-                        onClick={() => setItems(items.filter((_, j) => j !== i))}
-                        disabled={items.length <= 1 || isLocked}
-                        aria-label="Supprimer la ligne"
-                        data-testid={`button-remove-item-${i}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setItems([...items, { description: "", quantity: 1, unitPriceCents: 0, kind: "service" }])}
-                  className="text-primary"
-                  disabled={isLocked}
-                  data-testid="button-add-item"
-                >
-                  <Plus /> Ajouter une ligne
-                </Button>
-              </div>
-
-              {/* Totaux */}
-              <div className="mt-4 pt-4 border-t flex justify-end">
-                <div className="w-full sm:w-72 space-y-1 text-sm">
-                  {totals.vatEnabled ? (
-                    <>
-                      <div className="flex justify-between"><span>Total HT</span><span className="font-bold">{formatPrice(totals.subtotal)}</span></div>
-                      <div className="flex justify-between text-muted-foreground"><span>TVA ({(totals.vatRate / 100).toLocaleString("fr-FR")} %)</span><span>{formatPrice(totals.vat)}</span></div>
-                    </>
-                  ) : (
-                    <p className="text-xs text-muted-foreground text-right">TVA non applicable, art. 293 B du CGI</p>
-                  )}
-                  <div className="flex justify-between text-base pt-1 border-t mt-1">
-                    <span className="font-bold">{isAvoir ? "Total de l'avoir" : totals.vatEnabled ? "Total TTC" : "Total"}</span>
-                    <span className="font-bold text-heading">{formatPrice(totals.total)}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="card-naturo">
-              <h3 className="mb-3 text-heading">Notes</h3>
-              <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} placeholder="Message à la cliente, référence de commande…" data-testid="input-notes" />
-            </div>
-          </div>
-
-          {/* Colonne droite : conformité, dates, statut, règlement */}
-          <div className="space-y-4">
-            {!isNew && invoice?.compliance && !isDevis && <ComplianceCard issues={invoice.compliance} />}
-
-            {isLocked && !isDevis && invoice && (
-              <EInvoiceCard
-                invoice={invoice}
-                platformConnected={!!einvoicing?.platform.connected}
-                canTransmit={!!einvoicing?.platform.connected && clientType === "entreprise"}
-              />
-            )}
-
-            {invoice?.publicUrl && (
-              <div className="card-naturo" data-testid="card-public-link">
-                <h3 className="mb-2 text-heading">Lien en ligne</h3>
-                <Input readOnly value={invoice.publicUrl} onFocus={(e) => e.currentTarget.select()} className="text-xs" aria-label="Lien en ligne du document" data-testid="input-public-url" />
-                <p className="text-xs text-muted-foreground mt-1">
-                  {isDevis
-                    ? "La cliente y consulte le devis et l'accepte en ligne."
-                    : stripeReady && (invoice.status === "issued" || invoice.status === "sent")
-                      ? "La cliente y consulte la facture et la règle par carte."
-                      : "La cliente y consulte et télécharge le document."}
-                </p>
-              </div>
-            )}
-
-            <div className="card-naturo">
-              <h3 className="mb-3 text-heading">Dates</h3>
-              <div className="space-y-3">
-                <div>
-                  <Label>Date d'émission</Label>
-                  <p className="text-sm py-2" data-testid="text-issue-date">
-                    {isNew || (isDraft && !isDevis) ? "Fixée le jour de l'émission" : formatDateLong(invoice?.issueDate)}
-                  </p>
-                </div>
-                {!isDevis && (
-                  <div>
-                    <Label>Date de la prestation</Label>
-                    <Input type="date" value={serviceDate} onChange={(e) => setServiceDate(e.target.value)} disabled={isLocked} data-testid="input-service-date" />
-                    <p className="text-xs text-muted-foreground mt-1">Mention obligatoire si elle diffère de la date d'émission.</p>
-                  </div>
-                )}
-                <div>
-                  <Label>{isDevis ? "Valable jusqu'au" : "Échéance"}</Label>
-                  <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} data-testid="input-due-date" />
-                </div>
-              </div>
-            </div>
-
-            {!isNew && (
-              <>
-                {isDraft && !isDevis ? (
-                  <div className="card-naturo space-y-2">
-                    <h3 className="text-heading">Émission</h3>
-                    <p className="text-sm text-muted-foreground">
-                      Un brouillon n'a pas de numéro. À l'émission, il reçoit le suivant de votre séquence légale
-                      et devient un Factur-X non modifiable.
-                    </p>
-                    <Button onClick={() => issue(false)} disabled={busy} className="w-full" data-testid="button-issue-side">
-                      <Stamp /> Émettre
-                    </Button>
-                    {!isAvoir && (
-                      <Button variant="outline" onClick={() => issue(true)} disabled={busy} className="w-full" data-testid="button-issue-paid">
-                        Émettre et marquer réglée
-                      </Button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="card-naturo">
-                    <h3 className="mb-3 text-heading">Statut</h3>
-                    <div className="space-y-2">
-                      {statusChoices.map((s) => (
-                        <button
-                          key={s}
-                          onClick={() => setStatus(s)}
-                          className={`w-full text-left px-3 py-2 rounded-md text-sm font-semibold border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
-                            invoice?.status === s ? "border-primary bg-primary/10 text-primary" : "border-input hover:bg-secondary"
-                          }`}
-                          data-testid={`button-status-${s}`}
-                        >
-                          {isAvoir && s === "paid" ? "Remboursé" : <StatusBadge domain={isDevis ? "quote" : "invoice"} status={s} />}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {!isDevis && (
-                <div className="card-naturo">
-                  <h3 className="mb-3 text-heading">{isAvoir ? "Remboursement" : "Règlement"}</h3>
-                  {invoice?.onlinePaymentSessionId && (
-                    <p className="mb-3 flex items-center gap-2 text-sm font-semibold text-emerald-800" data-testid="text-paid-online">
-                      <CreditCard className="h-4 w-4" /> Réglée en ligne par carte (Stripe).
-                    </p>
-                  )}
-                  {!isAvoir && isLocked && (invoice?.status === "issued" || invoice?.status === "sent") && (
-                    <p className="mb-3 text-xs text-muted-foreground" data-testid="text-online-payment-hint">
-                      {stripeReady
-                        ? "« Copier le lien » ou l'envoi par email permettent à la cliente de régler par carte : la facture passe seule en « Payée »."
-                        : "Pour proposer le règlement par carte, ajoutez votre clé Stripe dans Réglages."}
-                    </p>
-                  )}
-                  <div className="space-y-3">
-                    <div>
-                      <Label>Mode de paiement</Label>
-                      <Select value={paymentMethod || "_none"} onValueChange={(v) => setPaymentMethod(v === "_none" ? "" : v)}>
-                        <SelectTrigger data-testid="select-payment-method"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="_none">—</SelectItem>
-                          <SelectItem value="cash">Espèces</SelectItem>
-                          <SelectItem value="check">Chèque</SelectItem>
-                          <SelectItem value="transfer">Virement</SelectItem>
-                          <SelectItem value="card">Carte</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div>
-                      <Label>Date de paiement</Label>
-                      <Input type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} data-testid="input-paid-at" />
-                    </div>
-                  </div>
-                </div>
-                )}
-              </>
-            )}
-
-            <div className="space-y-2">
-              <Button onClick={saveAll} className="w-full" disabled={busy} data-testid="button-save">
-                <Save /> {isNew ? (docType === "devis" ? "Créer le devis" : "Créer le brouillon") : "Enregistrer"}
-              </Button>
-              {!isNew && invoice?.status === "draft" && (
-                <Button
-                  variant="outline"
-                  onClick={async () => {
-                    if (!(await confirm({
-                      title: `Supprimer ce ${isDevis ? "devis" : "brouillon"} ?`,
-                      description: "Il n'a pas été émis : sa suppression ne laisse aucune trace comptable.",
-                      confirmLabel: "Supprimer",
-                      cancelLabel: "Annuler",
-                      destructive: true,
-                    }))) return;
-                    deleteMut.mutate();
+      <div className={`grid grid-cols-1 gap-6 lg:grid-cols-3 ${isLocked && dirty ? "pb-24" : ""}`}>
+        <div className="space-y-4 lg:col-span-2">
+          <section className="card-naturo">
+            <h2 className="mb-3 text-lg">Client</h2>
+            {isNew && clients.length > 0 && (
+              <div className="mb-4 space-y-1.5">
+                <Label htmlFor="invoice-client">Reprendre une fiche cliente</Label>
+                <ClientCombobox
+                  id="invoice-client"
+                  clients={clients}
+                  value={clientId ? String(clientId) : ""}
+                  emptyLabel="Aucune fiche"
+                  onChange={(v) => {
+                    const c = clients.find((x) => String(x.id) === v);
+                    setClientId(c?.id ?? null);
+                    if (c) change(clientFieldsOf(c));
                   }}
-                  className="w-full text-destructive border-destructive/30 hover:bg-destructive/10"
-                  data-testid="button-delete"
-                >
-                  <Trash2 /> Supprimer
-                </Button>
+                />
+              </div>
+            )}
+            {isLocked ? <InvoiceClientView value={form} /> : <InvoiceClientForm value={form} onChange={change} />}
+          </section>
+
+          <section className="card-naturo">
+            <h2 className="mb-3 text-lg">Lignes</h2>
+            {isLocked
+              ? <InvoiceLinesView lines={form.lines} />
+              : <InvoiceLinesEditor lines={form.lines} onChange={(lines) => change({ lines })} problem={problem} />}
+            <dl className="ml-auto mt-4 space-y-1 border-t pt-4 text-sm tabular-nums sm:w-80">
+              {totals.vatEnabled && (
+                <>
+                  <div className="flex justify-between gap-4"><dt>Total HT</dt><dd className="font-semibold">{formatPrice(totals.subtotalCents)}</dd></div>
+                  <div className="flex justify-between gap-4 text-muted-foreground"><dt>TVA ({(totals.vatRate / 100).toLocaleString("fr-FR")} %)</dt><dd>{formatPrice(totals.vatCents)}</dd></div>
+                </>
               )}
-            </div>
-          </div>
+              <div className="flex justify-between gap-4 text-base font-bold">
+                <dt>{isAvoir ? "Total de l'avoir" : totals.vatEnabled ? "Total TTC" : "Total"}</dt>
+                <dd className="text-heading" data-testid="text-total">{vat ? formatPrice(totals.totalCents) : "…"}</dd>
+              </div>
+              {showsRemaining && (
+                <>
+                  {prepaid > 0 && <div className="flex justify-between gap-4 text-muted-foreground"><dt>Déjà réglé</dt><dd>−{formatPrice(prepaid)}</dd></div>}
+                  {credited > 0 && <div className="flex justify-between gap-4 text-muted-foreground"><dt>Avoir</dt><dd>−{formatPrice(credited)}</dd></div>}
+                  <div className="flex justify-between gap-4 text-base font-bold"><dt>Reste à régler</dt><dd data-testid="text-remaining">{formatPrice(remaining)}</dd></div>
+                </>
+              )}
+            </dl>
+            {vat && !totals.vatEnabled && <p className="mt-2 text-right text-xs text-muted-foreground">TVA non applicable, art. 293 B du CGI</p>}
+            {isDraft && prepaid > 0 && remaining === 0 && (
+              <p className="mt-2 text-right text-sm text-muted-foreground">Séance déjà réglée : la facture sera marquée payée dès son émission.</p>
+            )}
+          </section>
+
+          <section className="card-naturo">
+            <h2 id="invoice-notes" className="mb-3 text-lg">Notes</h2>
+            <Textarea aria-labelledby="invoice-notes" aria-describedby="invoice-notes-help" value={form.notes} onChange={(e) => change({ notes: e.target.value })} rows={3} maxLength={5000} disabled={transmitted} placeholder="Message à la cliente, référence de commande…" data-testid="input-notes" />
+            <p id="invoice-notes-help" className="mt-1.5 text-xs text-muted-foreground">
+              {transmitted
+                ? "Facture transmise à la plateforme agréée : ses notes et son échéance ne changent plus."
+                : `Imprimées sur ${theDoc}${isLocked ? ". Après une modification, renvoyez le PDF à votre cliente." : " et reprises dans l'e-mail."}`}
+            </p>
+          </section>
         </div>
 
-        {/* Footer sticky mobile : total + enregistrement rapide sans scroller jusqu'en bas */}
-        <div className="lg:hidden sticky bottom-0 -mx-4 px-4 py-3 border-t bg-background/95 backdrop-blur flex items-center justify-between gap-3 mt-4">
-          <div>
-            <p className="text-xs text-muted-foreground uppercase tracking-wide">Total {docName}</p>
-            <p className="text-xl font-bold text-heading">{formatPrice(totals.total)}</p>
-          </div>
-          <Button
-            onClick={saveAll}
-            disabled={busy}
-            className="min-h-[44px]"
-            data-testid="button-save-sticky"
-          >
-            <Save /> {isNew ? "Créer" : "Enregistrer"}
-          </Button>
+        <div className="space-y-4">
+          <section className="card-naturo space-y-3">
+            <h2 className="text-lg">Dates</h2>
+            <div>
+              <p className="text-sm font-medium">Date d'émission</p>
+              <p className="py-1 text-sm text-muted-foreground" data-testid="text-issue-date">
+                {isNew || (isDraft && !isDevis) ? "Fixée le jour de l'émission" : formatDateCabinet(invoice!.issueDate)}
+              </p>
+            </div>
+            {!isDevis && (isLocked ? (
+              invoice!.serviceDate && (
+                <div>
+                  <p className="text-sm font-medium">Date de la prestation</p>
+                  <p className="py-1 text-sm text-muted-foreground">{formatDateCabinet(invoice!.serviceDate)}</p>
+                </div>
+              )
+            ) : (
+              <Field label="Date de la prestation" help="Mention obligatoire si elle diffère de la date d'émission.">
+                <Input type="date" value={form.serviceDate} onChange={(e) => change({ serviceDate: e.target.value })} data-testid="input-service-date" />
+              </Field>
+            ))}
+            {!isAvoir && (
+              <Field label={isDevis ? "Valable jusqu'au" : "Échéance"} optional={!isDevis} help={isDevis ? undefined : `Imprimée sur la facture.${form.dueDate || !isAwaiting ? "" : " Sans échéance, elle est dite en retard 30 jours après son émission."}`}>
+                <Input type="date" value={form.dueDate} onChange={(e) => change({ dueDate: e.target.value })} disabled={transmitted} data-testid="input-due-date" />
+              </Field>
+            )}
+          </section>
+
+          {!isNew && !isDevis && invoice!.compliance && <ComplianceCard issues={invoice!.compliance} />}
+          {isLocked && !isDevis && (
+            <EInvoiceCard invoice={invoice!} canTransmit={!!einvoicing?.platform.connected && form.clientType === "entreprise"} />
+          )}
+
+          {isDraft && docType === "invoice" && (
+            <section className="card-naturo space-y-3">
+              <h2 className="text-lg">Déjà payée ?</h2>
+              <p className="text-sm text-muted-foreground">Indiquez le mode et la date, puis émettez-la directement comme payée.</p>
+              <PaymentFields
+                method={form.paymentMethod}
+                date={form.paidAt}
+                onChange={(p) => change({ ...(p.method !== undefined && { paymentMethod: p.method }), ...(p.date !== undefined && { paidAt: p.date }) })}
+              />
+              <Button variant="outline" onClick={() => issue(true)} disabled={!!busy} className="w-full" data-testid="button-issue-paid">Émettre et marquer payée</Button>
+            </section>
+          )}
+          {isAwaiting && !isDevis && (canMarkPaid(invoice!, credited) ? (
+            <MarkPaidCard
+              refund={isAvoir}
+              transmitted={transmitted && !isAvoir}
+              busy={!!busy}
+              hint={isAvoir ? undefined : stripeReady
+                ? "Votre cliente peut régler par carte depuis l'e-mail ou le lien : la facture passe alors seule en « Payée »."
+                : "Pour proposer le règlement par carte, ajoutez votre clé Stripe dans Paramètres."}
+              onConfirm={markPaid}
+            />
+          ) : null)}
+          {status === "paid" && !isDevis && (
+            <section className="card-naturo space-y-3">
+              <h2 className="text-lg">{isAvoir ? "Remboursement" : "Règlement"}</h2>
+              {invoice!.onlinePaymentSessionId && <PaidOnline />}
+              <PaymentFields
+                method={form.paymentMethod}
+                date={form.paidAt}
+                refund={isAvoir}
+                onChange={(p) => change({ ...(p.method !== undefined && { paymentMethod: p.method }), ...(p.date && { paidAt: p.date }) })}
+              />
+            </section>
+          )}
+
+          {isDevis && !isNew && !converted && (
+            <section className="card-naturo">
+              <h2 className="text-lg">Réponse de la cliente</h2>
+              <p className="mb-3 text-sm text-muted-foreground">À noter si elle vous a répondu de vive voix ou par e-mail.</p>
+              <div className="flex flex-wrap gap-2">
+                {([["sent", "En attente"], ["accepted", "Accepté"], ["refused", "Refusé"], ["cancelled", "Annulé"]] as const).map(([s, label]) => (
+                  <Button
+                    key={s}
+                    variant={status === s ? "secondary" : "outline"}
+                    aria-pressed={status === s}
+                    disabled={!!busy}
+                    onClick={() => (s === "cancelled" ? cancelDoc() : changeStatus(s, null, `Devis : ${label.toLowerCase()}`))}
+                    data-testid={`button-status-${s}`}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {invoice?.publicUrl && status !== "cancelled" && (
+            <PublicLinkCard
+              url={invoice.publicUrl}
+              text={isDevis ? "La cliente y lit le devis et l'accepte en ligne."
+                : stripeReady && remaining > 0 && isAwaiting ? "La cliente y lit la facture et la règle par carte."
+                  : "La cliente y lit et télécharge le document."}
+            />
+          )}
         </div>
       </div>
+
+      {isLocked ? (
+        <SaveBar
+          dirty={dirty}
+          saving={busy === "save"}
+          canSave={!busy && (status !== "paid" || !!form.paidAt)}
+          onSave={save}
+          onDiscard={() => setEdited(null)}
+        />
+      ) : (
+        <div className="sticky bottom-0 z-30 -mx-4 mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t bg-background px-4 py-3 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0" data-testid="bar-invoice-draft">
+          <p className="mr-auto text-sm text-muted-foreground">
+            Total {noun} <span className="block text-xl font-bold tabular-nums text-heading">{vat ? formatPrice(totals.totalCents) : "…"}</span>
+          </p>
+          {dirty && !isNew && (
+            <Button variant="ghost" onClick={() => { setEdited(null); setProblem(null); }} disabled={!!busy} data-testid="button-discard-changes"><Undo2 /> Annuler</Button>
+          )}
+          <Button variant={isNew ? "default" : "outline"} onClick={save} disabled={!!busy || (!isNew && !dirty)} data-testid="button-save">
+            <Save /> {busy === "save" ? "Enregistrement…" : isNew ? (isDevis ? "Créer le devis" : "Créer le brouillon") : dirty ? "Enregistrer" : "Enregistré"}
+          </Button>
+        </div>
+      )}
     </AppLayout>
   );
 }
 
-// Lot 1 (action 7) — gating interface : écran payant remplacé par un état bloqué
-// explicite (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
-export default function InvoiceEditorGated() {
+// Écran payant remplacé par un état bloqué explicite pour un compte gratuit, jamais un bouton mort.
+export default function InvoiceEditorPage() {
   const { user } = useAuth();
+  const [, params] = useRoute("/app/invoices/:id");
+  const param = params?.id ?? "new";
+  const [fromAppointment] = useState(() => new URLSearchParams(window.location.search).get("fromAppointment"));
   if (user && !user.hasFullAccess) {
-    return <FeatureGate feature="La facturation" description="Création de factures, PDF, envoi par email et suivi des paiements sont réservés à l'abonnement Naturo Pro." />;
+    return <FeatureGate feature="La facturation" description="Création de factures, PDF, envoi par e-mail et suivi des paiements sont réservés à l'abonnement Naturo Pro." />;
   }
-  return <InvoiceEditor />;
+  if (param === "new" && fromAppointment) return <FromAppointment appointmentId={fromAppointment} />;
+  const id = param === "new" ? null : Number(param);
+  // `key` : passer du brouillon au document créé repart d'une page vierge.
+  return <InvoiceEditor key={param} id={id} />;
 }
