@@ -15,6 +15,8 @@ export type PackageForm = z.infer<typeof packageFormSchema>;
 export const packageUpdateBody = ({ name, totalSessions, usedSessions, priceCents, notes }: PackageForm) =>
   ({ name, totalSessions, usedSessions, priceCents: priceCents ?? 0, notes: notes || null });
 
+export const isUsedUp = ({ usedSessions, totalSessions }: { usedSessions: number; totalSessions: number }): boolean => usedSessions >= totalSessions;
+
 export function remainingLabel({ usedSessions, totalSessions }: { usedSessions: number; totalSessions: number }): string {
   const left = Math.max(0, totalSessions - usedSessions);
   const plural = left > 1 ? "s" : "";

@@ -73,6 +73,8 @@ input[type=text], input[type=email], textarea { width:100%; border:1px solid var
 .footer { text-align:center; font-size:14px; color:var(--muted); margin-top:24px; }
 .center { text-align:center; }
 .center .actions { justify-content:center; }
+.logo { display:flex; align-items:center; justify-content:center; gap:8px; margin:0 0 16px; color:var(--heading); font-size:18px; font-weight:800; }
+@media print { body { background:#fff; } .wrap { max-width:none; padding:0; } .card { border:0; padding:0; } .actions, button, .no-print, .footer { display:none !important; } }
 `;
 
 export function htmlPage(opts: {
@@ -81,6 +83,7 @@ export function htmlPage(opts: {
   footer?: string;
   /** Règles propres à la page, ajoutées après les règles communes. */
   css?: string;
+  /** Page à message unique : colonne étroite, logo au-dessus de la carte. */
   narrow?: boolean;
 }): string {
   return `<!doctype html>
@@ -91,7 +94,7 @@ export function htmlPage(opts: {
 <title>${escapeHtml(opts.title)}</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>${SHELL_CSS}${opts.css ?? ""}</style></head>
-<body><main class="wrap${opts.narrow ? " narrow" : ""}">${opts.body}
+<body><main class="wrap${opts.narrow ? " narrow" : ""}">${opts.narrow ? `<p class="logo"><img src="/favicon.svg" width="28" height="28" alt="">Naturo Pro</p>\n` : ""}${opts.body}
 <p class="footer">${opts.footer ?? "Envoyé avec Naturo Pro"}</p>
 </main></body></html>`;
 }

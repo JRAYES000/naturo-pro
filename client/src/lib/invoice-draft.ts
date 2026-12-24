@@ -12,8 +12,10 @@ export interface DraftLine {
   kind: LineKind;
 }
 
-export type LineField = "description" | "quantity";
+export type LineField = "description" | "quantity" | "price";
 export type LineProblem = { index: number; field: LineField; message: string };
+
+export const NEGATIVE_PRICE = "Pas de prix négatif. Pour une remise, baissez le prix unitaire et notez-la dans la désignation.";
 
 export const newLine = (description = ""): DraftLine => ({ description, quantity: 1, unitPriceCents: null, kind: "service" });
 
@@ -40,6 +42,7 @@ export function checkLines(lines: DraftLine[]): { problem: LineProblem | null; i
     if (l.quantity === null || l.quantity < 1 || !Number.isInteger(l.quantity)) {
       return { problem: { index, field: "quantity", message: "Quantité entière, 1 au minimum. Pour 1 h 30, mettez 1 et ajustez le prix." }, items: [] };
     }
+    if ((l.unitPriceCents ?? 0) < 0) return { problem: { index, field: "price", message: NEGATIVE_PRICE }, items: [] };
   }
   const kept = lines.filter((l) => !isBlankLine(l));
   if (!kept.length) return { problem: { index: 0, field: "description", message: "Ajoutez au moins une ligne." }, items: [] };
