@@ -569,8 +569,12 @@ export function renderHomeBody(profileCount: number): string {
 </div>`;
 }
 
-/** Titre et description de /inscription — distincts de ceux de l'accueil (A10). */
-export const REGISTER_TITLE = "Créer un compte gratuit | Naturo Pro";
+/**
+ * Titre et description de /inscription — distincts de ceux de l'accueil (A10).
+ * Le titre garde le mot « inscription » : Ubersuggest compare l'URL au titre et
+ * signalait la page (seo_non_friendly_url, 16/09/2026).
+ */
+export const REGISTER_TITLE = "Inscription gratuite : créer un compte | Naturo Pro";
 export const REGISTER_DESCRIPTION =
   "Créez votre compte Naturo Pro en une minute : essai gratuit, sans carte bancaire, accès complet à l'agenda, à la réservation en ligne et à la facturation.";
 

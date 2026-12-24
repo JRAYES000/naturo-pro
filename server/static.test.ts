@@ -308,6 +308,11 @@ test("titres fixes — /logiciel-naturopathe, /naturopathes, /inscription et /lo
   assert.ok(LOGIN_TITLE.length <= 65, `login = ${LOGIN_TITLE.length} : "${LOGIN_TITLE}"`);
 });
 
+// Ubersuggest compare l'URL au titre (seo_non_friendly_url, 16/09/2026).
+test("titre de /inscription — contient le mot « inscription »", () => {
+  assert.match(REGISTER_TITLE, /inscription/i);
+});
+
 // ── Doublons de title / meta description (erreurs Ubersuggest du 16/09/2026) ──
 // "/" et "/login" servaient le même client/index.html, donc le même couple
 // title + description. Chaque page pré-rendue doit porter le sien.
