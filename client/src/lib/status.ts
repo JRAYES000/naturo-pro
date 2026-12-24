@@ -69,6 +69,19 @@ export const AVAILABILITY_STATUS: Record<string, StatusMeta> = {
   inactive: { label: "Inactif", className: NEUTRAL },
 };
 
+/** Formule d'un compte. « expired » se déduit de la date (planStatus), la base ne le stocke pas. */
+export const PLAN_STATUS: Record<string, StatusMeta> = {
+  active: { label: "Abonnée", className: EMERALD },
+  trial: { label: "Essai", className: SKY },
+  expired: { label: "Essai terminé", className: AMBER },
+  free: { label: "Gratuit", className: NEUTRAL },
+  suspended: { label: "Suspendue", className: RED },
+};
+
+export function planStatus(plan: string | null | undefined, trialEndsAt: number | null | undefined, now = Date.now()): string {
+  return plan === "trial" && trialEndsAt && trialEndsAt <= now ? "expired" : plan || "free";
+}
+
 export const STATUS_DOMAINS = {
   invoice: INVOICE_STATUS,
   quote: QUOTE_STATUS,
@@ -77,6 +90,7 @@ export const STATUS_DOMAINS = {
   reminder: REMINDER_STATUS,
   questionnaire: QUESTIONNAIRE_STATUS,
   availability: AVAILABILITY_STATUS,
+  plan: PLAN_STATUS,
 } as const;
 
 export type StatusDomain = keyof typeof STATUS_DOMAINS;

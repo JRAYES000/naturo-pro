@@ -1,81 +1,78 @@
 /**
- * client/src/pages/admin/AdminAnalytics.tsx — tableau de bord de conversion (Lot 1, action 9)
- *
- * Les 5 événements posés avant l'ouverture du 1er septembre : inscription,
- * tentative d'accès à une fonctionnalité payante, clic sur l'abonnement,
- * souscription, résiliation. Totaux + 30 jours + derniers événements reçus.
+ * Conversion : de l'inscription à l'abonnement, en totaux et sur 30 jours, puis les derniers
+ * événements reçus.
  */
-
 import { useQuery } from "@tanstack/react-query";
 import { TrendingUp } from "lucide-react";
+import { Link } from "wouter";
 import { AppLayout } from "@/components/AppLayout";
 import { PageHeader } from "@/components/PageHeader";
 import { Loading } from "@/components/Loading";
+import { EVENT_ORDER, eventDetail, eventLabel } from "@/lib/admin-events";
+import { AdminLoadError } from "./accounts";
 
 type EventCount = { event: string; count: number };
 type AnalyticsPayload = {
   total: EventCount[];
   last30d: EventCount[];
-  recent: { id: number; userId: number; event: string; metadata: string | null; createdAt: number }[];
+  recent: { id: number; userId: number; userName: string | null; event: string; metadata: string | null; createdAt: number }[];
 };
-
-const EVENT_LABELS: Record<string, string> = {
-  signup: "Inscriptions",
-  paid_feature_blocked: "Tentatives d'accès payant (402)",
-  subscribe_click: "Clics sur l'abonnement",
-  subscription_started: "Souscriptions",
-  subscription_canceled: "Résiliations",
-};
-const EVENT_ORDER = ["signup", "paid_feature_blocked", "subscribe_click", "subscription_started", "subscription_canceled"];
 
 export default function AdminAnalytics() {
-  const { data, isLoading } = useQuery<AnalyticsPayload>({ queryKey: ["/api/admin/analytics"] });
-
-  const countFor = (list: EventCount[] | undefined, ev: string) =>
-    list?.find((e) => e.event === ev)?.count ?? 0;
+  const { data, isLoading, error, refetch } = useQuery<AnalyticsPayload>({ queryKey: ["/api/admin/analytics"] });
+  const countFor = (list: EventCount[], ev: string) => list.find((e) => e.event === ev)?.count ?? 0;
 
   return (
     <AppLayout>
-      <div className="max-w-4xl">
-        <PageHeader
-          icon={TrendingUp}
-          title="Analytics de conversion"
-          subtitle="Les 5 événements du tunnel : inscription → blocage payant → clic → souscription → résiliation."
-        />
-        {isLoading ? (
-          <Loading variant="cards" count={5} label="Chargement des événements…" />
-        ) : (
-          <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-6">
-              {EVENT_ORDER.map((ev) => (
-                <div key={ev} className="card-naturo text-center" data-testid={`analytics-card-${ev}`}>
-                  <p className="text-2xl font-bold text-primary">{countFor(data?.total, ev)}</p>
-                  <p className="text-xs font-semibold text-muted-foreground mt-1">{EVENT_LABELS[ev]}</p>
-                  <p className="text-[11px] text-muted-foreground mt-1">{countFor(data?.last30d, ev)} sur 30 j</p>
-                </div>
-              ))}
-            </div>
-            <div className="card-naturo">
-              <h2 className="font-bold text-heading mb-3">Derniers événements</h2>
-              {!data?.recent?.length ? (
-                <p className="text-sm text-muted-foreground">Aucun événement enregistré pour le moment.</p>
+      <PageHeader icon={TrendingUp} title="Conversion" subtitle="De l'inscription à l'abonnement." />
+      {error ? <AdminLoadError what="les chiffres de conversion" error={error} onRetry={refetch} />
+        : isLoading || !data ? <Loading variant="list" count={5} label="Chargement des événements…" />
+        : (
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <section className="card-naturo overflow-hidden p-0">
+              <h2 className="px-4 pb-3 pt-5 text-lg">Les étapes</h2>
+              <table className="table-naturo">
+                <thead>
+                  <tr><th>Étape</th><th className="text-right">30 jours</th><th className="text-right">Total</th></tr>
+                </thead>
+                <tbody>
+                  {EVENT_ORDER.map((ev) => (
+                    <tr key={ev} data-testid={`analytics-card-${ev}`}>
+                      <td>{eventLabel(ev)}</td>
+                      <td className="text-right">{countFor(data.last30d, ev)}</td>
+                      <td className="text-right font-bold">{countFor(data.total, ev)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="px-4 py-3 text-sm text-muted-foreground">Les fonctions payantes refusées sont gardées 12 mois.</p>
+            </section>
+
+            <section className="card-naturo">
+              <h2 className="mb-2 text-lg">Derniers événements</h2>
+              {data.recent.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Aucun événement pour le moment. Le premier apparaîtra à la prochaine inscription.</p>
               ) : (
                 <ul className="divide-y divide-border text-sm">
                   {data.recent.map((e) => (
-                    <li key={e.id} className="py-2 flex items-center justify-between gap-3" data-testid={`analytics-event-${e.id}`}>
-                      <span className="font-semibold">{EVENT_LABELS[e.event] || e.event}</span>
-                      <span className="text-muted-foreground truncate flex-1">user #{e.userId}{e.metadata ? ` · ${e.metadata}` : ""}</span>
-                      <span className="text-xs text-muted-foreground shrink-0">
-                        {new Date(e.createdAt).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
-                      </span>
+                    <li key={e.id} className="flex items-baseline justify-between gap-4 py-2.5" data-testid={`analytics-event-${e.id}`}>
+                      <div className="min-w-0">
+                        <p className="font-semibold">{eventLabel(e.event)}</p>
+                        <p className="break-words text-muted-foreground">
+                          <Link href={`/admin/users/${e.userId}`} className="hover:text-primary hover:underline">{e.userName || `Compte ${e.userId}`}</Link>
+                          {eventDetail(e.metadata) && ` · ${eventDetail(e.metadata)}`}
+                        </p>
+                      </div>
+                      <time className="shrink-0 text-xs text-muted-foreground" dateTime={new Date(e.createdAt).toISOString()}>
+                        {new Date(e.createdAt).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                      </time>
                     </li>
                   ))}
                 </ul>
               )}
-            </div>
-          </>
+            </section>
+          </div>
         )}
-      </div>
     </AppLayout>
   );
 }
