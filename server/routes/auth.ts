@@ -25,7 +25,7 @@ import { randomBytes } from "node:crypto";
 import { storage } from "../storage";
 import {
   requireAuth, hashPassword, verifyPassword, createSessionFor,
-  setSessionCookie, clearSessionCookie, SESSION_COOKIE,
+  setSessionCookie, clearSessionCookie, readSessionToken,
   type AuthedRequest,
 } from "../auth";
 import {
@@ -323,7 +323,7 @@ export function registerAuthRoutes(app: Express, ctx: RouteContext): void {
   });
 
   app.post("/api/auth/logout", async (req: AuthedRequest, res) => {
-    const token = (req as any).cookies?.[SESSION_COOKIE];
+    const token = readSessionToken(req);
     if (token) await storage.deleteSession(token);
     clearSessionCookie(res);
     res.json({ ok: true });

@@ -225,15 +225,9 @@ export type RdvDescriptionData = {
   categoryName?: string | null;
   durationMinutes?: number | null;
   priceCents?: number | null;
-  paymentStatus?: string | null;       // unpaid | paid | partial
-  paymentAmountCents?: number | null;
   clientFullName?: string | null;
   clientEmail?: string | null;
   clientPhone?: string | null;
-  clientId?: number | null;
-  appUrl?: string | null;              // base URL of the app, e.g. https://app.ecole-naturo.fr
-  noteSummary?: string | null;
-  notesBefore?: string | null;
   location?: string | null;
 };
 
@@ -242,29 +236,19 @@ function formatPrice(cents?: number | null): string {
   return (cents / 100).toFixed(2).replace(".", ",") + " €";
 }
 
-function formatPaymentStatus(status?: string | null, amountCents?: number | null): string {
-  switch ((status || "unpaid").toLowerCase()) {
-    case "paid":    return "Payé" + (amountCents ? ` (${formatPrice(amountCents)})` : "");
-    case "partial": return "Partiel" + (amountCents ? ` (${formatPrice(amountCents)})` : "");
-    default:        return "Non payé";
-  }
-}
-
+/**
+ * La cliente est invitée à l'événement : elle lit cette description dans son propre agenda.
+ * N'y mettre que ce qu'elle sait déjà — ni note, ni état du paiement, ni lien vers sa fiche.
+ */
 export function formatRdvDescription(d: RdvDescriptionData): string {
   const lines: string[] = [];
   if (d.categoryName)   lines.push(`Prestation : ${d.categoryName}`);
   if (d.durationMinutes) lines.push(`Durée : ${d.durationMinutes} min`);
   if (d.priceCents)     lines.push(`Tarif : ${formatPrice(d.priceCents)}`);
-  lines.push(`Paiement : ${formatPaymentStatus(d.paymentStatus, d.paymentAmountCents)}`);
   if (d.clientFullName) lines.push(`Client : ${d.clientFullName}`);
   if (d.clientEmail)    lines.push(`Email : ${d.clientEmail}`);
   if (d.clientPhone)    lines.push(`Téléphone : ${d.clientPhone}`);
   if (d.location)       lines.push(`Lieu : ${d.location}`);
-  if (d.notesBefore)    lines.push(`\nNote pré-RDV : ${d.notesBefore}`);
-  if (d.noteSummary)    lines.push(`\nNote de consultation : ${d.noteSummary}`);
-  if (d.clientId && d.appUrl) {
-    lines.push(`\nFiche cliente : ${d.appUrl.replace(/\/$/, "")}/#/app/clients/${d.clientId}`);
-  }
   return lines.join("\n");
 }
 

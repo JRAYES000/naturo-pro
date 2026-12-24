@@ -7,9 +7,10 @@
  */
 import { test, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { storage } from "../../storage";
-import { jetonGoogleActif, type GoogleEventLite } from "../../google";
-import { importFromGoogleForUser } from "./google-sync";
+import { jetonGoogleActif, NATURO_DESC_MARKER, type GoogleEventLite } from "../../google";
+import { importFromGoogleForUser, syncApptToGoogle } from "./google-sync";
 
 const J = 86400000;
 let userId: number;
@@ -96,4 +97,40 @@ test("invalid_grant : le jeton est marqué, Google n'est plus interrogé, une re
   const lister = mock.fn(async () => []);
   await importFromGoogleForUser(userId, lister);
   assert.equal(lister.mock.callCount(), 0);
+});
+
+test("l'événement envoyé à Google ne porte aucune note : la cliente y est invitée", async () => {
+  const { google } = createRequire(import.meta.url)("googleapis");
+  const envois: any[] = [];
+  const espion = mock.method(google, "calendar", () => ({
+    events: { insert: async (args: any) => { envois.push(args.requestBody); return { data: { id: "evt-notes" } }; } },
+  }));
+  const env = { id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET };
+  process.env.GOOGLE_CLIENT_ID = "test"; process.env.GOOGLE_CLIENT_SECRET = "test";
+  try {
+    await storage.updateUser(userId, { googleCalendarToken: JSON.stringify({ refresh_token: "r" }) } as any);
+    const client = await storage.createClient(userId, {
+      firstName: "Jeanne", lastName: "Dupont", email: "jeanne@example.invalid", phone: "0600000000",
+    } as any);
+    const rdv = await storage.createAppointment({
+      userId, clientId: client.id, categoryId: null, startAt: Date.now() + J, endAt: Date.now() + J + 3600000,
+      status: "completed", clientFirstName: "Jeanne", clientLastName: "Dupont", clientEmail: client.email, clientPhone: null,
+      notesBefore: "MESSAGE PRIVE", location: "Cabinet", source: "manual", paymentStatus: "unpaid",
+    } as any);
+    await storage.createNote({
+      userId, appointmentId: rdv.id, clientId: client.id, motif: "MOTIF PRIVE", bilan: "BILAN PRIVE", suivi: "SUIVI PRIVE",
+      createdAt: Date.now(), updatedAt: Date.now(),
+    } as any);
+
+    await syncApptToGoogle("create", userId, rdv);
+    assert.equal(envois.length, 1);
+    assert.deepEqual(envois[0].attendees, [{ email: "jeanne@example.invalid" }]);
+    assert.doesNotMatch(envois[0].description, /PRIVE|payé|\/app\/clients/i);
+    assert.ok(envois[0].description.includes(NATURO_DESC_MARKER), "marqueur perdu : l'événement serait réimporté");
+  } finally {
+    espion.mock.restore();
+    for (const [k, v] of [["GOOGLE_CLIENT_ID", env.id], ["GOOGLE_CLIENT_SECRET", env.secret]] as const) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
 });

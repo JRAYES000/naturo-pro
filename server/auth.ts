@@ -54,16 +54,22 @@ export async function createSessionFor(userId: number) {
   return token;
 }
 
-function readToken(req: Request): string | null {
-  const cookieToken = (req as AuthedRequest).cookies?.[SESSION_COOKIE];
-  if (cookieToken) return cookieToken;
+/** Format exact de newToken() : rien d'autre n'atteint la base. */
+const SESSION_TOKEN = /^[a-f0-9]{64}$/;
+
+/**
+ * Jeton de session de la requête, ou `null`. Le cookie est contrôlé ici, en un seul endroit :
+ * cookie-parser ne garantit pas de rendre un texte.
+ */
+export function readSessionToken(req: Request): string | null {
+  const cookieToken: unknown = (req as AuthedRequest).cookies?.[SESSION_COOKIE];
   const auth = req.header("authorization");
-  if (auth?.startsWith("Bearer ")) return auth.slice(7);
-  return null;
+  const token = cookieToken || (auth?.startsWith("Bearer ") ? auth.slice(7) : null);
+  return typeof token === "string" && SESSION_TOKEN.test(token) ? token : null;
 }
 
 export async function attachUser(req: AuthedRequest, _res: Response, next: NextFunction) {
-  const token = readToken(req);
+  const token = readSessionToken(req);
   if (!token) return next();
   const session = await storage.getSessionByToken(token);
   if (!session) return next();

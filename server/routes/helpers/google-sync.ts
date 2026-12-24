@@ -31,21 +31,14 @@ export async function syncApptToGoogle(
     storage.updateUser(userId, { googleCalendarToken: JSON.stringify(newTokens) }).catch(() => {});
   };
 
-  // Fetch enriched data: category, client, last note
   let category: any = null;
   let client: any = null;
-  let note: any = null;
   if (appt.categoryId) {
     try { category = await storage.getCategory(appt.categoryId); } catch {}
   }
   if (appt.clientId) {
     try { client = await storage.getClient(appt.clientId); } catch {}
   }
-  try { note = await storage.getNoteByAppointment(appt.id); } catch {}
-
-  const noteSummary = note
-    ? [note.motif, note.bilan, note.suivi].filter((s: any) => !!s).join(" • ").slice(0, 500)
-    : null;
 
   const fullName = client
     ? `${client.firstName || ""} ${client.lastName || ""}`.trim()
@@ -56,15 +49,9 @@ export async function syncApptToGoogle(
     categoryName: category?.name || null,
     durationMinutes: category?.durationMinutes || (appt.endAt && appt.startAt ? Math.round((appt.endAt - appt.startAt) / 60000) : null),
     priceCents: category?.priceCents || 0,
-    paymentStatus: appt.paymentStatus || "unpaid",
-    paymentAmountCents: appt.paymentAmountCents || 0,
     clientFullName: fullName || null,
     clientEmail: client?.email || appt.clientEmail || null,
     clientPhone: client?.phone || appt.clientPhone || null,
-    clientId: client?.id || appt.clientId || null,
-    appUrl: process.env.APP_URL || "https://app.ecole-naturo.fr",
-    noteSummary,
-    notesBefore: appt.notesBefore || null,
     location: appt.location || null,
   });
 
