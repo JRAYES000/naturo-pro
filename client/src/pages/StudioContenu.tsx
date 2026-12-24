@@ -29,6 +29,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useCopy } from "@/hooks/use-copy";
+import { useLocked } from "@/hooks/use-locked";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -1166,8 +1167,7 @@ function PostVisuals({ post, practitionerName }: { post: ContentPost; practition
 // Lot 1 (action 7) — gating interface : écran payant remplacé par un état bloqué
 // explicite (jamais une erreur technique ni un bouton mort) pour un compte gratuit.
 export default function StudioContenuGated() {
-  const { user } = useAuth();
-  if (user && !user.hasFullAccess) {
+  if (useLocked()) {
     return <FeatureGate feature="Le Studio contenu" description="La génération de contenus pour vos réseaux sociaux est réservée à l'abonnement Naturo Pro." />;
   }
   return <StudioContenu />;

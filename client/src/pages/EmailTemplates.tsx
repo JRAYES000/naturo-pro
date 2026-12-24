@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { useConfirm } from "@/hooks/use-confirm";
+import { useLocked } from "@/hooks/use-locked";
 import { useUnsavedGuard } from "@/hooks/use-unsaved-guard";
 import { EmailFailureNotice } from "@/components/EmailFailureNotice";
 import { Field } from "@/components/Field";
@@ -35,7 +36,6 @@ import { Notice } from "@/components/Notice";
 import { PageHeader } from "@/components/PageHeader";
 import { SaveBar } from "@/components/SaveBar";
 import { FeatureGate } from "@/components/FeatureGate";
-import { useAuth } from "@/lib/auth";
 import {
   addConfirmButton, insertHtml, subjectFromLabels, subjectWithLabels, varName, varsForKind, withChips, withoutChips, type EmailKind, type TemplateVariable,
 } from "@/lib/template-vars";
@@ -503,8 +503,7 @@ function EmailTemplates() {
 
 // Compte gratuit : écran d'abonnement à la place d'une page dont chaque appel serait refusé.
 export default function EmailTemplatesGated() {
-  const { user } = useAuth();
-  if (user && !user.hasFullAccess) {
+  if (useLocked()) {
     return <FeatureGate feature="Les modèles d'e-mails" description="Personnaliser les e-mails envoyés à vos clientes fait partie de l'abonnement Naturo Pro." />;
   }
   return <EmailTemplates />;
