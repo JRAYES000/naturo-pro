@@ -42,9 +42,11 @@ souscription, sinon le compte payé ne serait pas débloqué automatiquement.
 
 ## Procédure
 
-1. Ouvrir `.env` sur le serveur de production (Hostinger) et remplacer les
-   valeurs de test des trois variables par les valeurs Live ci-dessus.
-2. Redémarrer l'application (le process Passenger relit l'environnement).
+1. Sur le VPS, ajouter les trois variables et leurs valeurs Live à la fin de
+   `/opt/naturo-pro/.env`. Le 24/12/2026, aucune des trois n'y était : personne
+   ne pouvait s'abonner.
+2. `cd /opt/naturo-pro && docker compose up -d --no-deps naturo-pro` : le conteneur
+   repart avec ces valeurs. Un simple `docker restart` garde les anciennes.
 3. Vérifier, dans cet ordre :
    - `POST /api/billing/create-checkout-session` avec un compte gratuit ne
      répond plus `501` mais `{ url: "https://checkout.stripe.com/…" }` ;
@@ -59,5 +61,6 @@ souscription, sinon le compte payé ne serait pas débloqué automatiquement.
 
 ## En cas de retour arrière
 
-Remettre les trois valeurs `sk_test_…` / `price_…` (test) / `whsec_…` (test) :
+Retirer les trois variables, ou y mettre les valeurs `sk_test_…` / `price_…` (test) /
+`whsec_…` (test), puis relancer la commande de l'étape 2 :
 le mode test et le mode production ne partagent ni clients ni abonnements.
