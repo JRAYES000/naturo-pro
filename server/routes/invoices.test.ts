@@ -46,6 +46,7 @@ before(async () => {
   });
   server = await new Promise((done) => { const s = app.listen(0, "127.0.0.1", () => done(s)); });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.EMAIL_ALLOW_TEST_ADDRESSES = "1"; // envoi simulé : les messages sont comptés, rien ne part
   globalThis.fetch = (async (url: any, init: any) => {
     if (String(url).startsWith(base)) return realFetch(url, init);
     mails.push(JSON.parse(String(init?.body ?? "{}")));

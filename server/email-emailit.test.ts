@@ -31,6 +31,16 @@ test("Emailit : charge utile, auth et id", async () => {
   assert.equal(p.headers["List-Unsubscribe"], "<u>");
 });
 
+test("adresse réservée aux essais : rien ne part, une vraie adresse passe", async () => {
+  const calls = mockFetch(200, { id: "em_1" });
+  for (const to of ["e2e-1@example.invalid", "Léa <lea@EXAMPLE.INVALID>", "a@example.com", "a@cabinet.test"]) {
+    assert.deepEqual(await sendEmail(CFG, to, "S", "<p>x</p>"), { ok: true, id: "essai" });
+  }
+  assert.equal(calls.length, 0);
+  for (const to of ["a@invalid.fr", "a@monexample.com", "example.com@gmail.com"]) await sendEmail(CFG, to, "S", "<p>x</p>");
+  assert.equal(calls.length, 3);
+});
+
 test("Emailit : erreur HTTP remontée", async () => {
   mockFetch(422, { message: "domain not verified" });
   assert.deepEqual(await sendEmail(CFG, "a@b.fr", "S", "<p>x</p>"), { ok: false, error: "domain not verified" });

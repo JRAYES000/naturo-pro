@@ -14,6 +14,7 @@ export const TEST_PASSWORD = "MotDePasse123";
 
 /** Service d'envoi absent : aucun test ne doit pouvoir écrire à quelqu'un. */
 for (const k of ["EMAILIT_API_KEY", "RESEND_API_KEY"]) delete process.env[k];
+process.env.EMAIL_ALLOW_TEST_ADDRESSES = "1";
 
 const created: number[] = [];
 

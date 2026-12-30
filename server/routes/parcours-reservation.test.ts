@@ -54,6 +54,7 @@ const book = (startAt: number, extra: Record<string, unknown> = {}) =>
 const settle = () => new Promise((r) => setTimeout(r, 60)); // e-mails partis sans être attendus
 
 before(async () => {
+  process.env.EMAIL_ALLOW_TEST_ADDRESSES = "1"; // envoi simulé : les messages sont comptés, rien ne part
   globalThis.fetch = (async (input: any, init: any) => {
     const url = String(input?.url ?? input);
     if (url.startsWith("https://api.stripe.com")) {

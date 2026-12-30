@@ -154,6 +154,9 @@ export async function sendEmail(
   return res;
 }
 
+/** Domaines réservés aux essais (RFC 2606) : ils n'ont pas de boîte, chaque envoi compte comme un rebond. */
+const TEST_ADDRESS = /(@|\.)(invalid|test|example|localhost|example\.(com|net|org))>?\s*$/i;
+
 async function sendEmailOnce(
   cfg: EmailConfig,
   to: string,
@@ -165,6 +168,12 @@ async function sendEmailOnce(
 ): Promise<SendResult> {
   if (!cfg.apiKey || !cfg.fromAddress) {
     return { ok: false, error: "Configuration email incomplète" };
+  }
+  // Le 24/12/2026, 38 envois de `test:e2e` ont fait passer ecole-naturo.fr à 2,6 % de rebonds (pause à 5 %).
+  // Les tests unitaires simulent l'envoi et comptent les messages : `test-support.ts` lève la garde pour eux.
+  if (TEST_ADDRESS.test(to) && process.env.EMAIL_ALLOW_TEST_ADDRESSES !== "1") {
+    console.log("[email] adresse d'essai, rien n'est envoyé");
+    return { ok: true, id: "essai" };
   }
   if (cfg.provider === "emailit") {
     return sendViaEmailit(cfg, to, subject, html, text, attachments, headers);
